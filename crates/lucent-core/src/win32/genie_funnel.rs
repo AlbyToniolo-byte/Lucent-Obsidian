@@ -118,6 +118,22 @@ pub fn remember(hwnd: HWND, snap: Arc<Snap>) {
     }
 }
 
+/// The picture kept for `hwnd` (a minimized window's preview): an id that changes with each new picture.
+pub fn kept_id(hwnd: isize) -> Option<usize> {
+    SNAPS.lock().iter().find(|(h, _)| *h == hwnd).map(|(_, snap)| Arc::as_ptr(snap) as usize)
+}
+
+/// RGBA of the picture kept for `hwnd`, its smallest level at least `min_w` wide.
+pub fn kept_rgba(hwnd: isize, min_w: usize) -> Option<(u32, u32, Vec<u8>)> {
+    let snap = SNAPS.lock().iter().find(|(h, _)| *h == hwnd)?.1.clone();
+    let level = snap.levels.iter().rev().find(|l| l.w >= min_w).unwrap_or(&snap.levels[0]);
+    let rgba = level.px.iter().flat_map(|p| {
+        let [b, g, r, _] = p.to_le_bytes();
+        [r, g, b, 255]
+    });
+    Some((level.w as u32, level.h as u32, rgba.collect()))
+}
+
 /// The picture taken when `hwnd` was minimized, if its size is still close to `win` (else the window
 /// was resized meanwhile and the picture would be wrong).
 pub fn recall(hwnd: HWND, win: Rf) -> Option<Arc<Snap>> {

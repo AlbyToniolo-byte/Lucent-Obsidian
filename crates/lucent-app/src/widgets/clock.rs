@@ -1,5 +1,5 @@
 //! Clock and World Clocks (UtilityWidgets.tsx): the tile flips on the minute, the flyout holds the seconds, an analog
-//! dial, three time zones and a quick timer / stopwatch.
+//! dial, three time zones and a quick timer / stopwatch (a toast and Windows' alarm sound when it runs out).
 
 use std::time::{Duration, Instant};
 
@@ -108,6 +108,7 @@ impl DockWidget for Clock {
                 let title = cx.tf("clock.timerDone", &[("minutes", &minutes.to_string())]);
                 let at = super::format::time(cx.lang, &cx.settings.time_format, &cx.now);
                 ui.act(Act::Toast(crate::toast::Toast::new(format!("clock-timer-{}", cx.now.timestamp_millis()), "system", title, Some(at))));
+                lucent_core::win32::notify::alarm();
                 self.timer = None;
             }
         }

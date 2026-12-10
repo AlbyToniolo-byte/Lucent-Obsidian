@@ -33,6 +33,9 @@ pub const KNOWN_SECRETS: &[&str] = &[
     "instagram_access_token",
     "api_counter_token",
     "ics_urls",
+    "tapo_email",
+    "tapo_password",
+    "tapo_ip",
 ];
 
 pub fn set(db: &Db, name: &str, value: &str) -> Result<(), String> {

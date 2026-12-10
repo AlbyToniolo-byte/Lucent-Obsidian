@@ -35,6 +35,8 @@ pub enum Event {
     AutoHide(usize, AutoHideEffect),
     /// Monitors were added, removed or moved.
     Monitors,
+    /// The cursor touched the dock's edge of another screen at this point: the dock moves there.
+    Follow(i32, i32),
     /// Every 500 ms (taskbar re-hide).
     Tick,
     /// A maximized or fullscreen app window is in front on dock `index`'s screen (the adaptive bar stretches).
@@ -150,6 +152,7 @@ fn run<E: From<Event> + std::fmt::Debug>(state: Arc<Mutex<State>>, poke: Receive
     let mut monitors = monitor_rects();
     let mut last_tick = Instant::now();
     let mut was_gaming = false;
+    let mut followed: Option<RECT> = None;
     loop {
         let (docks, auto_hide, hide_full, edge, desktop_only, reveal, game_mode) = {
             let s = state.lock();
@@ -169,6 +172,22 @@ fn run<E: From<Event> + std::fmt::Debug>(state: Arc<Mutex<State>>, poke: Receive
         // Genie lock: the dock stays put while a window pours into it or back out (its icon is the target).
         let genie = lucent_core::win32::genie::busy();
         let mut fast = false;
+        // One dock at a time: the cursor at the dock's edge of another screen takes it there.
+        if let (Some(c), Some(d)) = (cursor, docks.first()) {
+            let e = d.edge.unwrap_or(edge);
+            let (cx, cy) = ((d.window.left + d.window.right) / 2, (d.window.top + d.window.bottom) / 2);
+            let target = monitors
+                .iter()
+                .map(|&(left, top, right, bottom)| RECT { left, top, right, bottom })
+                .filter(|m| !(cx >= m.left && cx < m.right && cy >= m.top && cy < m.bottom))
+                .find(|m| at_reveal_edge(c, *m, if e.vertical() { (m.top, m.bottom) } else { (m.left, m.right) }, e));
+            if target != followed {
+                followed = target;
+                if target.is_some() && !send(Event::Follow(c.x, c.y)) {
+                    return;
+                }
+            }
+        }
         // « Mode jeu »: a game in front steps every dock back, on every screen, even in a window.
         let gaming = game_mode && fg.as_ref().is_some_and(|f| f.game && !f.own_process);
         if gaming != was_gaming {

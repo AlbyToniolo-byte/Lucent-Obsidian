@@ -13,8 +13,8 @@
 //!
 //! Usage: `lucent-obsidian [--monitor <index>] [--keep-taskbar] [--frost <0..1>] [--theme <id>] [--lang <code>]
 //! [--snapshot] [--test-pill] [--cpu-genie]`
-//! (`--monitor 0` = only the primary, then the others left to right; without it, one dock per monitor when
-//! « Dock sur tous les écrans » is on; Lucent's taskbar mode (hidden by default) applies unless `--keep-taskbar`;
+//! (`--monitor 0` = only the primary, then the others left to right; without it, one dock on the screen picked
+//! in Settings, else the one whose dock edge the cursor last touched; Lucent's taskbar mode (hidden by default) applies unless `--keep-taskbar`;
 //! `--snapshot` = « Visible dans les captures »; `--test-pill` = a flat orange capsule and no capture;
 //! `--cpu-genie` = the layered-window genie instead of the GPU one). Everything else comes from Lucent's own
 //! settings in `%APPDATA%\lucent\lucent.db`.
@@ -872,6 +872,8 @@ impl Bar {
 
 struct App {
     options: Options,
+    /// The screen the cursor last took the dock to (by monitor name).
+    follow: Option<String>,
     proxy: EventLoopProxy<UserEvent>,
     settings: Settings,
     lang: Lang,
@@ -1179,8 +1181,12 @@ impl App {
                 let count = all.len();
                 vec![all.into_iter().nth(i).ok_or(format!("--monitor {i} : only {count} monitor(s)"))?]
             }
-            None if self.settings.dock_all_monitors => all,
-            None => all.into_iter().take(1).collect(),
+            // One dock at a time: on the screen picked in Settings, else where the cursor last took it, else the primary.
+            None => {
+                let want = if self.settings.monitor_pinned { self.settings.monitor.as_deref() } else { self.follow.as_deref() };
+                let i = want.and_then(|n| all.iter().position(|m| m.name().as_deref() == Some(n))).unwrap_or(0);
+                all.into_iter().nth(i).into_iter().collect()
+            }
         })
     }
 
@@ -1800,6 +1806,23 @@ impl App {
                 if let Err(e) = self.sync_bars(event_loop) {
                     self.error = Some(e);
                     self.quit(event_loop, concat!("main.rs:", line!()));
+                }
+            }
+            watch::Event::Follow(x, y) => {
+                if self.settings.monitor_pinned || self.options.monitor.is_some() {
+                    return;
+                }
+                let inside = |m: &MonitorHandle| {
+                    let (p, s) = (m.position(), m.size());
+                    x >= p.x && x < p.x + s.width as i32 && y >= p.y && y < p.y + s.height as i32
+                };
+                let Some(name) = event_loop.available_monitors().find(inside).and_then(|m| m.name()) else { return };
+                if self.follow.as_deref() != Some(name.as_str()) {
+                    self.follow = Some(name);
+                    if let Err(e) = self.sync_bars(event_loop) {
+                        self.error = Some(e);
+                        self.quit(event_loop, concat!("main.rs:", line!()));
+                    }
                 }
             }
             watch::Event::Tick => {
@@ -2433,10 +2456,10 @@ impl App {
         }
 
         let body = if self.options.test_pill { Body::Pure } else { dock::body_of(&new, dxgi_capture::live_supported()) };
-        let rebuild = body != self.body || new.capture_visible != old.capture_visible || new.dock_all_monitors != old.dock_all_monitors || new.glass_all_monitors != old.glass_all_monitors;
+        let rebuild = body != self.body || new.capture_visible != old.capture_visible || new.glass_all_monitors != old.glass_all_monitors;
         // « Visible dans les captures » / « Mode clair » with the same docks: switch the glass in place. Rebuilding the
         // windows flashed the bar and dropped the open Start menu.
-        let same_docks = new.dock_all_monitors == old.dock_all_monitors && new.glass_all_monitors == old.glass_all_monitors;
+        let same_docks = new.glass_all_monitors == old.glass_all_monitors;
         let swappable = |b: Body| matches!(b, Body::Live | Body::Solid);
         let rebuild = rebuild && !(same_docks && swappable(body) && swappable(self.body) && !self.bars.is_empty());
         if !rebuild && (body != self.body || new.capture_visible != old.capture_visible) {
@@ -3771,6 +3794,7 @@ fn main() {
     let db_start_pins: Option<Vec<serde_json::Value>> = host.db().kv_get("start_pins").and_then(|j| serde_json::from_str(&j).ok());
     let mut app = App {
         options,
+        follow: None,
         proxy,
         settings,
         screen_settings: host.db().kv_get("screen_settings").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),

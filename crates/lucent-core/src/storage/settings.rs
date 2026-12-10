@@ -206,8 +206,6 @@ pub struct Settings {
     pub fullscreen_dwell_reveal: bool,
     /// « Masquer automatiquement le dock »: slide away when the cursor leaves, reveal at the screen edge. On for new installs.
     pub auto_hide_dock: bool,
-    /// « Dock sur tous les écrans »: an extra dock on every other monitor. On by default.
-    pub dock_all_monitors: bool,
     /// « Verre liquide sur tous les écrans »: extra docks get their own live capture (one more desktop
     /// duplication and thread per extra screen, so more CPU / RAM). Off by default: they paint the theme surface.
     pub glass_all_monitors: bool,
@@ -346,7 +344,6 @@ impl Default for Settings {
             desktop_only: false,
             fullscreen_dwell_reveal: false,
             auto_hide_dock: true,
-            dock_all_monitors: true,
             glass_all_monitors: false,
             macos_window_animation: true,
             window_animation_style: "genie".into(),

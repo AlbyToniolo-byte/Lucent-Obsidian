@@ -1,5 +1,5 @@
 //! « Batteries des appareils »: one ring per device whose charge Windows or the device tells (connected Bluetooth ones,
-//! Logitech HID++ ones), after the user's render: the charge as a green arc round a glass disc, the device glyph
+//! Logitech HID++ ones, Razer and standard-HID mice), after the user's render: the charge as a green arc round a glass disc, the device glyph
 //! (cut from that render) in the middle and the percentage under it, inside the ring.
 
 use lucent_render::Quad;

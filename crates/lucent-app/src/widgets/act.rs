@@ -250,6 +250,12 @@ fn fetch(need: Need, host: &HostRef) -> Value {
             let bt = bluetooth::devices().unwrap_or_default().into_iter().filter(|d| d.connected);
             let mut l: Vec<Value> = bt.filter_map(|d| d.battery.map(|b| serde_json::json!({ "name": d.name, "kind": d.kind, "battery": b, "charging": false }))).collect();
             l.extend(lucent_core::win32::hidpp::batteries().iter().map(value));
+            // Razer / standard-HID mice, unless Bluetooth already lists the same device.
+            for m in lucent_core::win32::mouse_battery::batteries() {
+                if !l.iter().any(|v| v["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(&m.name))) {
+                    l.push(value(&m));
+                }
+            }
             Value::Array(l)
         }
         Need::Mixer => audio::sessions().map(|l| value(&l)).unwrap_or_default(),

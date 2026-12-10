@@ -25,6 +25,7 @@ pub mod media_smtc;
 pub mod hidpp;
 pub mod meter;
 pub mod microphone;
+pub mod mouse_battery;
 pub mod notify;
 pub mod os;
 pub mod power;

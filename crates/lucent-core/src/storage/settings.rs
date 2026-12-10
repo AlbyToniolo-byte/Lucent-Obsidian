@@ -206,8 +206,6 @@ pub struct Settings {
     pub fullscreen_dwell_reveal: bool,
     /// « Masquer automatiquement le dock »: slide away when the cursor leaves, reveal at the screen edge. On for new installs.
     pub auto_hide_dock: bool,
-    /// « Dock sur tous les écrans »: an extra dock on every other monitor. On by default.
-    pub dock_all_monitors: bool,
     /// « Verre liquide sur tous les écrans »: extra docks get their own live capture (one more desktop
     /// duplication and thread per extra screen, so more CPU / RAM). Off by default: they paint the theme surface.
     pub glass_all_monitors: bool,
@@ -276,6 +274,10 @@ pub struct Settings {
     pub win_key_menu: bool,
     /// Alt+Tab opens Lucent's window switcher instead of Windows' (on by default).
     pub alt_tab: bool,
+    /// Win+1 … Win+0 open the dock's apps, as on the Windows taskbar (on by default).
+    pub app_hotkeys: bool,
+    /// Unread counts from app window titles ("(3) WhatsApp") as a badge on the dock icon (on by default).
+    pub unread_badges: bool,
     /// Alt+Space opens Lucent search (off by default: it is Windows' window menu and PowerToys Run's shortcut).
     pub search_hotkey: bool,
     /// "float": windows go under the dock (full-height work area); "reserve": the dock's band is taken off the
@@ -342,7 +344,6 @@ impl Default for Settings {
             desktop_only: false,
             fullscreen_dwell_reveal: false,
             auto_hide_dock: true,
-            dock_all_monitors: true,
             glass_all_monitors: false,
             macos_window_animation: true,
             window_animation_style: "genie".into(),
@@ -376,6 +377,8 @@ impl Default for Settings {
             app_volume_step: 5,
             win_key_search: false,
             alt_tab: true,
+            app_hotkeys: true,
+            unread_badges: true,
             win_key_menu: true, // on by default (also for WinGlass users, whose settings never had the key)
             search_hotkey: false,
             window_overlap: "float".into(),

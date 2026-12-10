@@ -13,8 +13,8 @@
 //!
 //! Usage: `lucent-obsidian [--monitor <index>] [--keep-taskbar] [--frost <0..1>] [--theme <id>] [--lang <code>]
 //! [--snapshot] [--test-pill] [--cpu-genie]`
-//! (`--monitor 0` = only the primary, then the others left to right; without it, one dock per monitor when
-//! « Dock sur tous les écrans » is on; Lucent's taskbar mode (hidden by default) applies unless `--keep-taskbar`;
+//! (`--monitor 0` = only the primary, then the others left to right; without it, one dock on the screen picked
+//! in Settings, else the one whose dock edge the cursor last touched; Lucent's taskbar mode (hidden by default) applies unless `--keep-taskbar`;
 //! `--snapshot` = « Visible dans les captures »; `--test-pill` = a flat orange capsule and no capture;
 //! `--cpu-genie` = the layered-window genie instead of the GPU one). Everything else comes from Lucent's own
 //! settings in `%APPDATA%\lucent\lucent.db`.
@@ -136,6 +136,8 @@ enum UserEvent {
     DragHover(isize, Option<(i32, i32)>),
     /// A lone Windows key press the helper process took (its number, answered through `win_key::answered`).
     WinKey(u64),
+    /// Win+1 … Win+0: the dock position (0 = first app).
+    AppKey(u8),
     /// An Alt+Tab key, the windows when it opens the switcher, and when it came.
     AltTab(win_key::AltKey, Option<Vec<switcher::Win>>, Instant),
 }
@@ -870,6 +872,8 @@ impl Bar {
 
 struct App {
     options: Options,
+    /// The screen the cursor last took the dock to (by monitor name).
+    follow: Option<String>,
     proxy: EventLoopProxy<UserEvent>,
     settings: Settings,
     lang: Lang,
@@ -1177,8 +1181,12 @@ impl App {
                 let count = all.len();
                 vec![all.into_iter().nth(i).ok_or(format!("--monitor {i} : only {count} monitor(s)"))?]
             }
-            None if self.settings.dock_all_monitors => all,
-            None => all.into_iter().take(1).collect(),
+            // One dock at a time: on the screen picked in Settings, else where the cursor last took it, else the primary.
+            None => {
+                let want = if self.settings.monitor_pinned { self.settings.monitor.as_deref() } else { self.follow.as_deref() };
+                let i = want.and_then(|n| all.iter().position(|m| m.name().as_deref() == Some(n))).unwrap_or(0);
+                all.into_iter().nth(i).into_iter().collect()
+            }
         })
     }
 
@@ -1413,7 +1421,7 @@ impl App {
     /// The keyboard helper for the keys Lucent takes over: the lone Win key (it gives the primary dock the keyboard) and
     /// Alt+Tab.
     fn sync_keys(&self) {
-        win_key::set_enabled(self.bars.first().map(|b| b.hwnd), self.settings.win_key_menu, self.settings.alt_tab);
+        win_key::set_enabled(self.bars.first().map(|b| b.hwnd), self.settings.win_key_menu, self.settings.app_hotkeys, self.settings.alt_tab);
     }
 
     /// Hidden, ready for the next Alt+Tab (a window and its renderer take too long to build on the key press).
@@ -1606,7 +1614,7 @@ impl App {
         if self.settings_save.is_some() {
             self.save_settings();
         }
-        win_key::set_enabled(None, false, false);
+        win_key::set_enabled(None, false, false, false);
         self.switcher = None;
         self.island = None;
         self.pinned.clear();
@@ -1798,6 +1806,23 @@ impl App {
                 if let Err(e) = self.sync_bars(event_loop) {
                     self.error = Some(e);
                     self.quit(event_loop, concat!("main.rs:", line!()));
+                }
+            }
+            watch::Event::Follow(x, y) => {
+                if self.settings.monitor_pinned || self.options.monitor.is_some() {
+                    return;
+                }
+                let inside = |m: &MonitorHandle| {
+                    let (p, s) = (m.position(), m.size());
+                    x >= p.x && x < p.x + s.width as i32 && y >= p.y && y < p.y + s.height as i32
+                };
+                let Some(name) = event_loop.available_monitors().find(inside).and_then(|m| m.name()) else { return };
+                if self.follow.as_deref() != Some(name.as_str()) {
+                    self.follow = Some(name);
+                    if let Err(e) = self.sync_bars(event_loop) {
+                        self.error = Some(e);
+                        self.quit(event_loop, concat!("main.rs:", line!()));
+                    }
                 }
             }
             watch::Event::Tick => {
@@ -2431,10 +2456,10 @@ impl App {
         }
 
         let body = if self.options.test_pill { Body::Pure } else { dock::body_of(&new, dxgi_capture::live_supported()) };
-        let rebuild = body != self.body || new.capture_visible != old.capture_visible || new.dock_all_monitors != old.dock_all_monitors || new.glass_all_monitors != old.glass_all_monitors;
+        let rebuild = body != self.body || new.capture_visible != old.capture_visible || new.glass_all_monitors != old.glass_all_monitors;
         // « Visible dans les captures » / « Mode clair » with the same docks: switch the glass in place. Rebuilding the
         // windows flashed the bar and dropped the open Start menu.
-        let same_docks = new.dock_all_monitors == old.dock_all_monitors && new.glass_all_monitors == old.glass_all_monitors;
+        let same_docks = new.glass_all_monitors == old.glass_all_monitors;
         let swappable = |b: Body| matches!(b, Body::Live | Body::Solid);
         let rebuild = rebuild && !(same_docks && swappable(body) && swappable(self.body) && !self.bars.is_empty());
         if !rebuild && (body != self.body || new.capture_visible != old.capture_visible) {
@@ -2510,7 +2535,7 @@ impl App {
             }
             self.sync_bands();
         }
-        if (new.win_key_menu, new.alt_tab) != (old.win_key_menu, old.alt_tab) {
+        if (new.win_key_menu, new.app_hotkeys, new.alt_tab) != (old.win_key_menu, old.app_hotkeys, old.alt_tab) {
             self.sync_keys();
             if !new.alt_tab {
                 self.switcher = None;
@@ -3150,6 +3175,11 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             UserEvent::WinKey(press) => self.on_win_key(press),
+            UserEvent::AppKey(index) => {
+                // The primary dock's apps, as Windows numbers the taskbar's.
+                let cmd = self.bars.first_mut().and_then(|b| b.dock.app_key(index as usize));
+                self.command(0, cmd, event_loop);
+            }
             UserEvent::AltTab(key, wins, at) => self.on_alt_tab(event_loop, key, wins, at),
             UserEvent::DragHover(hwnd, at) => {
                 let Some(bar) = self.bars.iter().find(|b| b.hwnd.0 as isize == hwnd) else { return };
@@ -3542,6 +3572,7 @@ fn key_in(event: &winit::event::KeyEvent, mods: ModifiersState) -> Option<KeyIn>
         WKey::Named(NamedKey::Home) if mods.shift_key() => Some(KeyIn::SelHome),
         WKey::Named(NamedKey::End) if mods.shift_key() => Some(KeyIn::SelEnd),
         WKey::Named(NamedKey::End) => Some(KeyIn::End),
+        WKey::Named(NamedKey::Enter) if mods.control_key() && mods.shift_key() => Some(KeyIn::AdminEnter),
         WKey::Named(NamedKey::Enter) => Some(KeyIn::Enter),
         WKey::Named(NamedKey::Escape) => Some(KeyIn::Escape),
         WKey::Named(NamedKey::ArrowUp) => Some(KeyIn::Up),
@@ -3736,6 +3767,10 @@ fn main() {
     win_key::set_handler(move |press| {
         let _ = keys.lock().send_event(UserEvent::WinKey(press));
     });
+    let keys = Mutex::new(proxy.clone());
+    win_key::set_app_key_handler(move |index| {
+        let _ = keys.lock().send_event(UserEvent::AppKey(index));
+    });
     switcher::start();
     let keys = Mutex::new(proxy.clone());
     win_key::set_alt_handler(move |key| {
@@ -3759,6 +3794,7 @@ fn main() {
     let db_start_pins: Option<Vec<serde_json::Value>> = host.db().kv_get("start_pins").and_then(|j| serde_json::from_str(&j).ok());
     let mut app = App {
         options,
+        follow: None,
         proxy,
         settings,
         screen_settings: host.db().kv_get("screen_settings").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),

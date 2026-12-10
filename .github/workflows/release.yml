@@ -1,0 +1,51 @@
+name: release
+# Manual only: Actions › release › Run workflow. Builds and signs the installer with the fork's key (repository secrets
+# TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD, the same as AlbyToniolo-byte/Lucent) and makes a
+# release v<version>. A draft unless « publish » is ticked: a draft is not « latest », so no installed copy sees it.
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish (otherwise a draft)
+        type: boolean
+        default: false
+      notes:
+        description: Release notes
+        default: ""
+permissions:
+  contents: write
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with: { cache-directories: C:/BuildCache/lucent-optimized }
+      - name: NSIS
+        run: |
+          if (-not (Test-Path "C:\Program Files (x86)\NSIS\makensis.exe")) { choco install nsis -y --no-progress }
+      - name: Signer
+        run: npm install --no-save --no-package-lock @tauri-apps/cli@2
+      - name: Build and sign
+        shell: powershell
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          NOTES: ${{ inputs.notes }}
+        run: |
+          Remove-Item -Recurse -Force C:/BuildCache/lucent-optimized/dist/bundle -ErrorAction Ignore
+          ./scripts/build-release.ps1 -Sign -Notes "$env:NOTES" -MakeNsis "C:\Program Files (x86)\NSIS\makensis.exe"
+      - name: Release
+        shell: powershell
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PUBLISH: ${{ inputs.publish }}
+        run: |
+          $meta = cargo metadata --format-version 1 --no-deps | ConvertFrom-Json
+          $version = ($meta.packages | Where-Object name -eq "lucent-app").version
+          $dir = Join-Path $meta.target_directory "dist\bundle\nsis"
+          $files = @("LucentObsidian_${version}_x64-setup.exe", "LucentObsidian_${version}_x64-setup.exe.sig", "LucentObsidian_${version}_x64-setup.exe.sha256", "latest.json") | ForEach-Object { Join-Path $dir $_ }
+          $draft = if ($env:PUBLISH -eq "true") { @() } else { @("--draft") }
+          gh release create "v$version" @files --title "Lucent Obsidian $version" --notes "$env:NOTES" --target $env:GITHUB_SHA @draft
+          if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }

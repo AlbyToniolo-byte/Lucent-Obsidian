@@ -572,6 +572,122 @@ mod order_tests {
     }
 }
 
+/// Install folder (lower-case) of an app that lives in one folder per version, like Discord and Slack:
+/// `<root>\Update.exe` (what their shortcuts start) or `<root>\app-1.0.9\Discord.exe` (what runs, moves every update).
+fn versioned_root(exe: &str) -> Option<String> {
+    if let Some((family, rest)) = package_parts(exe) {
+        // The folder of the exe inside the package, whatever the package's version.
+        let dir = Path::new(&rest).parent().map(|d| d.to_string_lossy().into_owned()).unwrap_or_default();
+        return Some(format!("package:{family}\\{dir}"));
+    }
+    let path = Path::new(exe);
+    let dir = path.parent()?;
+    let root = if path.file_name()?.eq_ignore_ascii_case("Update.exe") {
+        dir
+    } else {
+        let folder = dir.file_name()?.to_str()?.to_ascii_lowercase();
+        folder.strip_prefix("app-")?.starts_with(|c: char| c.is_ascii_digit()).then(|| dir.parent()).flatten()?
+    };
+    Some(root.to_string_lossy().to_ascii_lowercase())
+}
+
+/// A Store / MSIX package's exe (`…\\WindowsApps\\Claude_1.2.3.0_x64__pzs8sxrjxfjjc\\app\\claude.exe`): its package family
+/// (`claude_pzs8sxrjxfjjc`, lower-case) and its path inside the package (`app\\claude.exe`). An update installs the
+/// package under a new folder, so the pinned path stops existing (Claude's desktop app).
+fn package_parts(exe: &str) -> Option<(String, String)> {
+    let lower = exe.to_ascii_lowercase().replace('/', "\\");
+    let at = lower.find("\\windowsapps\\")? + "\\windowsapps\\".len();
+    let (folder, rest) = lower[at..].split_once('\\')?;
+    // Package full name: Name_Version_Architecture_ResourceId_PublisherId (no `_` inside a name).
+    let parts: Vec<&str> = folder.split('_').collect();
+    (parts.len() == 5 && !parts[0].is_empty() && !parts[4].is_empty() && !rest.is_empty()).then(|| (format!("{}_{}", parts[0], parts[4]), rest.to_string()))
+}
+
+/// The installed folder of a package family's current version, `None` when it is not installed.
+fn package_dir(family: &str) -> Option<PathBuf> {
+    use windows::Win32::Storage::Packaging::Appx::{GetPackagePathByFullName, GetPackagesByPackageFamily};
+    use windows::core::{HSTRING, PWSTR};
+    let family = HSTRING::from(family);
+    let (mut count, mut len) = (0u32, 0u32);
+    unsafe {
+        let _ = GetPackagesByPackageFamily(&family, &mut count, None, &mut len, None);
+        if count == 0 || len == 0 {
+            return None;
+        }
+        let mut names = vec![PWSTR::null(); count as usize];
+        let mut buf = vec![0u16; len as usize];
+        if GetPackagesByPackageFamily(&family, &mut count, Some(names.as_mut_ptr()), &mut len, Some(PWSTR(buf.as_mut_ptr()))).is_err() {
+            return None;
+        }
+        names.iter().take(count as usize).find_map(|name| {
+            let mut plen = 0u32;
+            let _ = GetPackagePathByFullName(PCWSTR(name.0), &mut plen, None);
+            let mut path = vec![0u16; plen.max(1) as usize];
+            GetPackagePathByFullName(PCWSTR(name.0), &mut plen, Some(PWSTR(path.as_mut_ptr()))).ok().ok()?;
+            Some(PathBuf::from(from_wide(&path)))
+        })
+    }
+}
+
+/// AUMID (`Claude_pzs8sxrjxfjjc!Claude`) of a Store / MSIX package's exe: started by path it gets no package identity
+/// and an app such as Claude's desktop app quits at once ("nothing happens" until it is opened another way).
+fn packaged_aumid(exe: &str) -> Option<String> {
+    let (family, rest) = package_parts(exe)?;
+    let dir = package_dir(&family)?;
+    let folder = dir.file_name()?.to_string_lossy().into_owned();
+    let parts: Vec<&str> = folder.split('_').collect();
+    let family = if parts.len() == 5 { format!("{}_{}", parts[0], parts[4]) } else { family };
+    let manifest = std::fs::read_to_string(dir.join("AppxManifest.xml")).ok()?;
+    Some(format!("{family}!{}", manifest_app_id(&manifest, &rest)?))
+}
+
+/// The `Id` of the manifest's `<Application>` whose `Executable` is `rest` (lower-case, `\`), or of its only one.
+fn manifest_app_id(xml: &str, rest: &str) -> Option<String> {
+    let attr = |tag: &str, name: &str| {
+        let at = tag.find(&format!(" {name}=\""))? + name.len() + 3;
+        Some(tag[at..].split('"').next()?.to_string())
+    };
+    let apps: Vec<String> = xml.split("<Application ").skip(1).filter_map(|t| Some(format!(" {}", t.split('>').next()?))).collect();
+    let id = apps.iter().find(|t| attr(t, "Executable").is_some_and(|e| e.to_ascii_lowercase().replace('/', "\\") == rest));
+    let only = (apps.len() == 1).then(|| &apps[0]);
+    attr(id.or(only)?, "Id")
+}
+
+/// The same app installed in versioned folders, whatever the version (or its `Update.exe` starter).
+pub fn same_install(a: &str, b: &str) -> bool {
+    let name = |p: &str| Path::new(p).file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
+    let (na, nb) = (name(a), name(b));
+    (na == nb || na == "update.exe" || nb == "update.exe") && versioned_root(a).is_some_and(|r| Some(r) == versioned_root(b))
+}
+
+/// Same executable, or the same app at another version.
+pub fn same_app(a: &str, b: &str) -> bool {
+    a.eq_ignore_ascii_case(b) || same_install(a, b)
+}
+
+/// A pinned `app-1.0.8\Discord.exe` that an update removed -> the newest version's. Any other path comes back as is.
+pub fn current_exe(path: &str) -> String {
+    let p = Path::new(path);
+    if !path.to_ascii_lowercase().ends_with(".exe") || p.exists() {
+        return path.to_string();
+    }
+    if let Some((family, rest)) = package_parts(path) {
+        return package_dir(&family).map(|d| d.join(rest)).filter(|exe| exe.is_file()).map_or_else(|| path.to_string(), |exe| exe.to_string_lossy().into_owned());
+    }
+    let newest = || {
+        versioned_root(path)?;
+        let file = p.file_name()?;
+        std::fs::read_dir(p.parent()?.parent()?)
+            .ok()?
+            .flatten()
+            .filter(|d| d.file_name().to_string_lossy().to_ascii_lowercase().starts_with("app-"))
+            .map(|d| d.path().join(file))
+            .filter(|exe| exe.is_file())
+            .max_by_key(|exe| std::fs::metadata(exe).and_then(|m| m.modified()).ok())
+    };
+    newest().map(|exe| exe.to_string_lossy().into_owned()).unwrap_or_else(|| path.to_string())
+}
+
 pub fn list_apps() -> Vec<AppEntry> {
     let raw = enumerate_windows();
     let tracked = last_external_foreground();
@@ -588,7 +704,15 @@ pub fn list_apps() -> Vec<AppEntry> {
     let mut used = vec![false; raw.len()];
     let mut out = Vec::new();
 
+    let mut installs: Vec<String> = Vec::new();
     for pin in pins() {
+        // Pinned again after an update moved it: one icon.
+        if let Some(exe) = pin.exe.as_deref().filter(|e| versioned_root(e).is_some()) {
+            if installs.iter().any(|seen| same_install(seen, exe)) {
+                continue;
+            }
+            installs.push(exe.to_string());
+        }
         let pin_aumid = pin.target.strip_prefix(APPS_FOLDER_PREFIX);
         let mut windows = Vec::new();
         for (i, w) in raw.iter().enumerate() {
@@ -668,7 +792,8 @@ fn pin_claims(pin_exe: Option<&str>, pin_aumid: Option<&str>, w: &RawWindow) -> 
 /// A pin's executable claims a window's: the same file, or the same file name somewhere under the pin's folder
 /// (Squirrel apps such as Discord: the shortcut runs `Discord\Discord.exe`, the window is `Discord\app-1.0.x\Discord.exe`).
 fn exe_matches(pin: &str, win: &str) -> bool {
-    if pin.eq_ignore_ascii_case(win) {
+    // Same app at another version: `app-1.0.8` vs `app-1.0.9`, or a Store / MSIX package's new folder.
+    if pin.eq_ignore_ascii_case(win) || same_install(pin, win) {
         return true;
     }
     let (p, w) = (pin.to_ascii_lowercase().replace('/', "\\"), win.to_ascii_lowercase().replace('/', "\\"));
@@ -1008,6 +1133,8 @@ pub fn icon_data_url(key: &str) -> Option<String> {
 
 /// PNG bytes of an icon key (file path, or `hwnd:<n>`): the disk cache, else a fresh extraction (then cached on disk).
 pub fn icon_png(key: &str) -> Option<Vec<u8>> {
+    let key = current_exe(key);
+    let key = key.as_str();
     if let Some(raw) = key.strip_prefix("hwnd:") {
         raw.parse::<i64>().ok().and_then(|h| {
             // Window icons are owned by the window; never destroy them.
@@ -1168,7 +1295,7 @@ pub fn new_window_flag(exe: &str) -> Option<&'static str> {
 /// switch, after the arguments of its pinned shortcut (the profile it opens); any other app is started again, and a
 /// single-instance one shows its own window through its usual hand-off. `target` is validated by the caller.
 pub fn launch_new_window(target: &str) -> Result<(), String> {
-    let target = target.to_string();
+    let target = current_exe(target);
     on_launch_thread(move || {
         unsafe {
             let _ = AllowSetForegroundWindow(ASFW_ANY);
@@ -1186,6 +1313,11 @@ pub fn launch_new_window(target: &str) -> Result<(), String> {
                 }
             }
             return shell_open(&target, None);
+        }
+        if let Some(aumid) = packaged_aumid(&target) {
+            if activate_packaged(&aumid).is_ok() {
+                return Ok(());
+            }
         }
         shell_open(&target, new_window_flag(&target))
     })
@@ -1409,6 +1541,9 @@ fn on_launch_thread(job: impl FnOnce() -> Result<(), String> + Send + 'static) -
 const LAUNCH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(3);
 
 fn launch_on_sta(target: &str) -> Result<(), String> {
+    // A pinned exe that an update moved (a new `app-x.y.z` or WindowsApps folder): its current path.
+    let target = current_exe(target);
+    let target = target.as_str();
     // The click on the dock was the last input, so this process may set the foreground: pass that
     // right on. The dock is never activated, and a consent prompt or window requested from the
     // background only flashes a button on the (hidden) taskbar: the "nothing happens" launch bug.
@@ -1434,6 +1569,12 @@ fn launch_on_sta(target: &str) -> Result<(), String> {
     };
     if exe.as_deref().is_some_and(surface_existing) {
         return Ok(());
+    }
+    // A Store / MSIX package's exe started by path gets no package identity (Claude's desktop app quits at once).
+    if let Some(aumid) = target.to_ascii_lowercase().ends_with(".exe").then(|| packaged_aumid(target)).flatten() {
+        if activate_packaged(&aumid).is_ok() {
+            return Ok(());
+        }
     }
     shell_open(target, None)
 }
@@ -1714,5 +1855,46 @@ mod aumid_tests {
     #[test]
     fn desktop_process_has_no_aumid() {
         assert_eq!(super::process_aumid(std::process::id()), None);
+    }
+}
+
+#[cfg(test)]
+mod version_tests {
+    use super::{current_exe, exe_matches, same_app};
+
+    /// Two Discord icons: the pin held Update.exe or last version's folder, the window ran from the new one.
+    #[test]
+    fn an_updated_app_keeps_its_pin() {
+        let running = r"C:\Users\me\AppData\Local\Discord\app-1.0.9212\Discord.exe";
+        assert!(same_app(r"C:\Users\me\AppData\Local\Discord\app-1.0.9211\Discord.exe", running));
+        assert!(exe_matches(r"C:\Users\me\AppData\Local\Discord\app-1.0.9211\Discord.exe", running));
+        assert!(same_app(r"c:\users\me\appdata\local\discord\update.exe", running));
+        assert!(!same_app(r"C:\Users\me\AppData\Local\DiscordPTB\app-1.0.9211\Discord.exe", running));
+        assert!(!same_app(r"C:\Users\me\AppData\Local\Discord\app-1.0.9211\Helper.exe", running));
+        assert!(!same_app(r"C:\Games\app-data\Discord.exe", running));
+        assert!(!same_app(r"C:\A\tool.exe", r"C:\B\tool.exe"));
+        // Store / MSIX packages (Claude): a new version is a new folder under WindowsApps.
+        let claude = r"C:\Program Files\WindowsApps\Claude_1.0.1307.0_x64__pzs8sxrjxfjjc\app\claude.exe";
+        assert!(same_app(r"C:\Program Files\WindowsApps\Claude_1.0.1217.0_x64__pzs8sxrjxfjjc\app\claude.exe", claude));
+        assert!(exe_matches(r"C:\Program Files\WindowsApps\Claude_1.0.1217.0_x64__pzs8sxrjxfjjc\app\claude.exe", claude));
+        assert!(!same_app(r"C:\Program Files\WindowsApps\Claude_1.0.1217.0_x64__otherpublisher\app\claude.exe", claude));
+        assert!(!same_app(r"C:\Program Files\WindowsApps\Claude_1.0.1217.0_x64__pzs8sxrjxfjjc\app\helper.exe", claude));
+        assert_eq!(super::package_parts(claude), Some(("claude_pzs8sxrjxfjjc".into(), r"app\claude.exe".into())));
+        assert_eq!(super::package_parts(r"C:\Program Files\WindowsApps\NotAPackage\x.exe"), None);
+        let xml = r#"<Applications><Application Id="Claude" Executable="app\claude.exe" EntryPoint="Windows.FullTrustApplication"><uap:VisualElements/></Application><Application Id="Helper" Executable="app/helper.exe"></Application></Applications>"#;
+        assert_eq!(super::manifest_app_id(xml, r"app\claude.exe").as_deref(), Some("Claude"));
+        assert_eq!(super::manifest_app_id(xml, r"app\helper.exe").as_deref(), Some("Helper"));
+        assert_eq!(super::manifest_app_id(xml, r"app\other.exe"), None);
+        assert_eq!(super::manifest_app_id(r#"<Application Id="Only" Executable="x.exe">"#, r"app\other.exe").as_deref(), Some("Only"));
+
+        let root = std::env::temp_dir().join(format!("lucent-versions-{}", std::process::id()));
+        let exe = |v: &str| root.join(format!("app-{v}")).join("Thing.exe");
+        std::fs::create_dir_all(exe("1.0.9").parent().unwrap()).unwrap();
+        std::fs::write(exe("1.0.9"), b"").unwrap();
+        let now = exe("1.0.9").to_string_lossy().into_owned();
+        assert_eq!(current_exe(&exe("1.0.8").to_string_lossy()), now);
+        assert_eq!(current_exe(&now), now);
+        assert_eq!(current_exe(r"C:\nowhere\gone.exe"), r"C:\nowhere\gone.exe");
+        std::fs::remove_dir_all(root).unwrap();
     }
 }

@@ -4,6 +4,7 @@
 
 pub mod app_search;
 pub mod file_drag;
+pub mod fresh_env;
 pub mod file_search;
 pub mod games;
 pub mod appbar;

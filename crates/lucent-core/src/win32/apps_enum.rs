@@ -1565,6 +1565,8 @@ pub fn working_dir(target: &str) -> Option<String> {
 }
 
 fn shell_exec(verb: &str, target: &str, args: Option<&str>, show: SHOW_WINDOW_CMD) -> Result<(), String> {
+    // The program inherits our environment: bring it up to date with the variables set since Lucent started.
+    super::fresh_env::refresh();
     let wverb = wide(verb);
     let wtarget = wide(target);
     let wargs = args.map(wide);

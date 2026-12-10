@@ -586,12 +586,16 @@ fn run(app: Sink, rx: Receiver<Request>) {
     let mut manager: Option<GlobalSystemMediaTransportControlsSessionManager> = None;
     let mut last_sent: Option<MediaState> = None;
     let mut poller = Poller::default();
+    // After a command, look again every 100 ms for 2 s: an app slower than ACK_TIMEOUT still shows its new state at once.
+    let mut fast_until = Instant::now();
     loop {
         if manager.is_none() {
             manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().and_then(|op| op.join()).ok();
         }
-        match rx.recv_timeout(Duration::from_millis(1000)) {
+        let wait = if Instant::now() < fast_until { Duration::from_millis(100) } else { Duration::from_millis(1000) };
+        match rx.recv_timeout(wait) {
             Ok(request) => {
+                fast_until = Instant::now() + Duration::from_secs(2);
                 let result = match &manager {
                     Some(m) => execute(m, request.command),
                     None => Err("media service unavailable".into()),

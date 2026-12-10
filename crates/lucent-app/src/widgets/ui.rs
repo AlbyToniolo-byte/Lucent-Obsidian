@@ -348,7 +348,7 @@ impl<'a> Ui<'a> {
     }
 
     /// A text the reader announces; it also names the controls drawn after it.
-    fn a11y_text(&self, text: &str, x: f32, w: f32, cy: f32, size: f32) {
+    pub(super) fn a11y_text(&self, text: &str, x: f32, w: f32, cy: f32, size: f32) {
         let t = text.trim_start_matches(lucent_render::DISPLAY).trim();
         if t.is_empty() {
             return;

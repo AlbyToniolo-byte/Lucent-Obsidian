@@ -224,7 +224,7 @@ pub fn picture_frames(bytes: &[u8]) -> Option<Vec<(Vec<Vec<u8>>, Duration)>> {
 
 const PICTURE_FRAMES: usize = 96;
 
-fn picture_mips_img(mut img: RgbaImage) -> Option<(Vec<Vec<u8>>, [f32; 4])> {
+pub fn picture_mips_img(mut img: RgbaImage) -> Option<(Vec<Vec<u8>>, [f32; 4])> {
     if img.width() == 0 || img.height() == 0 {
         return None;
     }

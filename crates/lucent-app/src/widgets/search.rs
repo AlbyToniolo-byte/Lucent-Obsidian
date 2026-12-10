@@ -1,11 +1,13 @@
 //! Integrated launcher (SearchWidget.tsx): installed apps (lucent-core `app_search`), typed local paths, a URL,
 //! power commands (Lock / Sleep / Restart / Shut down / New desktop; Restart and Shut down need a second Enter) and
-//! a web search row. ↑ / ↓ select · Enter opens · Esc closes. The open flyout takes the keyboard (`wants_focus`:
+//! a web search row. « #text » lists only clipboard texts (Enter pastes), « > ipconfig » runs the line in a Command
+//! Prompt that stays open (Ctrl+Shift+Enter: as administrator), « timer 10m » and « remind 18:00 text » schedule a
+//! Windows notification. ↑ / ↓ select · Enter opens · Esc closes. The open flyout takes the keyboard (`wants_focus`:
 //! the dock window drops WS_EX_NOACTIVATE while it is open).
 //
-// shortcut: the palette's calculator, window titles, clipboard texts and « kill » (hung apps) are not ported yet
-// (Step 3b); the rows below are the launcher itself.
+// shortcut: window titles and « kill » (hung apps) are not ported yet (Step 3b).
 
+use chrono::{DateTime, Local};
 use lucent_core::win32::app_search::fold;
 use lucent_core::win32::power::PowerAction;
 use serde_json::Value;
@@ -81,6 +83,81 @@ pub(super) fn encode(q: &str) -> String {
         .collect()
 }
 
+/// A typed quick command (WinGlass quickCommands.ts).
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Quick {
+    /// Seconds.
+    Timer(u64),
+    Remind(DateTime<Local>, String),
+    Run(String),
+}
+
+const TIMER_WORDS: &[&str] = &["timer", "minuteur", "temporizador", "zeitgeber", "zamanlayıcı"];
+const REMIND_WORDS: &[&str] = &["remind", "reminder", "ricorda", "ricordami", "promemoria", "rappel", "rappelle", "recordar", "recuérdame", "erinnere", "erinnerung", "herinner", "lembrar", "lembra", "hatırlat"];
+const MAX_SECS: u64 = 7 * 24 * 3600;
+
+/// « 10 » (minutes), « 10m », « 90s », « 1h30 », « 1h 30m », « 1:30 » (h:mm) -> seconds.
+fn parse_duration(t: &str) -> Option<u64> {
+    let s: String = t.to_lowercase().chars().filter(|c| !c.is_whitespace()).collect();
+    let digits = |x: &str| !x.is_empty() && x.bytes().all(|b| b.is_ascii_digit());
+    if digits(&s) {
+        return s.parse::<u64>().ok().map(|m| m * 60);
+    }
+    if let Some((h, m)) = s.split_once(':') {
+        return if digits(h) && digits(m) && m.len() == 2 { Some((h.parse::<u64>().ok()? * 60 + m.parse::<u64>().ok()?) * 60) } else { None };
+    }
+    // « 1h30 »: a number after hours with no unit is minutes.
+    let s = match s.split_once('h') {
+        Some((h, m)) if digits(h) && digits(m) => format!("{s}m"),
+        _ => s,
+    };
+    let (mut total, mut rest, mut last) = (0u64, s.as_str(), None);
+    while !rest.is_empty() {
+        let n = rest.find(|c: char| !c.is_ascii_digit()).unwrap_or(rest.len());
+        let v: u64 = rest[..n].parse().ok()?;
+        rest = &rest[n..];
+        let (rank, unit, len) = if rest.starts_with("min") { (1, 60, 3) } else if rest.starts_with('h') { (0, 3600, 1) } else if rest.starts_with('m') { (1, 60, 1) } else if rest.starts_with('s') { (2, 1, 1) } else { return None };
+        if last.is_some_and(|l| rank <= l) {
+            return None;
+        }
+        last = Some(rank);
+        total = total.checked_add(v.checked_mul(unit)?)?;
+        rest = &rest[len..];
+    }
+    last.map(|_| total)
+}
+
+/// « 18:00 », « 18.30 », « 9 » (o'clock): the next such time after `now`; or a duration (« 20m ») from now.
+fn parse_when(token: &str, now: DateTime<Local>) -> Option<DateTime<Local>> {
+    let (h, m) = token.split_once([':', '.']).map_or((token, None), |(h, m)| (h, Some(m)));
+    if token.len() <= 5 && (1..=2).contains(&h.len()) && h.bytes().all(|b| b.is_ascii_digit()) && m.is_none_or(|m| m.len() == 2 && m.bytes().all(|b| b.is_ascii_digit())) {
+        let (h, m): (u32, u32) = (h.parse().ok()?, m.map_or(Some(0), |m| m.parse().ok())?);
+        let at = now.date_naive().and_hms_opt(h, m, 0)?.and_local_timezone(Local).earliest()?;
+        return Some(if at <= now { at + chrono::Duration::days(1) } else { at });
+    }
+    let d = if token.contains(['h', 'm', 's']) { parse_duration(token)? } else { return None };
+    Some(now + chrono::Duration::seconds(d as i64))
+}
+
+pub(super) fn parse_quick(q: &str, now: DateTime<Local>) -> Option<Quick> {
+    let q = q.trim();
+    if let Some(c) = q.strip_prefix('>') {
+        let c = c.trim();
+        return (!c.is_empty()).then(|| Quick::Run(c.into()));
+    }
+    let mut words = q.split_whitespace();
+    let first = words.next()?.to_lowercase();
+    let rest: Vec<&str> = words.collect();
+    if TIMER_WORDS.contains(&first.as_str()) {
+        return parse_duration(&rest.join(" ")).filter(|s| (1..=MAX_SECS).contains(s)).map(Quick::Timer);
+    }
+    if REMIND_WORDS.contains(&first.as_str()) && rest.len() >= 2 {
+        let at = parse_when(rest[0], now)?;
+        return ((at - now).num_seconds() <= MAX_SECS as i64).then(|| Quick::Remind(at, rest[1..].join(" ")));
+    }
+    None
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub(super) enum Item {
     /// A computed answer, a dock setting said in words, a Windows settings page (`answer.rs`).
@@ -94,6 +171,9 @@ pub(super) enum Item {
     Path { path: String, name: String, is_dir: bool, exact: bool },
     App { name: String, path: String, folder: Option<String> },
     Action(usize),
+    Quick(Quick),
+    /// A clipboard history text (« #… »): Enter pastes it.
+    Clip { id: u64, text: String },
     Url(String),
     Web(String),
 }
@@ -102,7 +182,7 @@ pub(super) enum Item {
 /// from its first letters: the Start menu runs it on Enter before a loosely matching app.
 pub(super) fn said(item: &Item, q: &str) -> bool {
     match item {
-        Item::Answer(Answer::Value { .. } | Answer::Tweak { .. }) | Item::Path { .. } | Item::Say(_) => true,
+        Item::Answer(Answer::Value { .. } | Answer::Tweak { .. }) | Item::Path { .. } | Item::Say(_) | Item::Quick(_) | Item::Clip { .. } => true,
         Item::Action(i) => ACTIONS[*i].3.iter().any(|w| fold(q.trim()).starts_with(&fold(w))),
         _ => false,
     }
@@ -118,6 +198,28 @@ pub(super) struct Search {
     /// The tile is the magnifying glass only: the flyout carries the input.
     compact: bool,
     rates_asked: bool,
+    /// Ctrl+Shift+Enter: the next run is as administrator (« > command »).
+    pub(super) admin: bool,
+}
+
+/// The clipboard history's texts, while the Clipboard module is on (its widget keeps the history).
+fn clips(cx: &Cx) -> Vec<(u64, String)> {
+    if cx.settings.disabled_modules.iter().any(|m| m == "clipboard") {
+        return Vec::new();
+    }
+    let all = cx.data.get("clipboard:changed").as_array().map(Vec::as_slice).unwrap_or_default();
+    all.iter().filter(|c| text(c, "kind") == "text").filter_map(|c| Some((c.get("id")?.as_u64()?, text(c, "text").to_string()))).collect()
+}
+
+/// Why « # » lists nothing.
+fn clips_note(cx: &Cx) -> &'static str {
+    if cx.settings.disabled_modules.iter().any(|m| m == "clipboard") {
+        "search.clipsDisabled"
+    } else if cx.data.get("clipboard:changed").is_null() {
+        "search.clipsOff"
+    } else {
+        "search.noClips"
+    }
 }
 
 impl Search {
@@ -125,6 +227,15 @@ impl Search {
         let q = self.query.trim();
         if q.is_empty() {
             return Vec::new();
+        }
+        // « #text »: only clipboard texts, from the first letter (a lone « # » lists the latest).
+        if let Some(cq) = q.strip_prefix('#') {
+            let cq = fold(cq.trim());
+            return clips(cx).into_iter().filter(|(_, t)| fold(t).contains(&cq)).take(8).map(|(id, text)| Item::Clip { id, text }).collect();
+        }
+        let quick = parse_quick(q, Local::now());
+        if let Some(run @ Quick::Run(_)) = quick {
+            return vec![Item::Quick(run)];
         }
         let r = cx.data.get("search");
         // Results for another query (still typing) are not shown.
@@ -138,12 +249,12 @@ impl Search {
         }
         let rates: Option<std::collections::HashMap<String, f64>> = serde_json::from_value(cx.data.get("rates").clone()).ok();
         let fr = cx.lang == lucent_core::i18n::Lang::Fr;
-        let answers = answer::answers(q, fr, chrono::Utc::now(), rates.as_ref());
+        let answers = answer::answers(q, cx.lang, chrono::Utc::now(), rates.as_ref());
         // A setting both understood is listed once.
         let says: Vec<Say> = say::rows(q, fr).into_iter().filter(|s| !answers.iter().any(|a| matches!(a, Answer::Tweak { tweak, .. } if s.act == Act::Tweak(tweak.clone())))).collect();
         let said = |c: Cmd| says.iter().any(|s| s.act == c.act());
         let actions: Vec<Item> = ACTIONS.iter().enumerate().filter(|(_, a)| matches_word(q, a.3) && !said(a.0)).map(|(i, _)| Item::Action(i)).collect();
-        let mut out: Vec<Item> = says.into_iter().map(Item::Say).chain(answers.into_iter().map(Item::Answer)).collect();
+        let mut out: Vec<Item> = quick.map(Item::Quick).into_iter().chain(says.into_iter().map(Item::Say)).chain(answers.into_iter().map(Item::Answer)).collect();
         out.extend(hits
             .iter()
             .map(|h| Item::App { name: text(h, "name").into(), path: text(h, "path").into(), folder: h.get("folder").and_then(Value::as_str).map(str::to_string) })
@@ -170,6 +281,8 @@ impl Search {
             Item::Answer(a) => format!("ans:{a:?}"),
             Item::Widget(id) => format!("w:{id}"),
             Item::File { path, .. } => format!("f:{path}"),
+            Item::Quick(_) => "quick".into(),
+            Item::Clip { id, .. } => format!("c:{id}"),
             Item::Url(_) => "url".into(),
             Item::Web(_) => "web".into(),
         }
@@ -177,6 +290,7 @@ impl Search {
 
     /// Run a row. False: it waits for a second Enter (Restart, Shut down).
     pub(super) fn run(&mut self, ui: &mut Ui, item: &Item) -> bool {
+        let admin = std::mem::take(&mut self.admin);
         match item {
             Item::Path { path, .. } => ui.act(Act::OpenPath(path.clone())),
             Item::App { path, .. } => ui.act(Act::Launch(path.clone())),
@@ -201,6 +315,17 @@ impl Search {
             Item::Answer(Answer::Value { copy, .. }) => ui.act(Act::CopyText(copy.clone())),
             Item::Answer(Answer::Tweak { tweak, .. }) => ui.act(Act::Tweak(tweak.clone())),
             Item::Answer(Answer::Page { uri, .. }) => ui.act(Act::Open((*uri).into())),
+            Item::Quick(Quick::Run(c)) => ui.act(Act::RunTerminal(c.clone(), admin)),
+            Item::Quick(Quick::Timer(secs)) => {
+                let cx = ui.cx;
+                let body = cx.tf("search.timerDoneBody", &[("time", &super::format::duration(cx.lang, *secs as f64))]);
+                ui.act(Act::Remind(*secs, cx.t("search.timerDone").into(), body));
+            }
+            Item::Quick(Quick::Remind(at, text)) => {
+                let secs = (*at - Local::now()).num_seconds().max(0) as u64;
+                ui.act(Act::Remind(secs, ui.cx.t("search.reminder").into(), text.clone()));
+            }
+            Item::Clip { id, .. } => ui.act(Act::ClipPaste(*id)),
             Item::Widget(id) => ui.act(Act::AddWidget(id)),
             // A folder opens in Explorer, a file in its own app.
             Item::File { path, is_dir: true, .. } => ui.act(Act::OpenPath(path.clone())),
@@ -245,7 +370,20 @@ impl Search {
             }
             Item::Answer(Answer::Value { title, sub, .. }) => (title.clone(), sub.clone(), Some('\u{E8EF}')),
             Item::Answer(Answer::Tweak { title, sub, .. }) => (title.clone(), sub.clone(), Some('\u{E790}')),
-            Item::Answer(Answer::Page { title, .. }) => (title.clone(), lucent_core::i18n::bi(cx.lang, "Paramètres Windows", "Windows settings").into(), Some('\u{E713}')),
+            Item::Answer(Answer::Page { key, uri }) => {
+                let sub = if uri.starts_with("ms-settings:") { cx.t("search.winSettings") } else { "" };
+                (cx.t(key).into(), sub.into(), Some('\u{E713}'))
+            }
+            Item::Quick(Quick::Run(c)) => (cx.tf("search.run", &[("command", c)]), cx.t("palette.command").into(), Some('\u{E756}')),
+            Item::Quick(Quick::Timer(secs)) => (cx.tf("search.timer", &[("time", &super::format::duration(cx.lang, *secs as f64))]), cx.t("palette.command").into(), Some(glyph::TIMER)),
+            Item::Quick(Quick::Remind(at, text)) => {
+                let time = super::format::start_time(cx.lang, &cx.settings.time_format, at.naive_local(), false, Local::now().date_naive());
+                (cx.tf("search.remind", &[("time", &time), ("text", text)]), cx.t("palette.command").into(), Some(glyph::BELL))
+            }
+            Item::Clip { text, .. } => {
+                let line = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim().to_string();
+                (line, crate::picker::widget_name(cx.lang, "clipboard").into(), Some(glyph::PASTE))
+            }
             Item::File { name, path, is_dir } => {
                 let folder = std::path::Path::new(path).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
                 if *is_dir {
@@ -359,7 +497,8 @@ impl DockWidget for Search {
                     self.selected = (self.selected + items.len() - 1) % items.len();
                     self.armed = None;
                 }
-                KeyIn::Enter => {
+                KeyIn::Enter | KeyIn::AdminEnter => {
+                    self.admin = k == KeyIn::AdminEnter;
                     if let Some(item) = items.get(self.selected.min(items.len().saturating_sub(1))).cloned() {
                         if self.run(ui, &item) {
                             self.query.clear();
@@ -388,9 +527,11 @@ impl DockWidget for Search {
             return y + 16.0 - r[1];
         }
         let looks_path = looks_like_path(&q);
-        let none = if looks_path { items.is_empty() } else { items.iter().all(|i| matches!(i, Item::Web(_) | Item::Url(_) | Item::Action(_) | Item::Answer(_) | Item::Say(_) | Item::Widget(_))) };
-        if none && text(cx.data.get("search"), "query") == self.query {
-            ui.label(cx.t(if looks_path { "search.noPath" } else { "search.noResults" }), small, 400, r[0], r[2], y + 10.0, Align::Start, muted_c);
+        let clip_q = q.starts_with('#');
+        let none = if looks_path || clip_q { items.is_empty() } else { items.iter().all(|i| matches!(i, Item::Web(_) | Item::Url(_) | Item::Action(_) | Item::Answer(_) | Item::Say(_) | Item::Widget(_))) };
+        if none && (clip_q || text(cx.data.get("search"), "query") == self.query) {
+            let note = if looks_path { "search.noPath" } else if clip_q { clips_note(cx) } else { "search.noResults" };
+            ui.label(cx.t(note), small, 400, r[0], r[2], y + 10.0, Align::Start, muted_c);
             y += 24.0;
         }
         self.selected = self.selected.min(items.len().saturating_sub(1));
@@ -418,7 +559,8 @@ impl DockWidget for Search {
             }
         }
         y += list_h + 6.0;
-        ui.label(cx.t("search.hint"), small, 400, r[0], r[2], y + 8.0, Align::Start, faint);
+        let hint = if matches!(items.first(), Some(Item::Quick(Quick::Run(_)))) { format!("{} · {}", cx.t("search.hint"), cx.t("search.runAdminHint")) } else { cx.t("search.hint").into() };
+        ui.label(&hint, small, 400, r[0], r[2], y + 8.0, Align::Start, faint);
         y + 16.0 - r[1]
     }
 
@@ -446,5 +588,31 @@ mod tests {
         assert!(matches_word("redém", ACTIONS[2].3) && matches_word("shutdown now", ACTIONS[3].3));
         assert!(!matches_word("re", ACTIONS[2].3));
         assert_eq!(encode("a b&é"), "a%20b%26%C3%A9");
+    }
+
+    #[test]
+    fn quick_commands_are_parsed() {
+        use chrono::TimeZone;
+        for (t, s) in [("10", 600), ("10m", 600), ("90s", 90), ("1h30", 5400), ("1h 30m", 5400), ("1:30", 5400), ("2min", 120), ("1h5m10s", 3910)] {
+            assert_eq!(parse_duration(t), Some(s), "{t}");
+        }
+        for t in ["", "abc", "10x", "30m1h", "1:3", "m"] {
+            assert_eq!(parse_duration(t), None, "{t}");
+        }
+        let now = Local.with_ymd_and_hms(2026, 1, 15, 10, 0, 0).unwrap();
+        assert_eq!(parse_quick("timer 10", now), Some(Quick::Timer(600)));
+        assert_eq!(parse_quick("Minuteur 1h30", now), Some(Quick::Timer(5400)));
+        assert_eq!(parse_quick("timer 8d", now), None);
+        assert_eq!(parse_quick("timer 9999", now), Some(Quick::Timer(599_940)));
+        assert_eq!(parse_quick("timer 99999", now), None);
+        assert_eq!(parse_quick("ricorda 18:00 chiamare Marco", now), Some(Quick::Remind(Local.with_ymd_and_hms(2026, 1, 15, 18, 0, 0).unwrap(), "chiamare Marco".into())));
+        // A time already gone today is tomorrow's.
+        assert_eq!(parse_quick("remind 9 call", now), Some(Quick::Remind(Local.with_ymd_and_hms(2026, 1, 16, 9, 0, 0).unwrap(), "call".into())));
+        assert_eq!(parse_quick("remind 20m tea", now), Some(Quick::Remind(now + chrono::Duration::minutes(20), "tea".into())));
+        assert_eq!(parse_quick("remind 25:00 x", now), None);
+        assert_eq!(parse_quick("remind 18:00", now), None);
+        assert_eq!(parse_quick(">  ipconfig /all ", now), Some(Quick::Run("ipconfig /all".into())));
+        assert_eq!(parse_quick(">", now), None);
+        assert_eq!(parse_quick("timeline", now), None);
     }
 }

@@ -726,9 +726,8 @@ fn build() -> Table {
         ),
     );
     b.row(K("settings.dockOffset"), Some("settings.dockOffsetHint"), Ctl::Slider { get: |s| s.dock_offset.min(48.0), set: |s, v| s.dock_offset = v, min: 0.0, max: 48.0, step: 1.0, fmt: px });
-    b.row(K("settings.allMonitors"), Some("settings.allMonitorsHint"), toggle!(dock_all_monitors));
-    b.row(K("settings.glassAllMonitors"), Some("settings.glassAllMonitorsHint"), toggle!(glass_all_monitors)).show = |s| s.dock_all_monitors;
     b.row(K("settings.hideFullscreen"), Some("settings.hideFullscreenHint"), toggle!(hide_on_fullscreen));
+    b.row(K("settings.unreadBadges"), Some("settings.unreadBadgesHint"), toggle!(unread_badges));
     b.row(K("settings.macosWindowAnimation"), Some("settings.macosWindowAnimationHint"), toggle!(macos_window_animation));
     b.row(
         K("settings.windowAnimationStyle"),
@@ -797,6 +796,7 @@ fn build() -> Table {
         }),
     );
     b.row(K("settings.altTab"), Some("settings.altTabHint"), toggle!(alt_tab));
+    b.row(K("settings.appHotkeys"), Some("settings.appHotkeysHint"), toggle!(app_hotkeys));
     b.row(K("settings.searchHotkey"), Some("settings.searchHotkeyHint"), toggle!(search_hotkey));
     // The Lucent menu's option rows: each shown unless the user hid it.
     b.sec(K("settings.sysmenuTools"), Some("settings.sysmenuToolsHint"));
@@ -1075,6 +1075,7 @@ fn build() -> Table {
     b.row(K("settings.resetHistory"), Some("settings.resetHistoryHint"), Ctl::Actions(&[(K("common.reset"), Cmd::ResetHistory)]));
     b.sec(Native(Text::Shortcuts), None);
     b.row(K("settings.winKeyMenu"), None, Ctl::Info(|_| "Win".into(), None));
+    b.row(K("settings.appHotkeys"), None, Ctl::Info(|_| "Win + 1 … 0".into(), None));
     b.row(K("settings.searchHotkey"), None, Ctl::Info(|_| "Alt + Space".into(), None));
     b.row(K("settings.restoreNow"), Some("settings.restoreNowHint"), Ctl::Info(|_| "Ctrl + Alt + Shift + R".into(), None));
 

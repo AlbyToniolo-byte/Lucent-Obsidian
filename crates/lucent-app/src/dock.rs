@@ -28,9 +28,9 @@ use crate::ui::drag;
 
 /// Transparent canvas around the pill (`MAG_HEADROOM` + the pill's 1 px border, as around the WebGL canvas).
 pub const PAD: f32 = 23.0;
-/// Room above the pill's pad for the app-name label, the context menu and the window preview card (its 174 px, the
-/// 28 px lift and its shadow).
-pub const TOP: f32 = 198.0;
+/// Room above the pill's pad for the app-name label, the context menu and the window preview card (its 174 px, its
+/// 30 px media row, the 28 px lift and its shadow).
+pub const TOP: f32 = 228.0;
 /// A left / right bar's window width (CSS px): the column and its popups beside it.
 pub const SIDE_ACROSS: f32 = 760.0;
 /// The strip's window height behind a side bar (CSS px): room for any flyout above / below the strip, whatever the
@@ -375,6 +375,10 @@ pub struct Dock {
     hover_app: Option<(String, f32)>,
     preview_press: Option<(usize, bool)>,
     preview_stale: bool,
+    /// A press on a preview's media button (item, button), and play / pause flipped at once on click: (playing, when,
+    /// the status then), until the player's own status changes or 2 s pass.
+    media_press: Option<(usize, usize)>,
+    media_flip: Option<(bool, std::time::Instant, String)>,
     /// The widgets on this dock, and the whole stored strip (apps included) for their order.
     pub widgets: Widgets,
     pub layout_items: Vec<Item>,
@@ -540,6 +544,8 @@ impl Dock {
             hover_app: None,
             preview_press: None,
             preview_stale: false,
+            media_press: None,
+            media_flip: None,
             widgets: Widgets::new(Vec::new()),
             layout_items: vec![Item { instance: "apps-default".into(), widget: "apps".into(), span: Span::Auto }],
             room: 0.0,
@@ -902,6 +908,25 @@ impl Dock {
         self.preview = None;
         self.preview_alpha = 0.0;
         self.preview_press = None;
+        self.media_press = None;
+    }
+
+    /// `app_id` is the app playing the current media (its exe is the SMTC source).
+    fn plays_media(&self, app_id: &str) -> bool {
+        use crate::widgets::media::{exe_key, same_app};
+        let m = self.widgets.data.get("media:state");
+        let source = m.get("sourceApp").and_then(serde_json::Value::as_str).unwrap_or_default();
+        let exe = self.apps.iter().find(|a| a.id == app_id).and_then(|a| a.exe_path.as_deref()).unwrap_or_default();
+        m.get("available").and_then(serde_json::Value::as_bool).unwrap_or(false) && !source.is_empty() && same_app(&exe_key(source), &exe_key(exe))
+    }
+
+    /// Playing, as the preview's toggle shows it: the click's flip until the player answers (or 2 s pass).
+    fn media_playing(&self) -> bool {
+        let status = self.widgets.data.get("media:state").get("status").and_then(serde_json::Value::as_str).unwrap_or_default();
+        match &self.media_flip {
+            Some((on, at, was)) if was == status && at.elapsed().as_secs_f32() < 2.0 => *on,
+            _ => status == "Playing",
+        }
     }
 
     /// The card for `app_id` over its icon (titles shortened with `m`).
@@ -913,7 +938,8 @@ impl Dock {
         let title_of = |t: &str, max: f32| preview::ellipsize(t, max, |x| m.measure(x, style)[0] / s);
         let pill = self.pill();
         let below = self.top().then_some(pill[1] + pill[3]);
-        let fresh = Preview::new(&self.apps[i], anchor, pill[1], below, self.window.0, self.rtl(), title_of);
+        let media = self.plays_media(app_id);
+        let fresh = Preview::new(&self.apps[i], anchor, pill[1], below, self.window.0, self.rtl(), media, title_of);
         let same = self.preview.as_ref().is_some_and(|p| p.app == app_id);
         self.preview = fresh;
         if !same {
@@ -1483,6 +1509,14 @@ impl Dock {
                 self.close_preview();
             }
         }
+        // The media row comes and goes with the player.
+        self.preview_stale |= self.preview.as_ref().is_some_and(|pv| pv.items.first().is_some_and(|it| it.media.is_some()) != self.plays_media(&pv.app));
+        if let Some((_, at, _)) = self.media_flip.as_ref().filter(|_| self.preview.is_some()) {
+            let left = 2.0 - at.elapsed().as_secs_f32();
+            if left > 0.0 {
+                wake = Some(wake.map_or(left, |o: f32| o.min(left)));
+            }
+        }
         if std::mem::take(&mut self.preview_stale) {
             if let Some(id) = self.preview.as_ref().map(|p| p.app.clone()) {
                 if self.apps.iter().any(|a| a.id == id && !a.windows.is_empty()) {
@@ -1603,7 +1637,8 @@ impl Dock {
         // From here on, a layer of its own: these cards hide the texts of an open flyout under them.
         let (mut quads, mut texts) = (std::mem::take(&mut p.quads), std::mem::take(&mut p.texts));
         self.paint_label(&mut p, m, &slots);
-        self.paint_preview(&mut p, m);
+        let want = self.paint_preview(&mut p, m);
+        self.widgets.want_pictures.extend(want);
         self.paint_menu(&mut p, m);
         self.paint_pull(&mut p, &tiles);
         self.fold = self.make_fold(&tiles);
@@ -1840,8 +1875,10 @@ impl Dock {
         p.text(m, &name, self.size.small, 600, false, x + 9.0, y + lh / 2.0, false, with_alpha(t.text, a));
     }
 
-    fn paint_preview(&self, p: &mut Painter, m: &mut dyn Measure) {
-        let Some(pv) = &self.preview else { return };
+    /// Returns the pictures it wants (minimized windows' genie snapshots), as widgets do.
+    fn paint_preview(&self, p: &mut Painter, m: &mut dyn Measure) -> Vec<(String, String)> {
+        let mut want = Vec::new();
+        let Some(pv) = &self.preview else { return want };
         let t = &self.theme;
         let a = self.preview_alpha;
         let rtl = self.rtl();
@@ -1861,7 +1898,7 @@ impl Dock {
             let [ix, iy, iw, _] = it.rect;
             let hovered = pv.hover == Some(i);
             if hovered {
-                p.quad(Quad::new(ix, iy, iw, preview::ITEM_H, t.card_hover).radius(preview::ITEM_RADIUS).opacity(a));
+                p.quad(Quad::new(ix, iy, iw, it.rect[3], t.card_hover).radius(preview::ITEM_RADIUS).opacity(a));
             }
             // Title row: app icon, title, then the close button while hovered (mirrored right to left).
             let cy = iy + preview::ITEM_PAD + preview::TITLE_H / 2.0;
@@ -1882,10 +1919,24 @@ impl Dock {
                 let gw = m.measure("\u{00D7}", style)[0] / p.s;
                 p.text(m, "\u{00D7}", 13.0, 600, false, c[0] + (c[2] - gw) / 2.0, c[1] + c[3] / 2.0, false, color);
             }
-            // Thumbnail box: DWM draws the live window over it; a minimized window shows its app icon instead.
+            // Thumbnail box: DWM draws the live window over it; a minimized window shows the genie's picture of it, else
+            // its app icon.
             let th = it.thumb;
             p.quad(Quad::new(th[0], th[1], th[2], th[3], t.card).radius(preview::THUMB_RADIUS).border(1.0, t.border).opacity(a));
-            if it.minimized {
+            let snap = it.minimized.then(|| lucent_core::win32::genie_funnel::kept_id(it.hwnd as isize)).flatten().map(|id| format!("genie:{}:{id}", it.hwnd));
+            let shown = snap.is_some_and(|key| match self.pictures.peek(&key) {
+                Some((layer, b)) => {
+                    want.push((key, String::new()));
+                    let (r, uv) = widgets::ui::fit_picture(th, b, true);
+                    p.quad(Quad::new(r[0], r[1], r[2], r[3], [0.0; 4]).radius(preview::THUMB_RADIUS).picture(layer, uv).opacity(a));
+                    true
+                }
+                None => {
+                    want.push((key.clone(), key));
+                    false
+                }
+            });
+            if it.minimized && !shown {
                 let s = 36.0;
                 let (tcx, tcy) = (th[0] + th[2] / 2.0, th[1] + th[3] / 2.0 - 9.0);
                 icon(p, [tcx - s / 2.0, tcy - s / 2.0, s, s]);
@@ -1894,7 +1945,22 @@ impl Dock {
                 let lw = m.measure(label, style)[0] / p.s;
                 p.text(m, label, preview::TITLE_FONT, 400, false, tcx - lw / 2.0, tcy + s / 2.0 + 10.0, false, with_alpha(t.muted, a));
             }
+            if let Some(buttons) = it.media {
+                let state = self.widgets.data.get("media:state");
+                let can = |k: &str| state.get(k).and_then(serde_json::Value::as_bool).unwrap_or(false);
+                let toggle = if self.media_playing() { widgets::ui::glyph::PAUSE } else { widgets::ui::glyph::PLAY };
+                for (k, (g, on)) in [(widgets::ui::glyph::PREV, can("canPrevious")), (toggle, true), (widgets::ui::glyph::NEXT, can("canNext"))].into_iter().enumerate() {
+                    let b = buttons[k];
+                    let hot = on && (self.media_press == Some((i, k)) || preview::inside(b, self.cursor));
+                    if hot {
+                        p.quad(Quad::new(b[0], b[1], b[2], b[3], t.track).radius(preview::ITEM_RADIUS - preview::ITEM_PAD).opacity(a));
+                    }
+                    let ink = if on { t.text } else { t.faint };
+                    p.glyph(m, g, 13.0, b[0] + b[2] / 2.0, b[1] + b[3] / 2.0, with_alpha(ink, a));
+                }
+            }
         }
+        want
     }
 
     /// A pulled widget: a glass card of its size follows the pointer, rimmed once release takes it off
@@ -2169,6 +2235,10 @@ impl Dock {
                 return;
             }
         }
+        if let Some(b) = self.preview.as_ref().and_then(|pv| pv.media_at(p)) {
+            self.media_press = Some(b);
+            return;
+        }
         if let Some(hit) = self.preview.as_ref().filter(|pv| preview::inside(pv.rect, p)).map(|pv| pv.item_at(p)) {
             // On the card: an item (or its close button); the card's own padding takes the press and does nothing.
             self.preview_press = hit;
@@ -2360,6 +2430,26 @@ impl Dock {
                 }
                 return Some(Command::Apply(NewSettings(Box::new(self.settings.clone()))));
             }
+        }
+        if let Some(b) = self.media_press.take() {
+            if button == Button::Left && self.preview.as_ref().and_then(|pv| pv.media_at(p)) == Some(b) {
+                use lucent_core::win32::media_smtc::MediaCommand;
+                let state = self.widgets.data.get("media:state");
+                let can = |k: &str| state.get(k).and_then(serde_json::Value::as_bool).unwrap_or(false);
+                let cmd = match b.1 {
+                    0 => can("canPrevious").then_some(MediaCommand::Previous),
+                    1 => {
+                        let status = state.get("status").and_then(serde_json::Value::as_str).unwrap_or_default().to_string();
+                        self.media_flip = Some((!self.media_playing(), std::time::Instant::now(), status));
+                        Some(MediaCommand::TogglePlayPause)
+                    }
+                    _ => can("canNext").then_some(MediaCommand::Next),
+                };
+                if let Some(cmd) = cmd {
+                    self.widgets.push_act(Act::Media(cmd));
+                }
+            }
+            return None;
         }
         if let Some((i, close)) = self.preview_press.take() {
             let pv = self.preview.as_mut()?;

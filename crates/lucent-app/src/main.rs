@@ -388,6 +388,16 @@ fn start_picture_thread(proxy: EventLoopProxy<UserEvent>) -> Sender<(String, Str
                 }
                 continue;
             }
+            // A minimized window's genie picture (`genie:<hwnd>:<id>`, dock.rs's preview card).
+            if let Some(hwnd) = src.strip_prefix("genie:").and_then(|r| r.split(':').next()?.parse::<isize>().ok()) {
+                let pic = lucent_core::win32::genie_funnel::kept_rgba(hwnd, lucent_render::PICTURE_SIZE as usize)
+                    .and_then(|(w, h, rgba)| image::RgbaImage::from_raw(w, h, rgba))
+                    .and_then(ui::icons::picture_mips_img);
+                if proxy.send_event(UserEvent::Picture(key, pic)).is_err() {
+                    return;
+                }
+                continue;
+            }
             let bytes = ui::icons::picture_bytes(&src);
             let pic = bytes.as_deref().and_then(ui::icons::picture_mips);
             if proxy.send_event(UserEvent::Picture(key.clone(), pic)).is_err() {
@@ -1065,9 +1075,8 @@ impl App {
         // The LiveIsland follows the media session whatever the dock shows; pinned widgets read what they read on the bar.
         // The wheel over app icons sets their volume: the mixer is always read.
         needs.push(Need::Mixer);
-        if self.island_item.is_some() {
-            needs.push(Need::Media);
-        }
+        // The window preview card shows media controls on the app that plays: the media session is always read.
+        needs.push(Need::Media);
         needs.extend(self.pinned.iter().flat_map(|p| p.needs()));
         if let Some(p) = &self.picker {
             needs.extend(p.needs());

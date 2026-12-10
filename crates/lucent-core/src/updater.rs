@@ -12,9 +12,9 @@ use serde::Serialize;
 use serde_json::Value;
 
 /// The manifest: an asset of the latest GitHub release.
-pub const FEED: &str = "https://github.com/Ayoub-Yone/Lucent-Obsidian/releases/latest/download/latest.json";
-/// `plugins.updater.pubkey` of src-tauri/tauri.conf.json (minisign key id A6F52293A5FCBBB1).
-pub const PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEE2RjUyMjkzQTVGQ0JCQjEKUldTeHUveWxreUwxcG9sVElUNmU3dUwvL2x0UjU2bS94Z2xKNlQxOXpYL051Y1pjZUw1blZpNXcK";
+pub const FEED: &str = "https://github.com/AlbyToniolo-byte/lucent-obsidian/releases/latest/download/latest.json";
+/// The fork's key, the same as AlbyToniolo-byte/Lucent's `plugins.updater.pubkey` (minisign key id 9B30C82F41CFE8DF).
+pub const PUBKEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDlCMzBDODJGNDFDRkU4REYKUldUZjZNOUJMOGd3bTdISHVzYWszOEoxM1M0enFwOVgzanhnbjJPeEpzeVp2Sk9ja21vbVZYN1YK";
 /// The manifest's platform entry.
 const PLATFORM: &str = "windows-x86_64";
 

@@ -2,6 +2,9 @@ name: build
 on:
   push:
     branches: [main]
+  # The fork's pull requests are merged once this is green.
+  pull_request:
+    branches: [main]
   workflow_dispatch:
     inputs:
       installer_run:

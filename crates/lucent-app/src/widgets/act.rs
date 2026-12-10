@@ -77,6 +77,11 @@ pub enum Act {
     Search(String),
     /// Search answers: copy a value, change a dock setting, fetch the day's currency rates (answered as `rates`).
     CopyText(String),
+    /// Search « > command »: the line in a Command Prompt that stays open (true: as administrator).
+    RunTerminal(String, bool),
+    /// Search « timer » / « remind »: a Windows notification (title, body) in that many seconds.
+    /// shortcut: kept in memory only, lost if Lucent quits before it fires; persist in SQLite if users ask.
+    Remind(u64, String, String),
     Tweak(super::answer::Tweak),
     Rates,
     /// Windows' dark mode on / off (Quick Toggles).
@@ -656,6 +661,14 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
             });
         }
         Act::CopyText(t) => report("copy", clipboard::copy_text(&t)),
+        Act::RunTerminal(c, admin) => slow("terminal", move || report("terminal", apps_enum::run_in_terminal(&c, admin))),
+        Act::Remind(secs, title, body) => {
+            rt.spawn(async move {
+                tokio::time::sleep(Duration::from_secs(secs)).await;
+                // Shown even under « Ne pas déranger »: the user set it a moment ago.
+                lucent_core::win32::notify::toast(&title, &body);
+            });
+        }
         Act::Tweak(t) => {
             use super::answer::Tweak;
             edit_settings(host, |s| match t {

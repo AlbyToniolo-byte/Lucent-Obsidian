@@ -1,4 +1,4 @@
-//! Settings › About › Updates: one check or download at a time, checked at start and every 3 hours (`watch`) and on
+//! Settings › About › Updates: one check or download at a time, checked at start and every 15 minutes (`watch`) and on
 //! demand, every state published as the `update` topic:
 //! `checking` → `latest` | `no-release` | `error` | `available` → `downloading` → `verified` | `failed`.
 //! Installing is the app's job (`Do::Install`): taskbar back, mutex released, installer started, exit.
@@ -18,13 +18,14 @@ static BUSY: AtomicBool = AtomicBool::new(false);
 /// « Update now » (Start menu): install as soon as the download is verified.
 static INSTALL_WHEN_READY: AtomicBool = AtomicBool::new(false);
 
-/// Checks at start, then every 3 hours, until an update is found (then it waits for the user).
+/// Checks at start, then every 15 minutes (the fork's releases show up soon), until an update is found (then it waits
+/// for the user).
 pub async fn watch(host: HostRef) {
     loop {
         if FOUND.lock().is_none() {
             check(host.clone()).await;
         }
-        tokio::time::sleep(Duration::from_secs(3 * 3600)).await;
+        tokio::time::sleep(Duration::from_secs(15 * 60)).await;
     }
 }
 

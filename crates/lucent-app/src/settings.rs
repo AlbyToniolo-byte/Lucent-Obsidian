@@ -724,8 +724,6 @@ fn build() -> Table {
         ),
     );
     b.row(K("settings.dockOffset"), Some("settings.dockOffsetHint"), Ctl::Slider { get: |s| s.dock_offset.min(48.0), set: |s, v| s.dock_offset = v, min: 0.0, max: 48.0, step: 1.0, fmt: px });
-    b.row(K("settings.allMonitors"), Some("settings.allMonitorsHint"), toggle!(dock_all_monitors));
-    b.row(K("settings.glassAllMonitors"), Some("settings.glassAllMonitorsHint"), toggle!(glass_all_monitors)).show = |s| s.dock_all_monitors;
     b.row(K("settings.hideFullscreen"), Some("settings.hideFullscreenHint"), toggle!(hide_on_fullscreen));
     b.row(K("settings.macosWindowAnimation"), Some("settings.macosWindowAnimationHint"), toggle!(macos_window_animation));
     b.row(

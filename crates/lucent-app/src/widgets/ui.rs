@@ -97,6 +97,8 @@ pub enum KeyIn {
     Text(String),
     Backspace,
     Enter,
+    /// Ctrl+Shift+Enter: run as administrator (search « > command »).
+    AdminEnter,
     Escape,
     Up,
     Down,

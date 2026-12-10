@@ -102,7 +102,7 @@ const VOC: &[(W, &str)] = &[
     (Downloads, "telechargement telechargements telecharger downloads download descargas heruntergeladen scaricati transferencias indirilenler загрузки التنزيلات دانلودها ダウンロード 다운로드 下载"),
     (Documents, "documents document documentos dokumente documenti documenten belgeler документы المستندات اسناد ドキュメント 문서 文档"),
     (Pictures, "images image photos photo pictures picture imagenes fotos bilder immagini imagens afbeeldingen resimler фото картинки الصور تصاویر 写真 画像 사진 图片 照片"),
-    (Trash, "corbeille poubelle trash bin papelera papierkorb cestino lixeira prullenbak coptu корзина корзину سله زباله ゴミ箱 휴지통 回收站"),
+    (Trash, "corbeille poubelle trash recycle bin papelera papierkorb cestino lixeira prullenbak coptu корзина корзину سله زباله ゴミ箱 ごみ箱 휴지통 回收站"),
     (Filler, "jveux veut le la les un une des de du d l s t au aux a et en sur dans moi mon ma mes ton ta tes ce cet cette ca c est il elle je tu j y peu peux pourrais peut veux voudrais stp svp plait plaît merci maintenant vite tout toute tres trop bien faire fais fait faut donc alors \
         prends prendre capturer vas va aller take get give go toma haz saca nimm gib prendi fai tira neem doe \n        the an to of in at it me my your this that is be i you can could would want please pls now just little bit really too very all and by for from app application programme program logiciel fichier file hey lucent\u{200B} ok \
         el los las al del por favor mi un poco quiero puedes ahora der die das den dem ein eine einen bitte mal auf zu zum mir mein meine ist etwas kannst du ich jetzt il lo gli i per favore puoi adesso po o os as no na um uma meu minha pode agora het een aub alsjeblieft mijn kun je nu naar op \
@@ -653,6 +653,7 @@ mod tests {
         all(Act::Power(PowerAction::Lock), &["verouille le pc", "lock my computer", "sperre den bildschirm"]);
         assert!(says("éteins le pc", true)[0].confirm && says("restart", true)[0].confirm);
         all(Act::OpenTarget("downloads".into()), &["ouvre mes telechargement", "open downloads", "dossier téléchargements"]);
+        all(Act::OpenTarget("recycle-bin".into()), &["cestino", "recycle bin", "corbeille", "open the trash", "ごみ箱"]);
         all(Act::Open("ms-screenclip:".into()), &["capture d'écran", "fais une capture decran", "take a screenshot"]);
         all(Act::ClearRam, &["vide la ram", "libère la mémoire", "free up memory"]);
         all(Act::Tweak(Tweak::Size("large")), &["agrandis la barre", "make the dock bigger"]);

@@ -81,6 +81,9 @@ pub enum Act {
     Rates,
     /// Windows' dark mode on / off (Quick Toggles).
     DarkMode(bool),
+    /// Lucent menu: « Rester éveillé » on / off, and « Vider la corbeille » (Windows confirms).
+    KeepAwake(bool),
+    EmptyBin,
     /// Gaming Hub: a URI, shortcut or program, with the arguments some launchers need (Riot).
     LaunchGame(String, String),
     /// The launcher: an app of the index added (path, name), Windows' Open dialog for a program or shortcut (owner,
@@ -843,6 +846,8 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
         }
         Act::LaunchGame(target, args) => slow("game", move || report("launch game", open_game(&target, &args))),
         Act::DarkMode(on) => slow("dark mode", move || report("dark mode", lucent_core::win32::color_mode::set_dark(on))),
+        Act::KeepAwake(on) => lucent_core::win32::power::set_keep_awake(on),
+        Act::EmptyBin => slow("empty bin", || report("empty recycle bin", lucent_core::win32::power::empty_recycle_bin())),
         Act::AppIconReset(id) => {
             if let Some(name) = host.settings().app_icons.get(&id).cloned() {
                 media::delete(&name);

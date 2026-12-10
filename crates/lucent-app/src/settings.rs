@@ -796,6 +796,30 @@ fn build() -> Table {
     );
     b.row(K("settings.altTab"), Some("settings.altTabHint"), toggle!(alt_tab));
     b.row(K("settings.searchHotkey"), Some("settings.searchHotkeyHint"), toggle!(search_hotkey));
+    // The Lucent menu's option rows: each shown unless the user hid it.
+    b.sec(K("settings.sysmenuTools"), Some("settings.sysmenuToolsHint"));
+    macro_rules! menu_opt {
+        ($i:literal) => {
+            b.row(K(crate::widgets::start::MENU_OPTS[$i].1), None, Ctl::Toggle(|s| !s.sysmenu_hidden.iter().any(|h| h == crate::widgets::start::MENU_OPTS[$i].0), |s, v| {
+                s.sysmenu_hidden.retain(|h| h != crate::widgets::start::MENU_OPTS[$i].0);
+                if !v {
+                    s.sysmenu_hidden.push(crate::widgets::start::MENU_OPTS[$i].0.into());
+                }
+            }))
+        };
+    }
+    menu_opt!(0);
+    menu_opt!(1);
+    menu_opt!(2);
+    menu_opt!(3);
+    menu_opt!(4);
+    menu_opt!(5);
+    menu_opt!(6);
+    menu_opt!(7);
+    menu_opt!(8);
+    menu_opt!(9);
+    menu_opt!(10);
+    menu_opt!(11);
 
     // ------------------------------------------------ Appearance
     b.tab = Tab::Appearance;

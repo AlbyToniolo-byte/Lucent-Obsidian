@@ -106,3 +106,40 @@ pub fn set_battery_saver(on: bool) -> Result<(), String> {
     }
     Ok(())
 }
+
+/// « Rester éveillé » (Lucent menu): while on, a parked thread holds "system and display required", so the PC does
+/// not sleep and the screen stays on, until it is turned off or Lucent quits. Ported from WinGlass.
+static AWAKE: std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>> = std::sync::Mutex::new(None);
+
+pub fn keep_awake() -> bool {
+    AWAKE.lock().is_ok_and(|a| a.is_some())
+}
+
+pub fn set_keep_awake(on: bool) {
+    use windows::Win32::System::Power::{ES_CONTINUOUS, ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState};
+    let Ok(mut awake) = AWAKE.lock() else { return };
+    if on && awake.is_none() {
+        let (tx, rx) = std::sync::mpsc::channel::<()>();
+        let started = std::thread::Builder::new().name("lucent-keep-awake".into()).spawn(move || {
+            // The state belongs to this thread: it lasts until the thread resets it or exits.
+            unsafe { SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED) };
+            let _ = rx.recv();
+            unsafe { SetThreadExecutionState(ES_CONTINUOUS) };
+        });
+        if started.is_ok() {
+            *awake = Some(tx);
+        }
+    } else if !on && let Some(tx) = awake.take() {
+        let _ = tx.send(());
+    }
+}
+
+/// Empties every drive's Recycle Bin; Windows asks for confirmation itself.
+pub fn empty_recycle_bin() -> Result<(), String> {
+    match unsafe { windows::Win32::UI::Shell::SHEmptyRecycleBinW(None, windows::core::PCWSTR::null(), 0) } {
+        Ok(()) => Ok(()),
+        // E_UNEXPECTED: already empty; ERROR_CANCELLED: the user said no to Windows' confirmation.
+        Err(e) if matches!(e.code().0 as u32, 0x8000_FFFF | 0x8007_04C7) => Ok(()),
+        Err(e) => Err(e.to_string()),
+    }
+}

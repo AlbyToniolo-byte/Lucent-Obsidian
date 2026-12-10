@@ -144,6 +144,11 @@ Function RetireMsi
     ${AndIf} $R4 != ""
       ; The name alone could be somebody else's « Lucent »: the product page must be ours too.
       ${WordFind} "$R4" "github.com/Ayoub-Yone/" "E+1{" $R6
+      ; The AlbyToniolo-byte fork of Lucent (its .msi points at that repository).
+      ${If} ${Errors}
+        ClearErrors
+        ${WordFind} "$R4" "github.com/AlbyToniolo-byte/" "E+1{" $R6
+      ${EndIf}
       ${IfNot} ${Errors}
         ${If} $R3 == "Lucent"
         ${OrIf} $R3 == "WinGloss"

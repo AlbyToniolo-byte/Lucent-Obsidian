@@ -807,7 +807,7 @@ mod tests {
         // "apps" is the dock's own icon strip (dock.rs), not a widget instance.
         let missing: Vec<&str> = KNOWN.iter().map(|&(id, _)| id).filter(|&id| id != "apps" && make(id).is_none()).collect();
         assert!(missing.is_empty(), "no native widget for {missing:?}");
-        assert_eq!(KNOWN.len(), 59, "the WebView registry has 55 widgets, plus the native folder, device batteries, Gaming Hub and Games");
+        assert_eq!(KNOWN.len(), 60, "the WebView registry has 55 widgets, plus the native folder, device batteries, Gaming Hub, Games and Steam friends");
     }
 
     #[test]

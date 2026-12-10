@@ -22,7 +22,7 @@ use crate::storage::settings::Settings;
 
 pub const PROVIDERS: &[&str] = &[
     "claude", "chatgpt", "gemini", "grok", "deepseek", "glm", "stripe", "polar", "dodo", "datafast", "gmail", "x",
-    "youtube", "instagram", "tiktok", "github", "leetcode", "api_counter", "weather", "calendar", "prayer",
+    "youtube", "instagram", "tiktok", "steam", "github", "leetcode", "api_counter", "weather", "calendar", "prayer",
 ];
 
 #[derive(Debug, Clone, Serialize)]
@@ -876,6 +876,57 @@ fn current_streak(calendar: &Value) -> u32 {
     streak
 }
 
+/// A Steam `GetPlayerSummaries` player as the widget's friend row, `None` without an id.
+fn steam_friend(p: &Value) -> Option<Value> {
+    let id = p.get("steamid")?.as_str()?;
+    // personastate: 0 offline, 1 online, 2 busy, 3 away, 4 snooze, 5 trade, 6 play.
+    let state = match p.get("personastate").and_then(|v| v.as_i64()).unwrap_or(0) {
+        0 => "offline",
+        2 => "busy",
+        3 | 4 => "away",
+        _ => "online",
+    };
+    let game = p.get("gameextrainfo").and_then(|g| g.as_str()).filter(|_| state != "offline");
+    Some(json!({
+        "id": id,
+        "name": p.get("personaname").and_then(|n| n.as_str()).unwrap_or(id),
+        "avatar": p.get("avatarmedium").and_then(|a| a.as_str()).unwrap_or(""),
+        "state": state,
+        "game": game,
+    }))
+}
+
+/// In game, then online, then away / busy, then offline; by name within each group.
+fn sort_steam_friends(friends: &mut [Value]) {
+    let rank = |f: &Value| match (f["game"].is_string(), f["state"].as_str()) {
+        (true, _) => 0,
+        (_, Some("online")) => 1,
+        (_, Some("offline")) => 3,
+        _ => 2,
+    };
+    friends.sort_by_cached_key(|f| (rank(f), f["name"].as_str().unwrap_or("").to_lowercase()));
+}
+
+async fn fetch_steam(ctx: &Ctx) -> R<Outcome> {
+    let (Some(key), Some(me)) = (ctx.secret("steam_api_key"), ctx.secret("steam_id")) else {
+        return Ok(Outcome::Unconfigured("Add your Steam Web API key and SteamID64 in Settings › Accounts".into()));
+    };
+    let list = send_json(CLIENT.get("https://api.steampowered.com/ISteamUser/GetFriendList/v1/").query(&[("key", key.as_str()), ("steamid", me.as_str()), ("relationship", "friend")]))
+        .await
+        .map_err(|e| if e.starts_with("HTTP 401") { "Steam friend list is private: make it public in Steam › Profile › Privacy".to_string() } else { e })?;
+    let ids: Vec<&str> = path(&list, "friendslist.friends")
+        .and_then(|f| f.as_array())
+        .map(|a| a.iter().filter_map(|f| f.get("steamid")?.as_str()).collect())
+        .unwrap_or_default();
+    let mut friends = Vec::new();
+    for chunk in ids.chunks(100) {
+        let v = send_json(CLIENT.get("https://api.steampowered.com/ISteamUser/GetPlayerSummaries/v2/").query(&[("key", key.as_str()), ("steamids", chunk.join(",").as_str())])).await?;
+        friends.extend(path(&v, "response.players").and_then(|p| p.as_array()).into_iter().flatten().filter_map(steam_friend));
+    }
+    sort_steam_friends(&mut friends);
+    Ok(Outcome::Data(json!({ "friends": friends })))
+}
+
 async fn fetch_leetcode(ctx: &Ctx) -> R<Outcome> {
     let user = ctx.settings.providers.leetcode_username.trim().to_string();
     if user.is_empty() {
@@ -1175,6 +1226,12 @@ fn simulate(id: &str, settings: &Settings) -> Option<Value> {
             let total: f64 = weeks.iter().flatten().sum();
             json!({ "login": "octocat", "weeks": weeks, "total": total, "notifications": 7, "notificationsMore": false })
         }
+        "steam" => json!({ "friends": [
+            { "id": "1", "name": "Marco", "avatar": "", "state": "online", "game": "Elden Ring" },
+            { "id": "2", "name": "Giulia", "avatar": "", "state": "online", "game": Value::Null },
+            { "id": "3", "name": "Sara", "avatar": "", "state": "away", "game": Value::Null },
+            { "id": "4", "name": "Paolo", "avatar": "", "state": "offline", "game": Value::Null },
+        ]}),
         "leetcode" => json!({ "username": "lucent", "solved": 412, "easy": 160, "medium": 210, "hard": 42, "streak": 14, "maxStreak": 61 }),
         "api_counter" => json!({ "value": 128400 + (Utc::now().timestamp() % 3600), "deltaToday": 2314, "label": settings.providers.api_counter_label }),
         "weather" => {
@@ -1230,6 +1287,7 @@ async fn fetch_one(ctx: &Ctx, id: &str) -> R<Outcome> {
         "youtube" => fetch_youtube(ctx).await,
         "instagram" => fetch_instagram(ctx).await,
         "tiktok" => fetch_tiktok(ctx).await,
+        "steam" => fetch_steam(ctx).await,
         "github" => fetch_github(ctx).await,
         "leetcode" => fetch_leetcode(ctx).await,
         "api_counter" => fetch_api_counter(ctx).await,
@@ -1342,5 +1400,31 @@ mod gemini_tests {
         assert_eq!(gemini_error(raw), GEMINI_NO_PROJECT);
         assert!(gemini_error("HTTP 401: x".into()).contains("Sign in"));
         assert_eq!(gemini_error("network error: x".into()), "network error: x");
+    }
+}
+
+#[cfg(test)]
+mod steam_tests {
+    use super::{sort_steam_friends, steam_friend};
+    use serde_json::{Value, json};
+
+    #[test]
+    fn steam_friends_map_states_and_sort_in_game_first() {
+        let players = [
+            json!({ "steamid": "1", "personaname": "zed", "personastate": 0, "gameextrainfo": "Hidden" }),
+            json!({ "steamid": "2", "personaname": "Bob", "personastate": 3 }),
+            json!({ "steamid": "3", "personaname": "amy", "personastate": 1 }),
+            json!({ "steamid": "4", "personaname": "Carl", "personastate": 6, "gameextrainfo": "Dota 2", "avatarmedium": "https://a/x.jpg" }),
+            json!({ "personaname": "no id" }),
+        ];
+        let mut friends: Vec<Value> = players.iter().filter_map(steam_friend).collect();
+        sort_steam_friends(&mut friends);
+        let order: Vec<&str> = friends.iter().map(|f| f["id"].as_str().unwrap()).collect();
+        assert_eq!(order, ["4", "3", "2", "1"]);
+        assert_eq!(friends[0]["game"], "Dota 2");
+        assert_eq!(friends[0]["state"], "online");
+        assert_eq!(friends[2]["state"], "away");
+        assert_eq!(friends[3]["state"], "offline");
+        assert!(friends[3]["game"].is_null(), "an offline friend shows no game");
     }
 }

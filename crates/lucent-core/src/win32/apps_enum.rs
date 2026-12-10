@@ -1503,6 +1503,8 @@ pub fn open_target(target: &str) -> Result<(), String> {
         "calendar-app" => shell_open("outlookcal:", None),
         t if t.starts_with("https://") || t.starts_with("http://") => shell_open(t, None),
         t if t.starts_with("ms-settings:") => shell_open(t, None),
+        // The Steam widget's « chat »: a SteamID64 only, never a free-form steam:// command.
+        t if t.strip_prefix("steam://friends/message/").is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_digit())) => shell_open(t, None),
         _ => Err(format!("target '{target}' is not allowed")),
     }
 }

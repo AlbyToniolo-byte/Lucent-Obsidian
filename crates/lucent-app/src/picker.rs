@@ -73,6 +73,7 @@ pub const CATALOG: &[Def] = &[
     Def { id: "youtube", name: "YouTube", desc: "Live subscriber counter", category: "Social", sizes: &["1x1", "2x1"], keywords: "subscribers channel" },
     Def { id: "instagram", name: "Instagram", desc: "Live follower counter", category: "Social", sizes: &["1x1", "2x1"], keywords: "followers ig" },
     Def { id: "tiktok", name: "TikTok", desc: "Live follower counter", category: "Social", sizes: &["1x1", "2x1"], keywords: "followers tiktok" },
+    Def { id: "steam", name: "Steam Friends", desc: "Friends online and the games they play", category: "Social", sizes: &["1x1", "2x1", "3x1"], keywords: "friends games online amici amis giochi" },
     Def { id: "github", name: "GitHub", desc: "52-week contribution heatmap + notifications", category: "Developer", sizes: &["1x1", "2x1", "3x1"], keywords: "contributions commits notifications" },
     Def { id: "leetcode", name: "LeetCode", desc: "Problems solved and daily streak", category: "Developer", sizes: &["1x1", "2x1"], keywords: "algorithms streak" },
     Def { id: "api-counter", name: "API Counter", desc: "Any JSON endpoint metric", category: "Developer", sizes: &["1x1", "2x1"], keywords: "webhook metric json" },

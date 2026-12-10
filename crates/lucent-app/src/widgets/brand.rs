@@ -164,6 +164,14 @@ pub fn brand(ui: &mut Ui, id: &str, x: f32, y: f32, s: f32) {
             stroke(ui, p(15.0, 21.0), p(15.0, 17.5), 2.0 * k, white);
             polyline(ui, &[p(9.0, 17.5), p(6.5, 17.3), p(4.5, 15.5)], 2.0 * k, white);
         }
+        "steam" => {
+            tile(ui, x, y, s, rgba(0x17, 0x1A, 0x21, 1.0));
+            for (u, v, rr) in [(16.0, 8.0, 4.0), (7.5, 16.5, 3.0)] {
+                let (q, r) = (p(u, v), rr * k);
+                ui.quad(Quad::new(q.0 - r, q.1 - r, 2.0 * r, 2.0 * r, [0.0; 4]).radius(r).border(2.0 * k, white));
+            }
+            stroke(ui, p(12.5, 10.5), p(10.0, 14.0), 2.0 * k, white);
+        }
         "leetcode" => {
             tile(ui, x, y, s, rgba(0x1A, 0x1A, 0x1A, 1.0));
             polyline(ui, &[p(14.0, 4.0), p(7.0, 11.5), p(14.0, 19.0)], 2.4 * k, rgba(0xFF, 0xA1, 0x16, 1.0));

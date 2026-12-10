@@ -3054,6 +3054,7 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             UserEvent::Data(topic, _) if topic == "open:games" => self.open_settings(event_loop, Some(settings::Tab::Gaming)),
+            UserEvent::Data(topic, _) if topic == "open:accounts" => self.open_settings(event_loop, Some(settings::Tab::Accounts)),
             UserEvent::Data(topic, v) if topic == "game:boosted" => {
                 self.boosted_at = Some(Instant::now());
                 // Straight to the cards: `toast` holds back behind a fullscreen app, and that is the game.

@@ -7,3 +7,4 @@ pub mod lyrics;
 pub mod prayer_times;
 pub mod rates;
 pub mod sun;
+pub mod tapo_strip;

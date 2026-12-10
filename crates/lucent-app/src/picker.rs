@@ -86,6 +86,7 @@ pub const CATALOG: &[Def] = &[
     Def { id: "cpu-temp", name: "CPU Temp", desc: "Needs LibreHardwareMonitor open on most PCs", category: "System", sizes: &["1x1", "2x1", "3x1"], keywords: "temperature thermal" },
     Def { id: "network", name: "Network", desc: "Upload and download throughput", category: "System", sizes: &["1x1", "2x1", "3x1"], keywords: "bandwidth speed internet" },
     Def { id: "device-battery", name: "Device batteries", desc: "Mouse, keyboard and headset charge (Bluetooth, Logitech)", category: "System", sizes: &["1x1", "2x1", "3x1"], keywords: "battery mouse keyboard headset controller bluetooth logitech souris clavier casque manette" },
+    Def { id: "tapo-strip", name: "Tapo LED Strip", desc: "Power, colour and brightness of a Tapo L900 strip", category: "System", sizes: &["1x1", "2x1"], keywords: "tapo led strip ruban light luce l900 rgb" },
     Def { id: "battery", name: "Battery", desc: "Charge level and charging state", category: "System", sizes: &["1x1", "2x1"], keywords: "power charge" },
     Def { id: "storage", name: "Free Storage", desc: "Free space on the system drive", category: "System", sizes: &["1x1", "2x1"], keywords: "disk space drive" },
     Def { id: "hidden-tray", name: "Hidden Icons", desc: "The ^ chevron: background tray apps (Riot, Discord, AMD…) in a popup", category: "System", sizes: &["auto"], keywords: "tray notification area systray background icônes cachées zone de notification riot discord" },
@@ -627,7 +628,7 @@ mod tests {
 
     #[test]
     fn the_catalog_matches_the_dock() {
-        assert_eq!(CATALOG.len(), 59);
+        assert_eq!(CATALOG.len(), 60);
         for d in CATALOG {
             assert!(CATEGORIES.contains(&d.category));
             assert!(crate::widgets::KNOWN.iter().any(|(id, _)| *id == d.id), "{} unknown to the dock", d.id);
@@ -660,7 +661,7 @@ mod tests {
         assert!(search("MÉTÉO", None, Lang::Fr, &none).iter().any(|d| d.id == "weather"));
         assert!(search("usage opus", None, Lang::En, &none).iter().all(|d| d.id == "claude"));
         assert!(search("", Some("AI"), Lang::En, &none).iter().all(|d| d.category == "AI"));
-        assert_eq!(search("", None, Lang::En, &none).len(), 59);
+        assert_eq!(search("", None, Lang::En, &none).len(), 60);
         assert!(!search("", None, Lang::En, &["weather".to_string()]).iter().any(|d| d.id == "weather"));
         // smartFilter: typos and synonyms, best first.
         assert_eq!(search("wether", None, Lang::En, &none).first().map(|d| d.id), Some("weather"));

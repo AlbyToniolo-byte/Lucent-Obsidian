@@ -1,6 +1,8 @@
 //! Window preview card (WindowPreviewCard.tsx): one item per window of the hovered app, in a row above its icon.
 //! Each item is a title row (app icon, title, × close on hover) over a 200 x 120 thumbnail box: a live DWM thumbnail
-//! for a shown window, the app icon and « Minimized » for a minimized one. Geometry only, CSS px in the dock window.
+//! for a shown window; a minimized one shows the genie's picture from when it went down, else the app icon and
+//! « Minimized ». The app that plays the current media gets previous / play-pause / next under each thumbnail.
+//! Geometry only, CSS px in the dock window.
 //! Concentric radii: card 22, padding 8 -> items 14, item padding 6 -> thumbnail 8.
 
 use lucent_core::win32::apps_enum::AppEntry;
@@ -17,6 +19,9 @@ pub const TITLE_H: f32 = 20.0;
 pub const TITLE_ICON: f32 = 14.0;
 pub const TITLE_FONT: f32 = 11.5;
 pub const CLOSE: f32 = 18.0;
+/// The media row under the thumbnail (its three buttons are MEDIA_W wide, centred).
+pub const MEDIA_H: f32 = 24.0;
+pub const MEDIA_W: f32 = 32.0;
 /// Card bottom above the capsule top: the magnified icons' headroom + 6 px.
 pub const LIFT: f32 = 28.0;
 /// Kept this far from the window's (= the work area's) sides.
@@ -39,6 +44,8 @@ pub struct Item {
     pub rect: [f32; 4],
     pub thumb: [f32; 4],
     pub close: [f32; 4],
+    /// Previous, play / pause, next: only on the app playing the media.
+    pub media: Option<[[f32; 4]; 3]>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -67,16 +74,19 @@ pub fn max_items(window_w: f32) -> usize {
 
 impl Preview {
     /// The card for `app` over its icon slot `anchor` (`[x, y, w, h]`), the capsule's top at `pill_top` (or under it,
-    /// from `below`, the capsule's bottom on a top dock). `title_of` shortens a title to the row's text width. Windows
+    /// from `below`, the capsule's bottom on a top dock); `media`: the app plays the current media. `title_of` shortens a title to the row's text width. Windows
     /// read in list order, right to left when `rtl`.
-    pub fn new(app: &AppEntry, anchor: [f32; 4], pill_top: f32, below: Option<f32>, window_w: f32, rtl: bool, mut title_of: impl FnMut(&str, f32) -> String) -> Option<Preview> {
+    #[allow(clippy::too_many_arguments)]
+    pub fn new(app: &AppEntry, anchor: [f32; 4], pill_top: f32, below: Option<f32>, window_w: f32, rtl: bool, media: bool, mut title_of: impl FnMut(&str, f32) -> String) -> Option<Preview> {
         let n = app.windows.len().min(max_items(window_w));
         if n == 0 {
             return None;
         }
         let w = 2.0 * CARD_PAD + n as f32 * ITEM_W + (n - 1) as f32 * GAP;
         let x = (anchor[0] + anchor[2] / 2.0 - w / 2.0).clamp(MARGIN, (window_w - w - MARGIN).max(MARGIN));
-        let y = below.map_or(pill_top - LIFT - CARD_H, |b| b + LIFT);
+        let extra = if media { GAP + MEDIA_H } else { 0.0 };
+        let card_h = CARD_H + extra;
+        let y = below.map_or(pill_top - LIFT - card_h, |b| b + LIFT);
         let text_w = THUMB_W - TITLE_ICON - GAP - CLOSE - GAP;
         let items = app.windows[..n]
             .iter()
@@ -86,21 +96,25 @@ impl Preview {
                 let ix = x + CARD_PAD + slot as f32 * (ITEM_W + GAP);
                 let iy = y + CARD_PAD;
                 let cx = if rtl { ix + ITEM_PAD } else { ix + ITEM_W - ITEM_PAD - CLOSE };
+                let my = iy + ITEM_PAD + TITLE_H + GAP + THUMB_H + GAP;
+                // Previous / next follow the reading direction.
+                let mx = |k: usize| ix + ITEM_W / 2.0 + (if rtl { 1.0 - k as f32 } else { k as f32 - 1.0 }) * (MEDIA_W + 4.0) - MEDIA_W / 2.0;
                 Item {
                     hwnd: win.hwnd,
                     title: title_of(&win.title, text_w),
                     minimized: win.is_minimized,
-                    rect: [ix, iy, ITEM_W, ITEM_H],
+                    rect: [ix, iy, ITEM_W, ITEM_H + extra],
                     thumb: [ix + ITEM_PAD, iy + ITEM_PAD + TITLE_H + GAP, THUMB_W, THUMB_H],
                     close: [cx, iy + ITEM_PAD + (TITLE_H - CLOSE) / 2.0, CLOSE, CLOSE],
+                    media: media.then(|| [0, 1, 2].map(|k| [mx(k), my, MEDIA_W, MEDIA_H])),
                 }
             })
             .collect();
-        let bottom = y + CARD_H;
+        let bottom = y + card_h;
         Some(Preview {
             app: app.id.clone(),
             icon_key: app.icon_key.clone(),
-            rect: [x, y, w, CARD_H],
+            rect: [x, y, w, card_h],
             bridge: match below {
                 Some(_) => [anchor[0], anchor[1] + anchor[3] - 1.0, anchor[2], (y - anchor[1] - anchor[3] + 2.0).max(1.0)],
                 None => [anchor[0], bottom - 1.0, anchor[2], (anchor[1] - bottom + 2.0).max(1.0)],
@@ -160,6 +174,11 @@ impl Preview {
         Some((i, inside(self.items[i].close, p)))
     }
 
+    /// The media button (0 previous, 1 play / pause, 2 next) under `p`, with its item.
+    pub fn media_at(&self, p: (f32, f32)) -> Option<(usize, usize)> {
+        self.items.iter().enumerate().find_map(|(i, it)| Some((i, it.media?.iter().position(|b| inside(*b, p))?)))
+    }
+
     /// Live DWM thumbnail boxes (shown windows only).
     pub fn live(&self) -> Vec<(i64, [f32; 4])> {
         self.items
@@ -210,7 +229,7 @@ mod tests {
     #[test]
     fn the_card_sits_over_its_icon_inside_the_window() {
         let anchor = [900.0, 200.0, 60.0, 40.0];
-        let p = Preview::new(&app(2), anchor, 199.0, None, 1920.0, false, |t, _| t.to_string()).unwrap();
+        let p = Preview::new(&app(2), anchor, 199.0, None, 1920.0, false, false, |t, _| t.to_string()).unwrap();
         assert_eq!(p.rect[2], 2.0 * CARD_PAD + 2.0 * ITEM_W + GAP);
         assert!((p.rect[0] + p.rect[2] / 2.0 - 930.0).abs() < 0.01, "centred on the icon");
         assert_eq!(p.rect[1] + p.rect[3], 199.0 - LIFT);
@@ -227,17 +246,17 @@ mod tests {
         assert!(!p.contains((1200.0, 230.0)));
         // Near the left edge it is clamped into the window (the work area), in both directions.
         for rtl in [false, true] {
-            let p = Preview::new(&app(3), [0.0, 200.0, 60.0, 40.0], 199.0, None, 1920.0, rtl, |t, _| t.to_string()).unwrap();
+            let p = Preview::new(&app(3), [0.0, 200.0, 60.0, 40.0], 199.0, None, 1920.0, rtl, false, |t, _| t.to_string()).unwrap();
             assert_eq!(p.rect[0], MARGIN);
-            let p = Preview::new(&app(3), [1900.0, 200.0, 60.0, 40.0], 199.0, None, 1920.0, rtl, |t, _| t.to_string()).unwrap();
+            let p = Preview::new(&app(3), [1900.0, 200.0, 60.0, 40.0], 199.0, None, 1920.0, rtl, false, |t, _| t.to_string()).unwrap();
             assert_eq!(p.rect[0] + p.rect[2], 1920.0 - MARGIN);
         }
     }
 
     #[test]
     fn items_read_in_order_and_mirror_in_rtl() {
-        let ltr = Preview::new(&app(3), [900.0, 200.0, 60.0, 40.0], 199.0, None, 1920.0, false, |t, _| t.to_string()).unwrap();
-        let rtl = Preview::new(&app(3), [900.0, 200.0, 60.0, 40.0], 199.0, None, 1920.0, true, |t, _| t.to_string()).unwrap();
+        let ltr = Preview::new(&app(3), [900.0, 200.0, 60.0, 40.0], 199.0, None, 1920.0, false, false, |t, _| t.to_string()).unwrap();
+        let rtl = Preview::new(&app(3), [900.0, 200.0, 60.0, 40.0], 199.0, None, 1920.0, true, false, |t, _| t.to_string()).unwrap();
         assert!(ltr.items[0].rect[0] < ltr.items[2].rect[0] && rtl.items[0].rect[0] > rtl.items[2].rect[0]);
         // Close button at the reading end of the title row.
         assert!(ltr.items[0].close[0] > ltr.items[0].rect[0] + ITEM_W / 2.0 && rtl.items[0].close[0] < rtl.items[0].rect[0] + ITEM_W / 2.0);
@@ -248,7 +267,24 @@ mod tests {
         // Minimized windows get no live thumbnail.
         assert_eq!(ltr.live().iter().map(|l| l.0).collect::<Vec<_>>(), [100, 102]);
         // A narrow screen keeps what fits.
-        assert_eq!(Preview::new(&app(20), [100.0, 200.0, 60.0, 40.0], 199.0, None, 800.0, false, |t, _| t.to_string()).unwrap().items.len(), max_items(800.0));
+        assert_eq!(Preview::new(&app(20), [100.0, 200.0, 60.0, 40.0], 199.0, None, 800.0, false, false, |t, _| t.to_string()).unwrap().items.len(), max_items(800.0));
+    }
+
+    #[test]
+    fn the_playing_app_gets_a_media_row_under_each_thumbnail() {
+        let plain = Preview::new(&app(2), [900.0, 200.0, 60.0, 40.0], 199.0, None, 1920.0, false, false, |t, _| t.to_string()).unwrap();
+        let p = Preview::new(&app(2), [900.0, 200.0, 60.0, 40.0], 199.0, None, 1920.0, false, true, |t, _| t.to_string()).unwrap();
+        assert!(plain.items[0].media.is_none() && plain.media_at((930.0, 150.0)).is_none());
+        assert_eq!(p.rect[3], CARD_H + GAP + MEDIA_H);
+        assert_eq!(p.rect[1] + p.rect[3], 199.0 - LIFT, "still clear of the capsule");
+        let it = &p.items[1];
+        let b = it.media.unwrap();
+        assert!(b[0][1] >= it.thumb[1] + it.thumb[3] && b[0][1] + b[0][3] <= it.rect[1] + it.rect[3]);
+        assert!(b[0][0] < b[1][0] && b[1][0] < b[2][0] && (b[1][0] + MEDIA_W / 2.0 - (it.rect[0] + ITEM_W / 2.0)).abs() < 0.01);
+        assert_eq!(p.media_at((b[2][0] + 3.0, b[2][1] + 3.0)), Some((1, 2)));
+        let rtl = Preview::new(&app(1), [900.0, 200.0, 60.0, 40.0], 199.0, None, 1920.0, true, true, |t, _| t.to_string()).unwrap();
+        let b = rtl.items[0].media.unwrap();
+        assert!(b[0][0] > b[2][0], "previous at the reading start");
     }
 
     #[test]

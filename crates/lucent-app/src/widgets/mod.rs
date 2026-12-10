@@ -37,6 +37,7 @@ mod revenue;
 mod search;
 mod social;
 mod start;
+mod strip;
 pub mod system;
 mod tray;
 mod utility;
@@ -204,7 +205,7 @@ pub const KNOWN: &[(&str, &str)] = &[
     ("datafast", "2x1"), ("gmail", "2x1"), ("x", "1x1"), ("youtube", "1x1"), ("instagram", "1x1"), ("tiktok", "1x1"),
     ("github", "3x1"), ("leetcode", "2x1"), ("api-counter", "1x1"), ("quick-toggles", "2x1"), ("cpu", "1x1"), ("ram", "1x1"),
     ("mic", "2x1"), ("top-cpu", "2x1"), ("top-ram", "2x1"), ("gpu", "1x1"), ("cpu-temp", "1x1"), ("network", "2x1"),
-    ("battery", "1x1"), ("device-battery", "2x1"), ("storage", "1x1"), ("hidden-tray", "auto"), ("usb", "auto"), ("brightness", "1x1"), ("volume", "1x1"),
+    ("battery", "1x1"), ("device-battery", "2x1"), ("tapo-strip", "1x1"), ("storage", "1x1"), ("hidden-tray", "auto"), ("usb", "auto"), ("brightness", "1x1"), ("volume", "1x1"),
     ("keyboard", "1x1"), ("clock", "1x1"), ("search", "2x1"), ("world-clocks", "3x1"), ("weather", "2x1"), ("prayer", "2x1"),
     ("recent", "2x1"), ("sun", "2x1"), ("folders", "2x1"), ("stopwatch", "1x1"), ("desktops", "2x1"), ("shelf", "1x1"), ("folder", "auto"), ("games", "2x1"), ("launcher", "1x1"),
 ];
@@ -344,6 +345,7 @@ pub trait DockWidget {
 pub fn make(id: &str) -> Option<Box<dyn DockWidget>> {
     system::make(id)
         .or_else(|| devices::make(id))
+        .or_else(|| strip::make(id))
         .or_else(|| audio::make(id))
         .or_else(|| media::make(id))
         .or_else(|| clock::make(id))
@@ -805,7 +807,7 @@ mod tests {
         // "apps" is the dock's own icon strip (dock.rs), not a widget instance.
         let missing: Vec<&str> = KNOWN.iter().map(|&(id, _)| id).filter(|&id| id != "apps" && make(id).is_none()).collect();
         assert!(missing.is_empty(), "no native widget for {missing:?}");
-        assert_eq!(KNOWN.len(), 59, "the WebView registry has 55 widgets, plus the native folder, device batteries, Gaming Hub and Games");
+        assert_eq!(KNOWN.len(), 60, "the WebView registry has 55 widgets, plus the native folder, device batteries, Gaming Hub, Games and the Tapo strip");
     }
 
     #[test]

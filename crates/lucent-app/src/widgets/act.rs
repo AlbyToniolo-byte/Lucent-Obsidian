@@ -7,7 +7,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
 use lucent_core::host::HostRef;
-use lucent_core::providers::{api_poller, prayer_times};
+use lucent_core::providers::{api_poller, prayer_times, tapo_strip};
 use lucent_core::storage::{media, secrets, shelf};
 use lucent_core::win32::file_drag::Dropped;
 use lucent_core::win32::games;
@@ -189,6 +189,9 @@ pub enum Act {
     UpdateNow,
     /// Settings › About: Windows' Save dialog over Settings (its HWND), then the sanitized diagnostics written there.
     DiagExport(isize, &'static str),
+    /// The Tapo LED strip: apply an action (None = just read); answered as `tapo`, its `StripState` or `{ error }`
+    /// (`unconfigured` until the account and IP are saved in Settings › Accounts).
+    Tapo(Option<tapo_strip::StripAction>),
 }
 
 fn value<T: Serialize>(v: &T) -> Value {
@@ -389,6 +392,9 @@ pub fn lyrics_key(artist: &str, title: &str) -> String {
 /// key of its icon.
 pub const GAMES_APP: &str = "settings:gaming";
 
+/// Settings › Accounts, opened by a widget that needs one (the Tapo strip's « Set up »).
+pub const ACCOUNTS: &str = "settings:accounts";
+
 fn games_app(host: &HostRef) -> app_search::AppHit {
     let name = lucent_core::i18n::ui(lucent_core::i18n::Lang::parse(&host.settings().language), "widget.launcher.name");
     app_search::AppHit { name: name.into(), path: GAMES_APP.into(), kind: app_search::AppKind::App, folder: None }
@@ -434,6 +440,56 @@ fn edit_settings(host: &HostRef, f: impl FnOnce(&mut lucent_core::storage::setti
     report("settings", s.save(host.db()));
     host.emit("settings", value(&s));
     host.set_settings(s);
+}
+
+/// Strip writes asked while one is in flight (a drag asks one a frame): only the newest of each kind waits.
+static TAPO: std::sync::Mutex<(bool, Vec<tapo_strip::StripAction>)> = std::sync::Mutex::new((false, Vec::new()));
+
+/// Power, brightness and colour (white included) are the three kinds of strip write.
+fn tapo_kind(a: &tapo_strip::StripAction) -> u8 {
+    use tapo_strip::StripAction::*;
+    match a {
+        Power { .. } => 0,
+        Brightness { .. } => 1,
+        Color { .. } | White { .. } => 2,
+    }
+}
+
+/// Runs strip writes one at a time and answers `tapo` once none is left, so an older answer never undoes a newer
+/// write (the widget's `useStrip` queue).
+fn tapo(host: &HostRef, rt: &tokio::runtime::Handle, action: Option<tapo_strip::StripAction>) {
+    let get = |name: &str| secrets::get(host.db(), name);
+    let (Some(email), Some(password), Some(ip)) = (get("tapo_email"), get("tapo_password"), get("tapo_ip")) else {
+        host.emit("tapo", serde_json::json!({ "error": "unconfigured" }));
+        return;
+    };
+    let creds = tapo_strip::Credentials { email, password, ip };
+    {
+        let mut q = TAPO.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(a) = action {
+            q.1.retain(|b| tapo_kind(b) != tapo_kind(&a));
+            q.1.push(a);
+        }
+        if q.0 {
+            // The running task takes it (a read needs nothing more: its answer comes anyway).
+            return;
+        }
+        q.0 = true;
+    }
+    let host = host.clone();
+    rt.spawn(async move {
+        let mut next = TAPO.lock().unwrap_or_else(|e| e.into_inner()).1.pop();
+        let answer = loop {
+            let r = tapo_strip::apply(creds.clone(), next).await;
+            let mut q = TAPO.lock().unwrap_or_else(|e| e.into_inner());
+            if q.1.is_empty() {
+                q.0 = false;
+                break r;
+            }
+            next = Some(q.1.remove(0));
+        };
+        host.emit("tapo", answer.map_or_else(|e| serde_json::json!({ "error": e }), |s| value(&s)));
+    });
 }
 
 fn refresh_all(host: &HostRef, rt: &tokio::runtime::Handle) {
@@ -730,6 +786,7 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
             })
         }
         Act::Launch(t) if t == GAMES_APP => emit("open:games", Value::Null),
+        Act::Launch(t) if t == ACCOUNTS => emit("open:accounts", Value::Null),
         Act::Launch(t) => slow("launch", move || report("launch", apps_enum::launch(&t))),
         Act::BatterySaver(on) => slow("saver", move || report("battery saver", lucent_core::win32::power::set_battery_saver(on))),
         Act::Open(t) => slow("open", move || report("open", apps_enum::shell_open(&t, None))),
@@ -769,6 +826,10 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
             report("secret", secrets::set(host.db(), name, &v));
             emit("secrets", value(&secrets::names(host.db())));
             refresh_all(host, rt);
+            // Account or IP just saved: the strip re-reads now, not at its next minute.
+            if name.starts_with("tapo_") {
+                tapo(host, rt, None);
+            }
         }
         Act::Geocode(target, q, lang) => {
             let host = host.clone();
@@ -880,6 +941,7 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
             });
         }
         Act::RefreshAll => refresh_all(host, rt),
+        Act::Tapo(a) => tapo(host, rt, a),
         Act::UpdateCheck => {
             rt.spawn(crate::update::check(host.clone()));
         }

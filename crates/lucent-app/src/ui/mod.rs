@@ -10,3 +10,4 @@ pub mod menu;
 pub mod paint;
 pub mod preview;
 pub mod theme;
+pub mod unread;

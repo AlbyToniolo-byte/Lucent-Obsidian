@@ -136,6 +136,8 @@ enum UserEvent {
     DragHover(isize, Option<(i32, i32)>),
     /// A lone Windows key press the helper process took (its number, answered through `win_key::answered`).
     WinKey(u64),
+    /// Win+1 … Win+0: the dock position (0 = first app).
+    AppKey(u8),
     /// An Alt+Tab key, the windows when it opens the switcher, and when it came.
     AltTab(win_key::AltKey, Option<Vec<switcher::Win>>, Instant),
 }
@@ -1413,7 +1415,7 @@ impl App {
     /// The keyboard helper for the keys Lucent takes over: the lone Win key (it gives the primary dock the keyboard) and
     /// Alt+Tab.
     fn sync_keys(&self) {
-        win_key::set_enabled(self.bars.first().map(|b| b.hwnd), self.settings.win_key_menu, self.settings.alt_tab);
+        win_key::set_enabled(self.bars.first().map(|b| b.hwnd), self.settings.win_key_menu, self.settings.app_hotkeys, self.settings.alt_tab);
     }
 
     /// Hidden, ready for the next Alt+Tab (a window and its renderer take too long to build on the key press).
@@ -1606,7 +1608,7 @@ impl App {
         if self.settings_save.is_some() {
             self.save_settings();
         }
-        win_key::set_enabled(None, false, false);
+        win_key::set_enabled(None, false, false, false);
         self.switcher = None;
         self.island = None;
         self.pinned.clear();
@@ -2510,7 +2512,7 @@ impl App {
             }
             self.sync_bands();
         }
-        if (new.win_key_menu, new.alt_tab) != (old.win_key_menu, old.alt_tab) {
+        if (new.win_key_menu, new.app_hotkeys, new.alt_tab) != (old.win_key_menu, old.app_hotkeys, old.alt_tab) {
             self.sync_keys();
             if !new.alt_tab {
                 self.switcher = None;
@@ -3150,6 +3152,11 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             UserEvent::WinKey(press) => self.on_win_key(press),
+            UserEvent::AppKey(index) => {
+                // The primary dock's apps, as Windows numbers the taskbar's.
+                let cmd = self.bars.first_mut().and_then(|b| b.dock.app_key(index as usize));
+                self.command(0, cmd, event_loop);
+            }
             UserEvent::AltTab(key, wins, at) => self.on_alt_tab(event_loop, key, wins, at),
             UserEvent::DragHover(hwnd, at) => {
                 let Some(bar) = self.bars.iter().find(|b| b.hwnd.0 as isize == hwnd) else { return };
@@ -3735,6 +3742,10 @@ fn main() {
     let keys = Mutex::new(proxy.clone());
     win_key::set_handler(move |press| {
         let _ = keys.lock().send_event(UserEvent::WinKey(press));
+    });
+    let keys = Mutex::new(proxy.clone());
+    win_key::set_app_key_handler(move |index| {
+        let _ = keys.lock().send_event(UserEvent::AppKey(index));
     });
     switcher::start();
     let keys = Mutex::new(proxy.clone());

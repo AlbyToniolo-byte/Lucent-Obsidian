@@ -3532,6 +3532,7 @@ fn key_in(event: &winit::event::KeyEvent, mods: ModifiersState) -> Option<KeyIn>
         WKey::Named(NamedKey::Home) if mods.shift_key() => Some(KeyIn::SelHome),
         WKey::Named(NamedKey::End) if mods.shift_key() => Some(KeyIn::SelEnd),
         WKey::Named(NamedKey::End) => Some(KeyIn::End),
+        WKey::Named(NamedKey::Enter) if mods.control_key() && mods.shift_key() => Some(KeyIn::AdminEnter),
         WKey::Named(NamedKey::Enter) => Some(KeyIn::Enter),
         WKey::Named(NamedKey::Escape) => Some(KeyIn::Escape),
         WKey::Named(NamedKey::ArrowUp) => Some(KeyIn::Up),

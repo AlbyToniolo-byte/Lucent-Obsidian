@@ -1507,6 +1507,31 @@ pub fn open_target(target: &str) -> Result<(), String> {
     }
 }
 
+/// Search « > ipconfig »: the line the user typed in a new Command Prompt that stays open (`admin`: elevated, after
+/// Windows' UAC prompt). Blocking.
+pub fn run_in_terminal(command: &str, admin: bool) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NEW_CONSOLE: u32 = 0x10;
+    let command = command.trim();
+    if command.is_empty() || command.contains(['\r', '\n', '\0']) {
+        return Err("invalid command".into());
+    }
+    let args = format!("/k {command}");
+    unsafe {
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+    }
+    if admin {
+        let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        let out = shell_exec("runas", "cmd.exe", Some(&args), SW_SHOWNORMAL);
+        if hr.is_ok() {
+            unsafe { CoUninitialize() };
+        }
+        return out;
+    }
+    // raw_arg: cmd.exe parses its own line, Rust's quoting would mangle it.
+    std::process::Command::new("cmd.exe").raw_arg(&args).creation_flags(CREATE_NEW_CONSOLE).spawn().map(drop).map_err(|e| e.to_string())
+}
+
 pub fn shell_open(target: &str, args: Option<&str>) -> Result<(), String> {
     shell_exec("open", target, args, SW_SHOWNORMAL)
 }

@@ -76,6 +76,8 @@ pub struct AppWindow {
     pub title: String,
     pub is_minimized: bool,
     pub is_active: bool,
+    /// Flashing for attention (sentinel's shell hook) until activated.
+    pub attention: bool,
 }
 
 pub struct RawWindow {
@@ -156,7 +158,7 @@ pub fn target_exe(target: &str) -> Option<String> {
     let target = target.to_string();
     with_com(move || {
         if let Some(aumid) = target.strip_prefix(APPS_FOLDER_PREFIX) {
-            known_folder_exe(aumid)
+            known_folder_exe(aumid).or_else(|| is_explorer_aumid(aumid).then(explorer_exe))
         } else if is_shortcut(&target) {
             resolve_shortcut(Path::new(&target))
         } else if target.to_ascii_lowercase().ends_with(".exe") {
@@ -583,6 +585,7 @@ pub fn list_apps() -> Vec<AppEntry> {
         title: w.title.clone(),
         is_minimized: unsafe { IsIconic(w.hwnd).as_bool() },
         is_active: w.hwnd.0 as isize == fg_raw,
+        attention: w.hwnd.0 as isize != fg_raw && super::sentinel::is_flashing(w.hwnd.0 as isize),
     };
 
     let mut used = vec![false; raw.len()];
@@ -686,13 +689,34 @@ fn pin_exe(pin: &Pin) -> Option<String> {
         return pin.exe.clone();
     }
     let file = pin.target.rsplit(['\\', '/']).next().unwrap_or("").to_ascii_lowercase();
-    (file == "file explorer.lnk" || file == "explorer.lnk")
-        .then(|| format!(r"{}\explorer.exe", std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".into())))
+    // Pinned from Start: `shell:AppsFolder\Microsoft.Windows.Explorer`, no exe either.
+    let aumid = pin.target.strip_prefix(APPS_FOLDER_PREFIX).is_some_and(is_explorer_aumid);
+    (file == "file explorer.lnk" || file == "explorer.lnk" || aumid).then(explorer_exe)
+}
+
+fn explorer_exe() -> String {
+    format!(r"{}\explorer.exe", std::env::var("WINDIR").unwrap_or_else(|_| r"C:\Windows".into()))
+}
+
+/// File Explorer's AUMID (its Start entry), which the AppsFolder does not map to an exe.
+fn is_explorer_aumid(aumid: &str) -> bool {
+    aumid.eq_ignore_ascii_case("Microsoft.Windows.Explorer")
 }
 
 #[cfg(test)]
 mod claim_tests {
-    use super::exe_matches;
+    use super::{Pin, exe_matches, is_explorer_aumid, pin_exe};
+
+    #[test]
+    fn file_explorer_pins_claim_explorer_windows() {
+        assert!(is_explorer_aumid("Microsoft.Windows.Explorer") && is_explorer_aumid("microsoft.windows.explorer"));
+        assert!(!is_explorer_aumid("Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"));
+        let pin = |target: &str| Pin { target: target.into(), name: String::new(), icon_key: String::new(), exe: None };
+        for target in [r"shell:AppsFolder\Microsoft.Windows.Explorer", r"C:\U\Taskbar\File Explorer.lnk"] {
+            assert!(pin_exe(&pin(target)).is_some_and(|e| e.to_ascii_lowercase().ends_with(r"\explorer.exe")), "{target}");
+        }
+        assert_eq!(pin_exe(&pin(r"shell:AppsFolder\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App")), None);
+    }
 
     #[test]
     fn squirrel_apps_match_their_versioned_exe_only() {
@@ -1505,6 +1529,31 @@ pub fn open_target(target: &str) -> Result<(), String> {
         t if t.starts_with("ms-settings:") => shell_open(t, None),
         _ => Err(format!("target '{target}' is not allowed")),
     }
+}
+
+/// Search « > ipconfig »: the line the user typed in a new Command Prompt that stays open (`admin`: elevated, after
+/// Windows' UAC prompt). Blocking.
+pub fn run_in_terminal(command: &str, admin: bool) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    const CREATE_NEW_CONSOLE: u32 = 0x10;
+    let command = command.trim();
+    if command.is_empty() || command.contains(['\r', '\n', '\0']) {
+        return Err("invalid command".into());
+    }
+    let args = format!("/k {command}");
+    unsafe {
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+    }
+    if admin {
+        let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+        let out = shell_exec("runas", "cmd.exe", Some(&args), SW_SHOWNORMAL);
+        if hr.is_ok() {
+            unsafe { CoUninitialize() };
+        }
+        return out;
+    }
+    // raw_arg: cmd.exe parses its own line, Rust's quoting would mangle it.
+    std::process::Command::new("cmd.exe").raw_arg(&args).creation_flags(CREATE_NEW_CONSOLE).spawn().map(drop).map_err(|e| e.to_string())
 }
 
 pub fn shell_open(target: &str, args: Option<&str>) -> Result<(), String> {

@@ -25,6 +25,8 @@ use crate::ui::menu::{self, Action, Menu, Target};
 use crate::ui::preview::{self, Preview};
 use crate::ui::theme::{self, Body, Size, Theme, with_alpha};
 use crate::ui::drag;
+use crate::ui::unread::{self, Unread};
+use crate::widgets::ui::RED;
 
 /// Transparent canvas around the pill (`MAG_HEADROOM` + the pill's 1 px border, as around the WebGL canvas).
 pub const PAD: f32 = 23.0;
@@ -44,6 +46,8 @@ const LAYOUT_RATE: f32 = 20.0;
 const LABEL_RATE: f32 = 25.0;
 const MENU_FONT: f32 = 13.0;
 const MENU_ICON: f32 = 15.0;
+/// The attention tint behind an app whose window flashes (the taskbar's orange).
+const ATTENTION: lucent_render::Rgba = theme::rgba(0xFF, 0x9F, 0x0A, 0.28);
 /// How long the app label shows the volume after a wheel notch on the icon (s).
 const VOL_SHOWN: f32 = 1.4;
 
@@ -1763,6 +1767,7 @@ impl Dock {
         let pill_cy = pill[1] + pill[3] / 2.0;
         let dragged = self.drag.as_ref().map(|d| d.from);
         let mut on_top = Vec::new();
+        let mut badges = Vec::new();
         for (si, &(i, _, w)) in slots.iter().enumerate() {
             let Some(app) = self.apps.get(i) else { continue };
             let key = Key::App(app.id.clone());
@@ -1772,11 +1777,21 @@ impl Dock {
             r[0] += mo.shift;
             let press = if self.pressed(&key) { 0.92 } else { 1.0 };
             let mut quads = Vec::new();
+            // A window flashing for attention, like the orange taskbar button.
+            // shortcut: a steady tint, no pulse (WinGlass pulses three times); animate it if it is missed.
+            if app.windows.iter().any(|w| w.attention) {
+                quads.push(Quad::new(r[0], r[1], r[2], r[3], ATTENTION).radius(12.0).scaled(press).opacity(a));
+            }
             if hovered == Some(&key) || dragged == Some(i) {
                 quads.push(Quad::new(r[0], r[1], r[2], r[3], t.card_hover).radius(12.0).scaled(press).opacity(a));
             }
             let size = self.size.icon * mo.scale * press;
             let (icx, icy) = (r[0] + r[2] / 2.0, if self.top() { pill_cy - mo.lift } else { pill_cy + mo.lift });
+            if self.settings.unread_badges {
+                if let Some(u) = unread::for_app(app.windows.iter().map(|w| w.title.as_str()), &app.name, app.exe_path.as_deref()) {
+                    badges.push((icx + size / 2.0, icy - size / 2.0, size / self.size.icon, a, u));
+                }
+            }
             let all_min = !app.windows.is_empty() && app.windows.iter().all(|w| w.is_minimized);
             let icon = Quad::new(icx - size / 2.0, icy - size / 2.0, size, size, [0.0; 4]).opacity(a * if all_min { 0.72 } else { 1.0 });
             let layers = self.icons.peek(&app.icon_key);
@@ -1804,6 +1819,21 @@ impl Dock {
         }
         for q in on_top {
             p.quad(q);
+        }
+        // Over the icons (a badge overhangs the next slot): a red pill with the count, or a dot.
+        for (x, y, k, a, u) in badges {
+            let Unread::Count(n) = u else {
+                let d = 9.0 * k;
+                p.quad(Quad::new(x + 2.0 * k - d, y - k, d, d, RED).radius(d / 2.0).border(1.5, [0.0, 0.0, 0.0, 0.25]).opacity(a));
+                continue;
+            };
+            let label = if n > 99 { "99+".to_string() } else { n.to_string() };
+            let (h, fs) = (16.0 * k, 10.0 * k);
+            let tw = m.measure(&label, TextStyle { size: fs * p.s, weight: 700, icons: false })[0] / p.s;
+            let w = (tw + 8.0 * k).max(h);
+            let (bx, by) = (x + 6.0 * k - w, y - 4.0 * k);
+            p.quad(Quad::new(bx, by, w, h, RED).radius(h / 2.0).border(1.5, [0.0, 0.0, 0.0, 0.25]).opacity(a));
+            p.text(m, &label, fs, 700, false, bx + (w - tw) / 2.0, by + h / 2.0, false, [1.0, 1.0, 1.0, a]);
         }
         if let Some(node) = self.layout.get(Node::Empty) {
             let r = self.rect_of(&Key::Empty, node.w);
@@ -2573,6 +2603,21 @@ impl Dock {
         }
     }
 
+    /// Win+1 … Win+0: the app at `index` as the dock shows it, like the Windows taskbar. Opens it or brings it forward
+    /// (minimizes it when in front, as a click); with several windows in front, steps to the next one.
+    pub fn app_key(&mut self, index: usize) -> Option<Command> {
+        let app = self.apps.get(index)?;
+        if app.is_active && app.windows.len() > 1 {
+            // By handle, not z-order: the window brought forward goes first in the next listing.
+            let mut hwnds: Vec<i64> = app.windows.iter().map(|w| w.hwnd).collect();
+            hwnds.sort_unstable();
+            let at = app.windows.iter().find(|w| w.is_active).and_then(|w| hwnds.iter().position(|&h| h == w.hwnd)).unwrap_or(0);
+            return Some(Command::Focus(hwnds[(at + 1) % hwnds.len()]));
+        }
+        let id = app.id.clone();
+        self.click(Key::App(id))
+    }
+
     /// What a left click on `id`'s icon does.
     fn click_target(&self, id: &str) -> Option<Command> {
         let app = self.apps.iter().find(|a| a.id == id)?;
@@ -2897,7 +2942,7 @@ mod tests {
             icon_key: format!("{id}.exe"),
             pinned_path: Some(format!("{id}.lnk")),
             launch_path: Some(format!("{id}.lnk")),
-            windows: windows.iter().map(|&(hwnd, is_active, is_minimized)| AppWindow { hwnd, title: String::new(), is_minimized, is_active }).collect(),
+            windows: windows.iter().map(|&(hwnd, is_active, is_minimized)| AppWindow { hwnd, title: String::new(), is_minimized, is_active, attention: false }).collect(),
             is_active: windows.iter().any(|w| w.1),
         }
     }

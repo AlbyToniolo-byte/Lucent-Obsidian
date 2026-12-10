@@ -77,6 +77,11 @@ pub enum Act {
     Search(String),
     /// Search answers: copy a value, change a dock setting, fetch the day's currency rates (answered as `rates`).
     CopyText(String),
+    /// Search « > command »: the line in a Command Prompt that stays open (true: as administrator).
+    RunTerminal(String, bool),
+    /// Search « timer » / « remind »: a Windows notification (title, body) in that many seconds.
+    /// shortcut: kept in memory only, lost if Lucent quits before it fires; persist in SQLite if users ask.
+    Remind(u64, String, String),
     Tweak(super::answer::Tweak),
     Rates,
     /// Windows' dark mode on / off (Quick Toggles).
@@ -253,6 +258,12 @@ fn fetch(need: Need, host: &HostRef) -> Value {
             let bt = bluetooth::devices().unwrap_or_default().into_iter().filter(|d| d.connected);
             let mut l: Vec<Value> = bt.filter_map(|d| d.battery.map(|b| serde_json::json!({ "name": d.name, "kind": d.kind, "battery": b, "charging": false }))).collect();
             l.extend(lucent_core::win32::hidpp::batteries().iter().map(value));
+            // Razer / standard-HID mice, unless Bluetooth already lists the same device.
+            for m in lucent_core::win32::mouse_battery::batteries() {
+                if !l.iter().any(|v| v["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(&m.name))) {
+                    l.push(value(&m));
+                }
+            }
             Value::Array(l)
         }
         Need::Mixer => audio::sessions().map(|l| value(&l)).unwrap_or_default(),
@@ -650,6 +661,14 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
             });
         }
         Act::CopyText(t) => report("copy", clipboard::copy_text(&t)),
+        Act::RunTerminal(c, admin) => slow("terminal", move || report("terminal", apps_enum::run_in_terminal(&c, admin))),
+        Act::Remind(secs, title, body) => {
+            rt.spawn(async move {
+                tokio::time::sleep(Duration::from_secs(secs)).await;
+                // Shown even under « Ne pas déranger »: the user set it a moment ago.
+                lucent_core::win32::notify::toast(&title, &body);
+            });
+        }
         Act::Tweak(t) => {
             use super::answer::Tweak;
             edit_settings(host, |s| match t {

@@ -6,6 +6,8 @@
 //! * "TaskbarCreated" broadcast (Explorer restart) -> re-apply taskbar mode
 //! * EVENT_SYSTEM_FOREGROUND WinEvent hook -> last external foreground window
 //! * opt-in Alt+Space search hotkey (`searchHotkey`), registered and released on this thread
+//! * the shell's taskbar messages (RegisterShellHookWindow): a window flashing for attention (FlashWindowEx, e.g. a
+//!   new message) is marked until it is activated or closed, like the orange taskbar button (`is_flashing`)
 //! * the work-area appbars of « Réserver l'espace » (appbar.rs), which need a thread that pumps messages
 
 use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU8, AtomicU32, Ordering};
@@ -62,6 +64,29 @@ pub enum SentinelEvent {
     SearchHotkey,
     /// Ctrl+Alt+Shift+B: snapshot Lucent's state, then open the bug report.
     BugReportHotkey,
+}
+
+/// `RegisterWindowMessageW("SHELLHOOK")`, once the sentinel runs.
+static SHELLHOOK_MSG: AtomicU32 = AtomicU32::new(0);
+/// Windows flashing for attention, dropped when activated or closed.
+static FLASHING: std::sync::Mutex<Vec<isize>> = std::sync::Mutex::new(Vec::new());
+
+/// What one shell hook message does to the attention marks: Some(true) marks the window, Some(false) clears it.
+pub fn shell_flash(code: usize) -> Option<bool> {
+    const HSHELL_WINDOWDESTROYED: usize = 2;
+    const HSHELL_WINDOWACTIVATED: usize = 4;
+    const HSHELL_RUDEAPPACTIVATED: usize = 0x8004;
+    const HSHELL_FLASH: usize = 0x8006;
+    match code {
+        HSHELL_FLASH => Some(true),
+        HSHELL_WINDOWACTIVATED | HSHELL_RUDEAPPACTIVATED | HSHELL_WINDOWDESTROYED => Some(false),
+        _ => None,
+    }
+}
+
+/// The window is flashing for attention (sentinel's shell hook) and was not activated since.
+pub fn is_flashing(hwnd: isize) -> bool {
+    FLASHING.lock().is_ok_and(|f| f.contains(&hwnd))
 }
 
 type Callback = Box<dyn Fn(SentinelEvent) + Send + Sync>;
@@ -181,6 +206,16 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             LRESULT(0)
         }
         _ => {
+            let shell = SHELLHOOK_MSG.load(Ordering::SeqCst);
+            if shell != 0 && msg == shell {
+                if let (Some(on), Ok(mut f)) = (shell_flash(wparam.0), FLASHING.lock()) {
+                    f.retain(|&w| w != lparam.0);
+                    if on {
+                        f.push(lparam.0);
+                    }
+                }
+                return LRESULT(0);
+            }
             let created = TASKBAR_CREATED_MSG.load(Ordering::SeqCst);
             if created != 0 && msg == created {
                 dispatch(SentinelEvent::TaskbarRecreated);
@@ -288,6 +323,10 @@ pub fn start(callback: Callback) {
                 0,
                 WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS,
             );
+            SHELLHOOK_MSG.store(RegisterWindowMessageW(w!("SHELLHOOK")), Ordering::SeqCst);
+            if !windows::Win32::UI::WindowsAndMessaging::RegisterShellHookWindow(hwnd).as_bool() {
+                eprintln!("[lucent] could not register the shell hook window: no attention marks on dock icons");
+            }
             THREAD_ID.store(GetCurrentThreadId(), Ordering::SeqCst);
             HWND_SENTINEL.store(hwnd.0 as isize, Ordering::SeqCst);
             // Whatever was asked before this thread ran: Alt+Space and the reserved bands.
@@ -312,7 +351,21 @@ pub fn start(callback: Callback) {
             let _ = UnregisterHotKey(Some(hwnd), HOTKEY_RESTORE_ID);
             let _ = UnregisterHotKey(Some(hwnd), HOTKEY_SEARCH_ID);
             let _ = UnregisterHotKey(Some(hwnd), HOTKEY_REPORT_ID);
+            let _ = windows::Win32::UI::WindowsAndMessaging::DeregisterShellHookWindow(hwnd);
             let _ = DestroyWindow(hwnd);
         })
         .expect("spawn sentinel thread");
+}
+
+#[cfg(test)]
+mod shell_tests {
+    use super::shell_flash;
+
+    #[test]
+    fn shell_codes_mark_and_clear_attention() {
+        assert_eq!(shell_flash(0x8006), Some(true));
+        assert_eq!([shell_flash(4), shell_flash(0x8004), shell_flash(2)], [Some(false); 3]);
+        // Created, redraw (also sent when the flashing stops: the taskbar keeps its mark until activated).
+        assert_eq!([shell_flash(1), shell_flash(6), shell_flash(13)], [None; 3]);
+    }
 }

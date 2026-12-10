@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
-    DIGCF_DEVICEINTERFACE, DIGCF_PRESENT, HDEVINFO, SP_DEVICE_INTERFACE_DATA, SP_DEVICE_INTERFACE_DETAIL_DATA_W, SetupDiDestroyDeviceInfoList,
-    SetupDiEnumDeviceInterfaces, SetupDiGetClassDevsW, SetupDiGetDeviceInterfaceDetailW,
+    DIGCF_DEVICEINTERFACE, DIGCF_PRESENT, HDEVINFO, SP_DEVICE_INTERFACE_DATA, SP_DEVICE_INTERFACE_DETAIL_DATA_W, SP_DEVINFO_DATA, SPDRP_BASE_CONTAINERID,
+    SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInterfaces, SetupDiGetClassDevsW, SetupDiGetDeviceInterfaceDetailW, SetupDiGetDeviceRegistryPropertyW,
 };
 use windows::Win32::Devices::HumanInterfaceDevice::{HIDP_CAPS, HidD_FreePreparsedData, HidD_GetHidGuid, HidD_GetPreparsedData, HidP_GetCaps, PHIDP_PREPARSED_DATA};
 use windows::Win32::Foundation::{CloseHandle, GENERIC_READ, GENERIC_WRITE, HANDLE, WAIT_OBJECT_0};
@@ -47,7 +47,7 @@ pub fn kind_of_type(t: u8) -> &'static str {
     }
 }
 
-struct Owned<T: Copy>(T, fn(T));
+pub(super) struct Owned<T: Copy>(pub(super) T, pub(super) fn(T));
 impl<T: Copy> Drop for Owned<T> {
     fn drop(&mut self) {
         (self.1)(self.0)
@@ -150,8 +150,14 @@ impl Dev {
     }
 }
 
-/// Paths of Logitech HID collections that take 20-byte output reports (HID++ long).
-fn long_collections() -> Vec<Vec<u16>> {
+/// One present HID collection: its device path (NUL-terminated) and the container id (physical device) it belongs to.
+pub struct HidIface {
+    pub path: Vec<u16>,
+    pub container: Option<String>,
+}
+
+/// Every present HID collection.
+pub fn collections() -> Vec<HidIface> {
     let mut out = Vec::new();
     unsafe {
         let guid = HidD_GetHidGuid();
@@ -172,15 +178,36 @@ fn long_collections() -> Vec<Vec<u16>> {
             let mut storage = vec![0u32; (required as usize).div_ceil(4)];
             let detail = storage.as_mut_ptr() as *mut SP_DEVICE_INTERFACE_DETAIL_DATA_W;
             (*detail).cbSize = size_of::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>() as u32;
-            if SetupDiGetDeviceInterfaceDetailW(set, &iface, Some(detail), required, None, None).is_err() {
+            let mut info = SP_DEVINFO_DATA { cbSize: size_of::<SP_DEVINFO_DATA>() as u32, ..Default::default() };
+            if SetupDiGetDeviceInterfaceDetailW(set, &iface, Some(detail), required, None, Some(&mut info)).is_err() {
                 continue;
             }
             let p = std::ptr::addr_of!((*detail).DevicePath) as *const u16;
             let len = (0..).take_while(|&i| *p.add(i) != 0).count();
             let path: Vec<u16> = std::slice::from_raw_parts(p, len + 1).to_vec();
-            if !String::from_utf16_lossy(&path).to_ascii_lowercase().contains("vid_046d") {
-                continue;
-            }
+            out.push(HidIface { path, container: container_id(set, &info) });
+        }
+    }
+    out
+}
+
+/// A device node's container id (`{…}`, upper case), None for the null container built-in devices share.
+pub fn container_id(set: HDEVINFO, info: &SP_DEVINFO_DATA) -> Option<String> {
+    let mut buf = [0u8; 128];
+    unsafe { SetupDiGetDeviceRegistryPropertyW(set, info, SPDRP_BASE_CONTAINERID, None, Some(&mut buf), None) }.ok()?;
+    let units: Vec<u16> = buf.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+    let id = super::from_wide(&units).trim().to_ascii_uppercase();
+    (!id.is_empty() && id != "{00000000-0000-0000-FFFF-FFFFFFFFFFFF}").then_some(id)
+}
+
+/// Paths of Logitech HID collections that take 20-byte output reports (HID++ long).
+fn long_collections() -> Vec<Vec<u16>> {
+    let mut out = Vec::new();
+    for HidIface { path, .. } in collections() {
+        if !String::from_utf16_lossy(&path).to_ascii_lowercase().contains("vid_046d") {
+            continue;
+        }
+        unsafe {
             // Capabilities need no access rights: open with none first.
             let Ok(h) = CreateFileW(PCWSTR(path.as_ptr()), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, Default::default(), None) else { continue };
             let mut pre = PHIDP_PREPARSED_DATA::default();

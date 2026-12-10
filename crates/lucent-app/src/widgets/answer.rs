@@ -9,6 +9,7 @@
 use std::collections::HashMap;
 
 use chrono::{DateTime, Offset, Utc};
+use lucent_core::i18n::Lang;
 use lucent_core::win32::app_search::fold;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -28,13 +29,14 @@ pub enum Answer {
     /// A value; Enter copies `copy`.
     Value { title: String, sub: String, copy: String },
     Tweak { title: String, sub: String, tweak: Tweak },
-    /// A Windows settings page (`ms-settings:` URI).
-    Page { title: String, uri: &'static str },
+    /// A Windows settings page (`ms-settings:` URI) or admin tool (`devmgmt.msc`), its name's i18n key.
+    Page { key: &'static str, uri: &'static str },
 }
 
 pub const THEMES: [&str; 13] = ["liquid-glass", "matte-glass", "beige", "obsidian", "cobalt", "purple", "teal", "frost", "rose", "orange", "cerulean", "black", "transparent"];
 
-pub fn answers(q: &str, fr: bool, now: DateTime<Utc>, rates: Option<&HashMap<String, f64>>) -> Vec<Answer> {
+pub fn answers(q: &str, lang: Lang, now: DateTime<Utc>, rates: Option<&HashMap<String, f64>>) -> Vec<Answer> {
+    let fr = lang == Lang::Fr;
     let q = q.trim();
     let mut out = Vec::new();
     if q.is_empty() {
@@ -51,7 +53,7 @@ pub fn answers(q: &str, fr: bool, now: DateTime<Utc>, rates: Option<&HashMap<Str
         out.push(a);
     }
     out.extend(tweak(q, fr));
-    out.extend(pages(q, fr));
+    out.extend(pages(q, lang));
     out
 }
 
@@ -504,50 +506,65 @@ fn tweak(q: &str, fr: bool) -> Vec<Answer> {
 
 // ---- Windows settings pages ----
 
-const PAGES: &[(&[&str], &str, &str, &str)] = &[
-    (&["display", "ecran", "affichage", "resolution", "hdr"], "Écran", "Display", "ms-settings:display"),
-    (&["projecting", "projection", "projeter"], "Projection sur ce PC", "Projecting to this PC", "ms-settings:project"),
-    (&["sound", "son", "audio"], "Son", "Sound", "ms-settings:sound"),
-    (&["notification"], "Notifications", "Notifications", "ms-settings:notifications"),
-    (&["power", "alimentation", "batterie", "battery", "energie"], "Alimentation et batterie", "Power & battery", "ms-settings:powersleep"),
-    (&["storage", "stockage", "disque"], "Stockage", "Storage", "ms-settings:storagesense"),
-    (&["clipboard", "presse-papiers", "presse papiers"], "Presse-papiers", "Clipboard", "ms-settings:clipboard"),
-    (&["bluetooth", "appareils", "devices"], "Bluetooth et appareils", "Bluetooth & devices", "ms-settings:bluetooth"),
-    (&["printer", "imprimante"], "Imprimantes", "Printers & scanners", "ms-settings:printers"),
-    (&["mouse", "souris"], "Souris", "Mouse", "ms-settings:mousetouchpad"),
-    (&["wifi", "wi-fi", "reseau", "network", "internet"], "Réseau et Internet", "Network & internet", "ms-settings:network-status"),
-    (&["vpn"], "VPN", "VPN", "ms-settings:network-vpn"),
-    (&["wallpaper", "fond d'ecran", "fond ecran", "arriere-plan", "background"], "Arrière-plan", "Background", "ms-settings:personalization-background"),
-    (&["colors", "couleurs", "dark mode", "mode sombre"], "Couleurs", "Colours", "ms-settings:colors"),
-    (&["themes"], "Thèmes", "Themes", "ms-settings:themes"),
-    (&["apps", "applications", "programmes", "installed"], "Applications installées", "Installed apps", "ms-settings:appsfeatures"),
-    (&["default apps", "applications par defaut"], "Applications par défaut", "Default apps", "ms-settings:defaultapps"),
-    (&["startup", "demarrage"], "Applications au démarrage", "Startup apps", "ms-settings:startupapps"),
-    (&["accounts", "comptes", "compte"], "Comptes", "Accounts", "ms-settings:yourinfo"),
-    (&["date", "time", "heure", "fuseau"], "Date et heure", "Date & time", "ms-settings:dateandtime"),
-    (&["language", "langue", "clavier", "keyboard"], "Langue et région", "Language & region", "ms-settings:regionlanguage"),
-    (&["game mode", "mode jeu", "gaming", "jeu"], "Mode Jeu", "Game Mode", "ms-settings:gaming-gamemode"),
-    (&["privacy", "confidentialite", "location", "localisation"], "Confidentialité et sécurité", "Privacy & security", "ms-settings:privacy"),
-    (&["update", "mise a jour", "windows update"], "Windows Update", "Windows Update", "ms-settings:windowsupdate"),
-    (&["about", "a propos", "system info", "specs"], "Informations système", "About", "ms-settings:about"),
-    (&["focus", "concentration", "ne pas deranger", "do not disturb"], "Concentration", "Focus", "ms-settings:focus"),
-    (&["night light", "eclairage nocturne", "lumiere bleue"], "Éclairage nocturne", "Night light", "ms-settings:nightlight"),
-    (&["taskbar", "barre des taches"], "Barre des tâches", "Taskbar", "ms-settings:taskbar"),
-    (&["microphone", "micro"], "Microphone", "Microphone", "ms-settings:privacy-microphone"),
-    (&["camera", "webcam"], "Caméra", "Camera", "ms-settings:privacy-webcam"),
+/// Settings pages and the admin tools of the Win+X menu that are no Start entry (« gestione dispositivi »): words in
+/// several languages (none shorter than 4 letters but acronyms: « rete » would also catch « retro »), and the page's
+/// name in the UI language and in English matches too.
+const PAGES: &[(&[&str], &str, &str)] = &[
+    (&["display", "screen", "ecran", "affichage", "resolution", "hdr", "schermo", "risoluzione", "pantalla", "bildschirm", "anzeige", "beeldscherm", "ekran"], "winset.display", "ms-settings:display"),
+    (&["projecting", "projection", "projeter", "proiezione"], "winset.project", "ms-settings:project"),
+    (&["sound", "son", "audio", "speakers", "suono", "sonido", "geluid"], "winset.sound", "ms-settings:sound"),
+    (&["notification", "notifiche", "notificaciones", "benachrichtigungen", "meldingen", "notificacoes", "bildirimler"], "winset.notifications", "ms-settings:notifications"),
+    (&["power", "alimentation", "batterie", "battery", "energie", "energy", "alimentazione", "batteria", "energia", "bateria", "akku"], "winset.power", "ms-settings:powersleep"),
+    (&["storage", "stockage", "disque", "disk space", "archiviazione", "spazio", "almacenamiento", "speicher", "opslag", "armazenamento", "depolama"], "winset.storage", "ms-settings:storagesense"),
+    (&["clipboard", "presse-papiers", "presse papiers", "appunti", "portapapeles", "zwischenablage", "klembord"], "winset.clipboard", "ms-settings:clipboard"),
+    (&["bluetooth", "appareils", "devices", "dispositivi", "peripheriques", "dispositivos", "gerate", "apparaten", "cihazlar"], "winset.bluetooth", "ms-settings:bluetooth"),
+    (&["printer", "imprimante", "stampante", "impresora", "drucker"], "winset.printers", "ms-settings:printers"),
+    (&["mouse", "souris", "touchpad", "raton", "maus", "muis"], "winset.mouse", "ms-settings:mousetouchpad"),
+    (&["wifi", "wi-fi", "wireless"], "winset.wifi", "ms-settings:network-wifi"),
+    (&["reseau", "network", "internet", "netzwerk", "netwerk"], "winset.network", "ms-settings:network-status"),
+    (&["vpn"], "winset.vpn", "ms-settings:network-vpn"),
+    (&["wallpaper", "fond d'ecran", "fond ecran", "arriere-plan", "background", "sfondo", "fondo", "hintergrund", "achtergrond", "papel de parede", "duvar kagidi"], "winset.wallpaper", "ms-settings:personalization-background"),
+    (&["colors", "colours", "couleurs", "dark mode", "mode sombre", "colori", "colores", "farben", "kleuren", "cores", "renkler"], "winset.colors", "ms-settings:colors"),
+    (&["themes", "temi", "temas", "designs"], "winset.themes", "ms-settings:themes"),
+    (&["apps", "applications", "programmes", "installed", "programs", "uninstall", "app installate", "programmi", "disinstalla", "aplicaciones", "programas", "programme", "deinstallieren", "uygulamalar"], "winset.apps", "ms-settings:appsfeatures"),
+    (&["default apps", "applications par defaut", "app predefinite", "aplicaciones predeterminadas", "standard-apps", "standaard-apps", "aplicativos padrao", "varsayilan"], "winset.defaultApps", "ms-settings:defaultapps"),
+    (&["startup", "demarrage", "avvio automatico", "esecuzione automatica", "inicio", "autostart", "opstarten", "inicializacao", "baslangic"], "winset.startupApps", "ms-settings:startupapps"),
+    (&["accounts", "comptes", "compte", "account", "cuentas", "konten"], "winset.accounts", "ms-settings:yourinfo"),
+    (&["date", "time", "heure", "fuseau", "clock", "timezone", "data e ora", "orologio", "fuso orario", "fecha", "datum", "uhrzeit", "zeitzone", "tarih"], "winset.dateTime", "ms-settings:dateandtime"),
+    (&["language", "langue", "clavier", "keyboard", "lingua", "idioma", "sprache", "taal"], "winset.language", "ms-settings:regionlanguage"),
+    (&["game mode", "mode jeu", "gaming", "modalita gioco", "modo de juego", "spielmodus"], "winset.gameMode", "ms-settings:gaming-gamemode"),
+    (&["privacy", "confidentialite", "location", "localisation", "privacidad", "datenschutz", "privacidade", "gizlilik"], "winset.privacy", "ms-settings:privacy"),
+    (&["update", "mise a jour", "windows update", "aggiornamenti", "aggiorna", "actualizacion", "aktualisierung", "bijwerken", "atualizacao", "guncelleme"], "winset.update", "ms-settings:windowsupdate"),
+    (&["about", "a propos", "system info", "specs", "pc name", "informazioni", "info sistema", "acerca de", "hakkinda"], "winset.about", "ms-settings:about"),
+    (&["focus", "concentration", "ne pas deranger", "do not disturb", "non disturbare"], "winset.focus", "ms-settings:focus"),
+    (&["night light", "eclairage nocturne", "lumiere bleue", "luce notturna", "luz nocturna", "nachtmodus", "nachtlampje", "luz noturna", "gece isigi"], "winset.nightlight", "ms-settings:nightlight"),
+    (&["taskbar", "barre des taches", "barra delle applicazioni", "barra de tareas", "taskleiste", "taakbalk"], "winset.taskbar", "ms-settings:taskbar"),
+    (&["microphone", "micro", "microfono", "mikrofon", "microfoon"], "winset.microphone", "ms-settings:privacy-microphone"),
+    (&["camera", "webcam", "fotocamera", "kamera"], "winset.camera", "ms-settings:privacy-webcam"),
+    (&["device manager", "devmgmt", "gestione dispositivi", "gestore dispositivi", "gestionnaire de peripheriques", "administrador de dispositivos", "gerate-manager", "apparaatbeheer", "gerenciador de dispositivos", "aygit yoneticisi"], "winx.devmgmt", "devmgmt.msc"),
+    (&["disk management", "diskmgmt", "partition", "gestione disco", "gestione dischi", "partizioni", "gestion des disques", "administracion de discos", "datentragerverwaltung", "schijfbeheer", "gerenciamento de disco", "disk yonetimi"], "winx.diskmgmt", "diskmgmt.msc"),
+    (&["computer management", "compmgmt", "gestione computer", "gestion de l'ordinateur", "administracion de equipos", "computerverwaltung", "computerbeheer", "gerenciamento do computador", "bilgisayar yonetimi"], "winx.compmgmt", "compmgmt.msc"),
+    (&["event viewer", "eventvwr", "visualizzatore eventi", "registro eventi", "observateur d'evenements", "visor de eventos", "ereignisanzeige", "logboeken", "visualizador de eventos", "olay goruntuleyicisi"], "winx.eventvwr", "eventvwr.msc"),
+    (&["network connections", "ncpa", "adapter", "connessioni di rete", "schede di rete", "connexions reseau", "conexiones de red", "netzwerkverbindungen", "netwerkverbindingen", "conexoes de rede", "ag baglantilari"], "winx.network", "ncpa.cpl"),
 ];
 
-fn pages(q: &str, fr: bool) -> Vec<Answer> {
+fn pages(q: &str, lang: Lang) -> Vec<Answer> {
     let f = fold(q);
     let f = f.trim();
     if f.chars().count() < 3 {
         return Vec::new();
     }
+    let word = |k: &str| k.starts_with(f) || f.starts_with(k) || (f.len() >= 4 && k.contains(f)) || (!f.contains(' ') && lucent_core::win32::app_search::near(f, k).is_some());
+    // The page's own name: from its start, or a whole word of it (« Schermo », « 夜間モード »).
+    let named = |key: &'static str| [lang, Lang::En].iter().any(|l| {
+        let n = fold(lucent_core::i18n::ui(*l, key));
+        n.starts_with(f) || (f.len() >= 4 && n.contains(f))
+    });
     PAGES
         .iter()
-        .filter(|(keys, ..)| keys.iter().any(|k| k.starts_with(f) || f.starts_with(k) || (f.len() >= 4 && k.contains(f)) || (!f.contains(' ') && lucent_core::win32::app_search::near(f, k).is_some())))
+        .filter(|(keys, key, _)| keys.iter().any(|k| word(&fold(k))) || named(key))
         .take(3)
-        .map(|(_, fr_name, en_name, uri)| Answer::Page { title: if fr { (*fr_name).into() } else { (*en_name).into() }, uri })
+        .map(|(_, key, uri)| Answer::Page { key, uri })
         .collect()
 }
 
@@ -557,7 +574,7 @@ mod tests {
 
     fn first_value(q: &str) -> Option<String> {
         let rates: HashMap<String, f64> = [("EUR".to_string(), 1.0), ("USD".to_string(), 1.25)].into_iter().collect();
-        answers(q, true, Utc::now(), Some(&rates)).into_iter().find_map(|a| match a {
+        answers(q, Lang::Fr, Utc::now(), Some(&rates)).into_iter().find_map(|a| match a {
             Answer::Value { copy, .. } => Some(copy),
             _ => None,
         })
@@ -588,11 +605,11 @@ mod tests {
     #[test]
     fn time_in_a_city() {
         let now: DateTime<Utc> = "2026-01-15T12:00:00Z".parse().unwrap();
-        let a = answers("time in tokyo", false, now, None);
+        let a = answers("time in tokyo", Lang::En, now, None);
         assert!(matches!(&a[0], Answer::Value { title, sub, .. } if title == "21:00" && sub.contains("UTC+9")), "{a:?}");
-        let a = answers("heure à new york", true, now, None);
+        let a = answers("heure à new york", Lang::Fr, now, None);
         assert!(matches!(&a[0], Answer::Value { title, .. } if title == "07:00"), "{a:?}");
-        assert!(answers("time in nowhereville", false, now, None).iter().all(|a| !matches!(a, Answer::Value { .. })));
+        assert!(answers("time in nowhereville", Lang::En, now, None).iter().all(|a| !matches!(a, Answer::Value { .. })));
     }
 
     #[test]
@@ -605,6 +622,13 @@ mod tests {
         assert_eq!(tw("theme cobalt"), vec![Tweak::Theme("cobalt")]);
         assert_eq!(tw("lyrics off"), vec![Tweak::Flag("lyrics", false)]);
         assert!(tw("chrome").is_empty());
-        assert!(matches!(pages("display", true).first(), Some(Answer::Page { uri: "ms-settings:display", .. })));
+        let page = |q: &str, l: Lang| pages(q, l).first().map(|a| if let Answer::Page { uri, .. } = a { *uri } else { "" });
+        assert_eq!(page("display", Lang::Fr), Some("ms-settings:display"));
+        assert_eq!(page("gestione dispositivi", Lang::It), Some("devmgmt.msc"));
+        assert_eq!(page("event viewer", Lang::En), Some("eventvwr.msc"));
+        assert_eq!(page("connessioni di rete", Lang::It), Some("ncpa.cpl"));
+        // By the page's name in the UI language.
+        assert_eq!(page("夜間モード", Lang::Ja), Some("ms-settings:nightlight"));
+        assert!(pages("chrome", Lang::En).is_empty());
     }
 }

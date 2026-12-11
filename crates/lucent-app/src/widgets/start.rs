@@ -238,6 +238,8 @@ struct StartMenu {
     held: [Option<(bool, Instant)>; 2],
     /// The Wi-Fi (0) or Bluetooth (1) list open under the radio pills.
     radio_list: Option<usize>,
+    /// Windows' dark mode: a registry value, re-read every 3 s (a click holds the new position meanwhile).
+    dark: Option<(bool, Instant)>,
 }
 
 fn pins(cx: &Cx) -> Vec<App> {
@@ -419,6 +421,13 @@ impl StartMenu {
             }
         }
         real
+    }
+
+    fn dark(&mut self) -> bool {
+        if self.dark.is_none_or(|(_, at)| at.elapsed().as_secs() >= 3) {
+            self.dark = Some((lucent_core::win32::color_mode::dark().unwrap_or(false), Instant::now()));
+        }
+        self.dark.is_some_and(|(v, _)| v)
     }
 
     fn launch(&mut self, ui: &mut Ui, app: &App) {
@@ -1038,16 +1047,28 @@ impl StartMenu {
         // The options: two columns of rows like the Tauri menu, a glassy switch (or a chevron) at the end of each.
         let ethernet = cx.data.sample().is_some_and(|s| text(s, "networkType") == "ethernet");
         let st = &cx.settings;
-        let opts: [(char, &str, Opt); 8] = [
-            (if ethernet { glyph::ETHERNET } else { glyph::WIFI }, if ethernet { "sysmenu.ethernet" } else { "sysmenu.wifi" }, if ethernet { Opt::Link("ms-settings:network-ethernet") } else { Opt::Radio(0) }),
-            (glyph::BLUETOOTH, "sysmenu.bluetooth", Opt::Radio(1)),
-            (glyph::SUN, "sysmenu.clear", Opt::Flag("clear", st.clear_mode)),
-            (glyph::MUSIC, "sysmenu.ambiance", Opt::Flag("ambiance", st.music_ambiance)),
-            (glyph::BELL_OFF, "sysmenu.dnd", Opt::Flag("dnd", st.do_not_disturb)),
-            ('', "sysmenu.bulge", Opt::Flag("bulge", st.glass_bulge)),
-            ('', "sysmenu.captureVisible", Opt::Flag("capture", st.capture_visible)),
-            (glyph::SETTINGS, "sysmenu.windowsSettings", Opt::Link("ms-settings:")),
-        ];
+        let dark = self.dark();
+        let opts: Vec<(char, &str, Opt)> = MENU_OPTS
+            .iter()
+            .filter(|(id, _)| !st.sysmenu_hidden.iter().any(|h| h == id))
+            .map(|&(id, key)| match id {
+                "wifi" if ethernet => (glyph::ETHERNET, "sysmenu.ethernet", Opt::Link("ms-settings:network-ethernet")),
+                "wifi" => (glyph::WIFI, key, Opt::Radio(0)),
+                "bluetooth" => (glyph::BLUETOOTH, key, Opt::Radio(1)),
+                "clear" => (glyph::SUN, key, Opt::Flag("clear", st.clear_mode)),
+                "ambiance" => (glyph::MUSIC, key, Opt::Flag("ambiance", st.music_ambiance)),
+                "dnd" => (glyph::BELL_OFF, key, Opt::Flag("dnd", st.do_not_disturb)),
+                "bulge" => ('', key, Opt::Flag("bulge", st.glass_bulge)),
+                "capture" => ('', key, Opt::Flag("capture", st.capture_visible)),
+                // TVMonitor: the screen stays on.
+                "awake" => ('\u{E7F4}', key, Opt::Flag("awake", lucent_core::win32::power::keep_awake())),
+                "dark" => (glyph::MOON, key, Opt::Flag("dark", dark)),
+                "recycle" => (glyph::DELETE, key, Opt::Bin),
+                "screenshot" => (glyph::PHOTO, key, Opt::Link("ms-screenclip:")),
+                _ => (glyph::SETTINGS, key, Opt::Link("ms-settings:")),
+            })
+            .collect();
+        let rows = opts.len().div_ceil(2) as f32;
         let w = (r[2] - 6.0) / 2.0;
         for (k, (g, key, opt)) in opts.into_iter().enumerate() {
             let b = [ui.at(r, (k % 2) as f32 * (w + 6.0), w), y + (k / 2) as f32 * (OPT_H + 6.0), w, OPT_H];
@@ -1055,7 +1076,7 @@ impl StartMenu {
             let on = match opt {
                 Opt::Radio(i) => self.radio(cx, i) == Some(true),
                 Opt::Flag(_, v) => v,
-                Opt::Link(_) => false,
+                Opt::Link(_) | Opt::Bin => false,
             };
             ui.quad(lucent_render::Quad::new(b[0], b[1], b[2], b[3], [1.0, 1.0, 1.0, 0.05]).radius(12.0).border(1.0, [1.0, 1.0, 1.0, 0.07]));
             if ui.hovered(b) {
@@ -1068,7 +1089,7 @@ impl StartMenu {
             let end = ui.at(b, w - 48.0, 36.0);
             let mut hit = false;
             match opt {
-                Opt::Link(_) => ui.glyph(if cx.rtl { glyph::CHEVRON_LEFT } else { glyph::CHEVRON_RIGHT }, 11.0, end + 26.0, cy, cx.theme.muted),
+                Opt::Link(_) | Opt::Bin => ui.glyph(if cx.rtl { glyph::CHEVRON_LEFT } else { glyph::CHEVRON_RIGHT }, 11.0, end + 26.0, cy, cx.theme.muted),
                 _ => hit = ui.glass_toggle(end, cy, on),
             }
             if let Opt::Radio(i) = opt {
@@ -1087,15 +1108,25 @@ impl StartMenu {
                         }
                     }
                     Opt::Flag("dnd", v) => ui.act(Act::Dnd(!v)),
+                    Opt::Flag("awake", v) => ui.act(Act::KeepAwake(!v)),
+                    Opt::Flag("dark", v) => {
+                        self.dark = Some((!v, Instant::now()));
+                        ui.act(Act::DarkMode(!v));
+                    }
                     Opt::Flag(n, v) => ui.act(Act::Flag(n, !v)),
                     Opt::Link(t) => {
                         ui.act(Act::Open(t.into()));
                         ui.close_flyout = true;
                     }
+                    // Windows' own confirmation comes up: the menu makes way for it.
+                    Opt::Bin => {
+                        ui.act(Act::EmptyBin);
+                        ui.close_flyout = true;
+                    }
                 }
             }
         }
-        y += 4.0 * (OPT_H + 6.0) + 8.0;
+        y += rows * (OPT_H + 6.0) + 8.0;
         // The footer band: the account at the start, Lucent settings and power at the end.
         let h = 52.0;
         let band = [r[0] - 12.0, y, r[2] + 24.0, h];
@@ -1181,7 +1212,24 @@ enum Opt {
     Radio(usize),
     Flag(&'static str, bool),
     Link(&'static str),
+    Bin,
 }
+
+/// The option rows, in order (id, label): each can be hidden in Settings (`sysmenu_hidden`).
+pub const MENU_OPTS: [(&str, &str); 12] = [
+    ("wifi", "sysmenu.wifi"),
+    ("bluetooth", "sysmenu.bluetooth"),
+    ("clear", "sysmenu.clear"),
+    ("ambiance", "sysmenu.ambiance"),
+    ("dnd", "sysmenu.dnd"),
+    ("bulge", "sysmenu.bulge"),
+    ("capture", "sysmenu.captureVisible"),
+    ("awake", "sysmenu.keepAwake"),
+    ("dark", "sysmenu.darkTheme"),
+    ("recycle", "sysmenu.emptyBin"),
+    ("screenshot", "sysmenu.screenshot"),
+    ("windows-settings", "sysmenu.windowsSettings"),
+];
 
 /// An option row's height.
 const OPT_H: f32 = 40.0;
@@ -1392,6 +1440,18 @@ impl DockWidget for StartMenu {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn every_menu_option_has_a_unique_id_and_a_label_in_every_language() {
+        use lucent_core::i18n::Lang;
+        let ids: std::collections::HashSet<_> = MENU_OPTS.iter().map(|o| o.0).collect();
+        assert_eq!(ids.len(), MENU_OPTS.len());
+        for l in [Lang::En, Lang::Fr, Lang::Es, Lang::Pt, Lang::De, Lang::Nl, Lang::It, Lang::Ru, Lang::Tr, Lang::Ar, Lang::Fa, Lang::Ja, Lang::Ko, Lang::Zh] {
+            for k in MENU_OPTS.iter().map(|o| o.1).chain(["settings.sysmenuTools", "settings.sysmenuToolsHint"]) {
+                assert!(lucent_core::i18n::ui_dyn(l, k).is_some_and(|v| !v.is_empty()), "{k} in {}", l.code());
+            }
+        }
+    }
 
     #[test]
     fn opening_resets_everything_but_the_held_radios() {

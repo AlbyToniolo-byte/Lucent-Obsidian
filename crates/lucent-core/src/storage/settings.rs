@@ -274,6 +274,8 @@ pub struct Settings {
     pub win_key_menu: bool,
     /// Alt+Tab opens Lucent's window switcher instead of Windows' (on by default).
     pub alt_tab: bool,
+    /// Option rows hidden from the Lucent menu (`MENU_OPTS` ids in widgets/start.rs; the same key as WinGlass).
+    pub sysmenu_hidden: Vec<String>,
     /// Win+1 … Win+0 open the dock's apps, as on the Windows taskbar (on by default).
     pub app_hotkeys: bool,
     /// Unread counts from app window titles ("(3) WhatsApp") as a badge on the dock icon (on by default).
@@ -377,6 +379,7 @@ impl Default for Settings {
             app_volume_step: 5,
             win_key_search: false,
             alt_tab: true,
+            sysmenu_hidden: Vec::new(),
             app_hotkeys: true,
             unread_badges: true,
             win_key_menu: true, // on by default (also for WinGlass users, whose settings never had the key)

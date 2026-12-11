@@ -36,7 +36,7 @@ mod provider;
 mod revenue;
 mod search;
 mod social;
-mod start;
+pub(crate) mod start;
 mod steam;
 mod strip;
 pub mod system;

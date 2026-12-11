@@ -1910,12 +1910,7 @@ impl Dock {
         let a = self.preview_alpha;
         let rtl = self.rtl();
         let [x, y, w, h] = pv.rect;
-        p.quad(Quad::new(x, y + 6.0, w, h, [0.0, 0.0, 0.0, t.shadow.max(0.12)]).radius(preview::CARD_RADIUS).soft(12.0).opacity(a));
-        let fill = [t.menu[0], t.menu[1], t.menu[2], t.menu[3].max(0.94)];
-        p.quad(Quad::new(x, y, w, h, fill).radius(preview::CARD_RADIUS).border(1.0, t.border).opacity(a));
-        if t.sheen[0] > 0.0 {
-            p.quad(Quad::new(x, y, w, h, [1.0; 4]).radius(preview::CARD_RADIUS).ramp(0.0, [0.0, t.sheen[2], 1.0], [[1.0, 1.0, 1.0, t.sheen[0]], [1.0, 1.0, 1.0, t.sheen[1]], [1.0, 1.0, 1.0, 0.0]]).opacity(a));
-        }
+        widgets::ui::flyout_card(p, t, [x, y, w, h], preview::CARD_RADIUS, a);
         let layer = self.icons.peek(&pv.icon_key);
         let icon = |p: &mut Painter, r: [f32; 4]| match layer {
             Some(l) => p.quad(Quad::new(r[0], r[1], r[2], r[3], [0.0; 4]).icon(l).opacity(a)),
@@ -1934,9 +1929,9 @@ impl Dock {
             icon(p, [ic, cy - s / 2.0, s, s]);
             let color = with_alpha(t.text, a);
             if rtl {
-                p.text(m, &it.title, preview::TITLE_FONT, 400, false, ic - preview::GAP, cy, true, color);
+                p.text(m, &it.title, preview::TITLE_FONT, 500, false, ic - preview::GAP, cy, true, color);
             } else {
-                p.text(m, &it.title, preview::TITLE_FONT, 400, false, ic + s + preview::GAP, cy, false, color);
+                p.text(m, &it.title, preview::TITLE_FONT, 500, false, ic + s + preview::GAP, cy, false, color);
             }
             if hovered {
                 let c = it.close;
@@ -1949,7 +1944,7 @@ impl Dock {
             // Thumbnail box: DWM draws the live window over it; a minimized window shows the genie's picture of it, else
             // its app icon.
             let th = it.thumb;
-            p.quad(Quad::new(th[0], th[1], th[2], th[3], t.card).radius(preview::THUMB_RADIUS).border(1.0, t.border).opacity(a));
+            p.quad(Quad::new(th[0], th[1], th[2], th[3], [0.0, 0.0, 0.0, 0.28]).radius(preview::THUMB_RADIUS).opacity(a));
             let snap = it.minimized.then(|| lucent_core::win32::genie_funnel::kept_id(it.hwnd as isize)).flatten().map(|id| format!("genie:{}:{id}", it.hwnd));
             let shown = snap.is_some_and(|key| match self.pictures.peek(&key) {
                 Some((layer, b)) => {
@@ -2015,15 +2010,8 @@ impl Dock {
         let t = &self.theme;
         let [x, y, w, h] = menu.rect;
         let rtl = self.rtl();
-        p.quad(Quad::new(x, y + 6.0, w, h, [0.0, 0.0, 0.0, t.shadow.max(0.12)]).radius(menu::RADIUS).soft(12.0));
-        // shortcut: menus are a near-opaque panel, not refracted glass (the capture only covers the capsule); Step 2b
-        // can widen the capture while a menu is open and run the composite over its rect.
-        // Over an open flyout: opaque, or its white texts show through faintly.
-        let fill = [t.menu[0], t.menu[1], t.menu[2], if self.widgets.flyout.is_some() { 1.0 } else { t.menu[3].max(0.94) }];
-        p.quad(Quad::new(x, y, w, h, fill).radius(menu::RADIUS).border(1.0, t.border));
-        if t.sheen[0] > 0.0 {
-            p.quad(Quad::new(x, y, w, h, [1.0; 4]).radius(menu::RADIUS).ramp(0.0, [0.0, t.sheen[2], 1.0], [[1.0, 1.0, 1.0, t.sheen[0]], [1.0, 1.0, 1.0, t.sheen[1]], [1.0, 1.0, 1.0, 0.0]]));
-        }
+        // Frosted over the desktop (the capture covers open popups too): an open flyout under it never shows through.
+        widgets::ui::flyout_card(p, t, [x, y, w, h], menu::RADIUS, 1.0);
         for s in &menu.seps {
             p.quad(Quad::new(s[0], s[1], s[2], s[3], t.track));
         }

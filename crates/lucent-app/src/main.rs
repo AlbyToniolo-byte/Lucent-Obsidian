@@ -734,13 +734,20 @@ impl Bar {
         }
     }
 
-    /// The capture follows where the capsule is heading (the wider of now / target, so a growing pill is covered).
+    /// The capture follows where the capsule is heading (the wider of now / target, so a growing pill is covered), plus
+    /// the open popups (menu, flyout, preview card), frosted over what it captures.
     /// Also called from `layout`: a live dock draws nothing before its first frame, so it must ask for one first.
     fn sync_capture(&mut self) {
         if !self.live() {
             return;
         }
-        let target = Self::rect_of(self.to_screen(self.dock.screen_target_pill()));
+        let (_, _, popups, card) = self.dock.shape();
+        let target = popups.iter().chain(card.first()).map(|r| Self::rect_of(self.to_screen(*r))).fold(Self::rect_of(self.to_screen(self.dock.screen_target_pill())), |u, r| RECT {
+            left: u.left.min(r.left),
+            top: u.top.min(r.top),
+            right: u.right.max(r.right),
+            bottom: u.bottom.max(r.bottom),
+        });
         if self.capture_rect != Some(target) {
             self.capture_rect = Some(target);
             if self.main() {
@@ -796,6 +803,7 @@ impl Bar {
                 [(pill[0] - PAD) * s, (pill[1] - PAD - reach) * s, (pill[2] + 2.0 * PAD) * s, (pill[3] + 2.0 * (PAD + reach)) * s]
             },
             inner,
+            frost: self.live().then(|| [(self.window_rect.left - self.origin[0]) as f32, (self.window_rect.top - self.origin[1]) as f32]),
         };
         // A widget redrawn by an event that changed nothing visible (the same CPU %) presents nothing.
         let scene = scene_hash(&glass, &frame.quads, &frame.texts);
@@ -2795,7 +2803,8 @@ impl App {
         }
         let Some(bar) = self.bars.first() else { return };
         let style = panel::Style { settings: &self.settings, theme: &bar.dock.theme, size: &bar.dock.size, lang: self.lang };
-        let frame = self.toasts.draw(id, &style);
+        // Frosted over the desktop while the docks run live glass (its capture), opaque elsewhere.
+        let frame = self.toasts.draw(id, &style, self.body == Body::Live);
         for a in frame.acts {
             self.runner.send(a);
         }
@@ -2947,6 +2956,10 @@ impl ApplicationHandler<UserEvent> for App {
                     if let Some(p) = &mut self.settings_panel {
                         p.panel.on_frame();
                     }
+                    return;
+                }
+                if label.starts_with(toast::LIVE) {
+                    self.toasts.on_frame(&label);
                     return;
                 }
                 if label == island::LABEL {
@@ -3627,6 +3640,7 @@ fn scene_hash(glass: &GlassDraw, quads: &[lucent_render::Quad], texts: &[lucent_
     let mut f = |v: &[f32]| v.iter().for_each(|x| x.to_bits().hash(&mut h));
     f(&glass.viewport);
     f(&glass.inner);
+    f(&glass.frost.unwrap_or([f32::NAN; 2]));
     let mut h2 = std::collections::hash_map::DefaultHasher::new();
     // Look and Hover are small plain structs: their Debug text covers every field.
     format!("{:?}{:?}", glass.look, glass.hover).hash(&mut h2);

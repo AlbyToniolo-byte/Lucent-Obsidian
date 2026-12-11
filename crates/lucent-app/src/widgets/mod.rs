@@ -727,7 +727,7 @@ impl Widgets {
         }
         // The flyout is drawn over the tiles: it never overlaps them (it opens above the capsule), so the text-after-
         // quads order of the renderer cannot put a tile's label over it.
-        ui::flyout_card(out.painter, cx.theme, card, alpha, self.inst[i].flyout_radius());
+        ui::flyout_card(out.painter, cx.theme, card, self.inst[i].flyout_radius(), alpha);
         out.painter.quads.append(&mut sub.quads);
         out.painter.texts.append(&mut sub.texts);
         if let Some(f) = &mut self.flyout {

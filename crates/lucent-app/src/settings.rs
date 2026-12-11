@@ -1480,9 +1480,10 @@ fn pills(ui: &mut Ui, area: [f32; 4], items: &[(String, Option<Rgba>, bool)], en
     for (k, ((label, dot, on), (off, line))) in items.iter().zip(pos).enumerate() {
         let w = widths[k];
         let b = [ui.at(area, shift + off, w), area[1] + line as f32 * (PILL_H + 6.0), w, PILL_H];
-        let fill = if *on { t.accent } else if ui.hovered(b) { t.card_hover } else { t.track };
+        // The chosen one a step lighter (contrast, not colour), like WinGlass's `.lgs-seg`.
+        let fill = if *on { with_alpha(t.text, 0.16) } else if ui.hovered(b) { t.card_hover } else { t.track };
         ui.quad(Quad::new(b[0], b[1], w, PILL_H, fill).radius(PILL_H / 2.0));
-        let ink = if *on { theme::ink_on(t.accent) } else { t.text };
+        let ink = t.text;
         let mut start = 0.0;
         if let Some(c) = dot {
             let d = 12.0;
@@ -2782,7 +2783,7 @@ fn dial(ui: &mut Ui, n: u64, r: [f32; 4], v: f64, min: f64, max: f64, step: f64,
         }
     }
     let shown = f.map_or(frac, |f| f.clamp(0.0, 1.0));
-    // The arc as overlapping round dots (no arc primitive): track, the glow under the fill, the fill, the knob.
+    // The arc as overlapping round dots (no arc primitive): track, the fill, the knob.
     let dot = |ui: &mut Ui, at: f32, d: f32, c: [f32; 4], soft: f32| {
         let a = a0 + at * sweep;
         let (x, y) = (cx + rad * a.cos(), cy + rad * a.sin());
@@ -2794,9 +2795,6 @@ fn dial(ui: &mut Ui, n: u64, r: [f32; 4], v: f64, min: f64, max: f64, step: f64,
         dot(ui, k as f32 / steps as f32, w, t.track, 0.0);
     }
     let lit = (shown * steps as f32).round() as i32;
-    for k in (0..=lit).step_by(4) {
-        dot(ui, k as f32 / steps as f32, w + 10.0, [accent[0], accent[1], accent[2], 0.10], 8.0);
-    }
     for k in 0..=lit {
         dot(ui, k as f32 / steps as f32, w, accent, 0.0);
     }

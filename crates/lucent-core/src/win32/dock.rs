@@ -138,8 +138,9 @@ pub fn should_hide_for(fg: Option<&ForegroundInfo>, dock_monitor: RECT, d3d_full
     if fg.zoomed {
         return !fg.has_caption && !fg.has_thick_frame;
     }
-    // Exclusive fullscreen may keep a caption style; then D3D state must vouch for it.
-    !fg.has_caption || d3d_fullscreen
+    // Exclusive fullscreen may keep a caption style; then D3D state must vouch for it. A window that is not maximized
+    // yet sits exactly on the monitor is fullscreen too, caption style or not (Store apps, players, browsers in F11).
+    !fg.has_caption || d3d_fullscreen || fg.rect == fg.monitor
 }
 
 /// Inspect a window for `should_hide_for`. `None` when it is gone or has no monitor.
@@ -464,5 +465,28 @@ mod game_tests {
         assert!(!super::is_game_path(r"C:\Program Files (x86)\Steam\steam.exe"));
         assert!(!super::is_game_path(r"C:\Program Files (x86)\Steam\steamapps\common\wallpaper_engine\wallpaper64.exe"));
         assert!(!super::is_game_path(r"C:\Program Files\Google\Chrome\Application\chrome.exe"));
+    }
+}
+
+#[cfg(test)]
+mod fullscreen_tests {
+    use super::*;
+
+    fn win(rect: RECT, zoomed: bool, caption: bool, frame: bool) -> ForegroundInfo {
+        let monitor = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
+        ForegroundInfo { class: "App".into(), own_process: false, zoomed, has_caption: caption, has_thick_frame: frame, rect, monitor, game: false }
+    }
+
+    #[test]
+    fn a_window_exactly_on_the_monitor_hides_the_dock_even_with_a_caption() {
+        let m = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
+        // Store app / player in fullscreen: captioned style, not maximized, exactly the monitor.
+        assert!(should_hide_for(Some(&win(m, false, true, true)), m, false));
+        // A normal maximized app keeps the dock.
+        assert!(!should_hide_for(Some(&win(RECT { left: -8, top: -8, right: 1928, bottom: 1088 }, true, true, true)), m, false));
+        // A captioned window spilling past the edges without D3D fullscreen keeps it too.
+        assert!(!should_hide_for(Some(&win(RECT { left: -8, top: -8, right: 1928, bottom: 1088 }, false, true, true)), m, false));
+        // Borderless fullscreen.
+        assert!(should_hide_for(Some(&win(m, false, false, false)), m, false));
     }
 }

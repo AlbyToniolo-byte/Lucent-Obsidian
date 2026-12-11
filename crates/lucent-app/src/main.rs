@@ -408,16 +408,46 @@ fn start_picture_thread(proxy: EventLoopProxy<UserEvent>) -> Sender<(String, Str
 /// already in RAM here, so no readback.
 /// The playing cover as a small opaque BGRA frame for the glass to refract (shortcut: decoded on the UI thread at
 /// each track change, a few ms for a thumbnail; move it to the picture loader if covers grow large).
-fn cover_frame(src: &str) -> Option<(u32, u32, Vec<u8>)> {
+/// Side of the square the playing cover is decoded to once per track.
+const COVER_SIDE: u32 = 96;
+
+const COVER_STEP: Duration = Duration::from_millis(50);
+
+fn cover_square(src: &str) -> Option<image::RgbaImage> {
     let bytes = ui::icons::picture_bytes(src)?;
-    let img = image::load_from_memory(&bytes).ok()?.resize_exact(128, 32, image::imageops::FilterType::Triangle).to_rgba8();
-    let (w, h) = img.dimensions();
-    let mut px = img.into_raw();
-    for p in px.chunks_exact_mut(4) {
-        p.swap(0, 2);
-        p[3] = 255;
+    Some(image::load_from_memory(&bytes).ok()?.resize_to_fill(COVER_SIDE, COVER_SIDE, image::imageops::FilterType::Triangle).to_rgba8())
+}
+
+/// A 4:1 band of the square cover (never the whole cover squashed into the bar), drifting slowly over it with `t`
+/// seconds, and dimmed so a white cover never blinds: mean luminance at most `COVER_MAX_LUM`. BGRA, 128x32.
+fn cover_frame(img: &image::RgbaImage, t: f32) -> (u32, u32, Vec<u8>) {
+    const COVER_MAX_LUM: f32 = 0.34;
+    let (w, h) = (128u32, 32u32);
+    let n = COVER_SIDE as f32;
+    let (bw, bh) = (n * 0.9, n * 0.9 / 4.0);
+    let wave = |period: f32| 0.5 + 0.5 * (t * std::f32::consts::TAU / period).sin();
+    let (x0, y0) = ((n - bw) * wave(31.0), (n - bh) * wave(23.0));
+    let mut px = Vec::with_capacity((w * h * 4) as usize);
+    let mut lum = 0.0f32;
+    for y in 0..h {
+        for x in 0..w {
+            let sx = (x0 + (x as f32 + 0.5) / w as f32 * bw).min(n - 1.0) as u32;
+            let sy = (y0 + (y as f32 + 0.5) / h as f32 * bh).min(n - 1.0) as u32;
+            let p = img.get_pixel(sx, sy).0;
+            lum += 0.2126 * p[0] as f32 + 0.7152 * p[1] as f32 + 0.0722 * p[2] as f32;
+            px.extend_from_slice(&[p[2], p[1], p[0], 255]);
+        }
     }
-    Some((w, h, px))
+    let mean = lum / (w * h) as f32 / 255.0;
+    if mean > COVER_MAX_LUM {
+        let k = COVER_MAX_LUM / mean;
+        for p in px.chunks_exact_mut(4) {
+            for c in &mut p[..3] {
+                *c = (*c as f32 * k) as u8;
+            }
+        }
+    }
+    (w, h, px)
 }
 
 fn pill_luminance(bgra: &[u8], width: u32, inner: [u32; 4]) -> f32 {
@@ -521,6 +551,9 @@ struct Bar {
     wake_at: Option<Instant>,
     /// When the bar was made: live glass that has no picture soon after falls back to the theme surface.
     made: Instant,
+    /// The playing cover decoded once (its thumbnail key), and when its drifting band was last uploaded.
+    cover: Option<(String, image::RgbaImage)>,
+    cover_at: Instant,
     /// Where the window sits (work area or whole monitor): a flyout grows the window inside it.
     base: RECT,
     /// WS_EX_NOACTIVATE is off for a keyboard flyout.
@@ -646,12 +679,21 @@ impl Bar {
         // Under the cover backdrop the frame is the cover itself, stretched over the capsule: the glass blurs and refracts
         // it, and the bulge past the capsule shows the cover's own edges.
         if self.dock.ambient.is_some() && !self.test_pill {
-            if let Some((w, h, bgra)) = self.dock.backdrop_thumb().and_then(|t| cover_frame(&t)) {
-                self.renderer.upload(w, h, &bgra);
-                self.frame_size = (w, h);
-                return;
+            if let Some(thumb) = self.dock.backdrop_thumb() {
+                if self.cover.as_ref().is_none_or(|(k, _)| *k != thumb) {
+                    self.cover = cover_square(&thumb).map(|img| (thumb, img));
+                }
+                if let Some((_, img)) = &self.cover {
+                    let t = if motion::reduced() { 0.0 } else { self.made.elapsed().as_secs_f32() };
+                    let (w, h, bgra) = cover_frame(img, t);
+                    self.renderer.upload(w, h, &bgra);
+                    self.frame_size = (w, h);
+                    self.cover_at = Instant::now();
+                    return;
+                }
             }
         }
+        self.cover = None;
         let c = self.dock.theme.surface;
         let px = |v: f32| ((v * c[3] + 0.25 * (1.0 - c[3])).clamp(0.0, 1.0) * 255.0).round() as u8;
         let flat: Vec<u8> = if self.test_pill { [0x30u8, 0x80, 0xF0, 0xFF] } else { [px(c[2]), px(c[1]), px(c[0]), 0xFF] }.repeat(32 * 16);
@@ -660,6 +702,10 @@ impl Bar {
     }
 
     fn on_frame(&mut self) {
+        // Hidden behind a fullscreen app: nothing draws, so nothing is uploaded either (the last picture stays).
+        if self.full && self.frame_size != (0, 0) {
+            return;
+        }
         let pill = Self::rect_of(self.to_screen(self.dock.screen_pill()));
         let renderer = &mut self.renderer;
         let read = |f: &graphics::FrameBuffer| {
@@ -715,7 +761,8 @@ impl Bar {
             dpr: self.scale as f32,
             lum: self.lum.max(0.0),
             body,
-            bulge: if d.settings.glass_bulge && !crate::motion::reduced() { 1.0 } else { 0.0 },
+            // Lucent's own switch decides: Windows' « Animation effects » is off on many tuned PCs and silently killed it.
+            bulge: if d.settings.glass_bulge { 1.0 } else { 0.0 },
             edge_dir: if d.top() { -1.0 } else { 1.0 },
             ambient: tint.unwrap_or([[1.0; 3]; 3]),
             ambient_mix: if tint.is_some() { 1.0 } else { 0.0 },
@@ -776,6 +823,12 @@ impl Bar {
         let moving = frame.moving || (self.lum_target - self.lum).abs() > 0.004;
 
         self.sync_capture();
+        // The cover backdrop drifts: a new band about 20 times a second (a texture change alone presents nothing).
+        let drifting = !self.live() && self.cover.is_some() && !motion::reduced() && self.dock.backdrop_thumb().is_some();
+        if drifting && self.cover_at.elapsed() >= COVER_STEP {
+            self.upload_flat();
+            self.dirty = true;
+        }
         let pill = frame.pill;
         let screen = self.to_screen(pill);
         let inner = if self.live() {
@@ -834,6 +887,10 @@ impl Bar {
         }
         self.sync_thumbs();
         self.wake_at = frame.wake.map(|w| now + Duration::from_secs_f32(w));
+        if drifting {
+            let next = self.cover_at + COVER_STEP;
+            self.wake_at = Some(self.wake_at.map_or(next, |w| w.min(next)));
+        }
         if moving {
             self.redraw();
         } else {
@@ -1098,7 +1155,8 @@ impl App {
         // The LiveIsland follows the media session whatever the dock shows; pinned widgets read what they read on the bar.
         // The wheel over app icons sets their volume: the mixer is always read.
         needs.push(Need::Mixer);
-        if self.island_item.is_some() {
+        // The music bulge and the cover ambiance follow the player even with no music widget on the bar.
+        if self.island_item.is_some() || self.settings.sound_wave || self.settings.music_ambiance {
             needs.push(Need::Media);
         }
         needs.extend(self.pinned.iter().flat_map(|p| p.needs()));
@@ -1316,6 +1374,9 @@ impl App {
             .with_drag_and_drop(false)
             .with_class_name("LucentObsidianDock");
         let window = Arc::new(event_loop.create_window(attrs).map_err(|e| format!("create_window: {e}"))?);
+        // Chinese / Japanese / Korean input methods hand their text over as IME commits (`Ime::Commit`).
+        // shortcut: the candidate list opens at the window's corner; call set_ime_cursor_area if users ask for it at the caret.
+        window.set_ime_allowed(true);
         let RawWindowHandle::Win32(handle) = window.window_handle().map_err(|e| e.to_string())?.as_raw() else {
             return Err("not a Win32 window".into());
         };
@@ -1377,6 +1438,8 @@ impl App {
             thumbs: Vec::new(),
             wake_at: None,
             made: Instant::now(),
+            cover: None,
+            cover_at: Instant::now(),
             base,
             focused: false,
             accepts_files: false,
@@ -3413,6 +3476,14 @@ impl ApplicationHandler<UserEvent> for App {
                     return;
                 }
                 bar.renderer.resize(size.width, size.height);
+                // Windows (a DPI change, a size clamp, another program) gave the window another size than the one placed:
+                // draw for the real one. Drawing for the planned size stretched the bar into the window (squashed icons).
+                let r = bar.window_rect;
+                if size.width > 0 && size.height > 0 && (size.width as i32, size.height as i32) != (r.right - r.left, r.bottom - r.top) {
+                    // `window_rect` stays the planned one: the next placement asks for it again.
+                    bar.shared.set_window(RECT { left: r.left, top: r.top, right: r.left + size.width as i32, bottom: r.top + size.height as i32 });
+                    bar.dock.set_window(size.width as f32 / bar.scale as f32, size.height as f32 / bar.scale as f32);
+                }
                 bar.force();
             }
             WindowEvent::MouseWheel { delta, .. } => {
@@ -3425,6 +3496,11 @@ impl ApplicationHandler<UserEvent> for App {
                 bar.redraw();
             }
             WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
+            WindowEvent::Ime(winit::event::Ime::Commit(text)) => {
+                let bar = &mut self.bars[i];
+                bar.dock.key_input(KeyIn::Text(text));
+                bar.redraw();
+            }
             WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => {
                 let key = key_in(&event, self.mods);
                 if let Some(k) = key {
@@ -3794,6 +3870,7 @@ fn main() {
         }
     };
     // A second launch leaves before touching anything.
+    let _ = lucent_render::ERROR_LOG.set(|line| lucent_core::win32::exit_log(line));
     let Some(instance) = shell::single_instance() else {
         eprintln!("lucent-obsidian: already running");
         return;
@@ -3957,6 +4034,7 @@ fn main() {
     drop(instance);
     if let Some(err) = error {
         eprintln!("lucent-obsidian: {err}");
+        lucent_core::win32::exit_log(&format!("lucent-obsidian: stopped: {err}"));
         std::process::exit(1);
     }
 }

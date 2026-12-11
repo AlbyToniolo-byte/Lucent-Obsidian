@@ -205,6 +205,8 @@ pub struct Settings {
     pub keep_other_screens: bool,
     /// Widgets on the bar cannot be dragged, resized, pulled off or removed.
     pub lock_widgets: bool,
+    /// The bar's ends, inner rim and Start button cannot be dragged to resize it (Settings still can).
+    pub lock_bar_size: bool,
     /// Family name of the interface font (`lucent_render::FONTS`).
     pub font: String,
     /// While a fullscreen app has the dock hidden, a cursor resting still at the docked edge (no
@@ -307,6 +309,8 @@ pub struct Settings {
     pub bar_outline: bool,
     /// Clock format: "auto" (the language decides) | "12h" | "24h" (any language).
     pub time_format: String,
+    /// The clock's date order: "auto" (the language's) | "dmy" (31/12/2026) | "mdy" (12/31/2026) | "ymd" (2026-12-31).
+    pub date_format: String,
     /// The dock's Start button picture: a `storage::media` file name (GIF / PNG / JPG / WebP in `widget_media`),
     /// `None` = the default mark.
     pub start_button_image_path: Option<String>,
@@ -356,6 +360,7 @@ impl Default for Settings {
             desktop_only: false,
             keep_other_screens: false,
             lock_widgets: false,
+            lock_bar_size: false,
             font: "Inter".into(),
             fullscreen_dwell_reveal: false,
             auto_hide_dock: true,
@@ -405,6 +410,7 @@ impl Default for Settings {
             auto_hide_style: "slide".into(),
             bar_outline: true,
             time_format: "auto".into(),
+            date_format: "auto".into(),
             start_button_image_path: None,
             start_button_width: 1.0,
             start_button_round: false,
@@ -510,6 +516,9 @@ impl Settings {
         settings.dock_offset = if settings.dock_offset.is_finite() { settings.dock_offset.clamp(0.0, MAX_DRAG_OFFSET) } else { DEFAULT_DOCK_OFFSET };
         if !matches!(settings.time_format.as_str(), "12h" | "24h") {
             settings.time_format = "auto".into();
+        }
+        if !matches!(settings.date_format.as_str(), "dmy" | "mdy" | "ymd") {
+            settings.date_format = "auto".into();
         }
         if !matches!(settings.auto_hide_style.as_str(), "fade" | "scale") {
             settings.auto_hide_style = "slide".into();

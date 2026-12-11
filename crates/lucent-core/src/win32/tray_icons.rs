@@ -378,7 +378,7 @@ fn read_notify_settings() -> Vec<Entry> {
 }
 
 /// (pid, lower-cased image path) of every process we can query.
-fn processes() -> Vec<(u32, String)> {
+pub(crate) fn processes() -> Vec<(u32, String)> {
     let mut out = Vec::new();
     unsafe {
         if let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) {

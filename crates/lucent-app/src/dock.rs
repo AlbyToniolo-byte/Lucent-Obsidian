@@ -1236,15 +1236,13 @@ impl Dock {
             // Hover: a white lift whatever the theme (its own hover colour over the cover read pink).
             t.card_hover = [1.0, 1.0, 1.0, 0.2];
             t.track[3] *= 0.5;
-            // A dark cover: white type on it.
-            let p = self.ambient.unwrap_or([[1.0; 3]; 3]);
-            let lum = p.iter().map(|c| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]).sum::<f32>() / 3.0;
-            if lum < 0.45 {
+            // The cover is dimmed (`cover_frame`): white type on it, whatever the cover.
+            {
                 t.text = [1.0, 1.0, 1.0, 1.0];
                 t.muted = [1.0, 1.0, 1.0, 0.9];
                 t.faint = [1.0, 1.0, 1.0, 0.72];
                 // A faint smoke under the tiles so the type holds over the cover's bright patches.
-                t.card = [0.0, 0.0, 0.0, 0.16];
+                t.card = [0.0, 0.0, 0.0, 0.24];
                 // Menus and flyouts keep their own background: a dark one under the white type, never white on white.
                 t.menu = [0.09, 0.09, 0.1, 0.94];
             }
@@ -1429,7 +1427,7 @@ impl Dock {
         let over = in_capsule(pill, self.radius(), self.cursor);
         let slots: Vec<(usize, f32, f32)> = self.layout.slots();
         let strip: Vec<(f32, f32)> = slots.iter().map(|&(i, _, w)| (pill[2] / 2.0 + self.pos.get(&self.key(Node::App(i))).copied().unwrap_or(0.0) - w / 2.0, w)).collect();
-        let bulge = if self.settings.glass_bulge && !crate::motion::reduced() { magnify::GLASS_BULGE } else { 0.0 };
+        let bulge = if self.settings.glass_bulge { magnify::GLASS_BULGE } else { 0.0 };
         let cap = magnify::max_icon_scale(self.size.height / 2.0, self.size.icon / 2.0, 0.0, self.size.height, bulge, magnify::MAG_LIFT);
         let km = 1.0 - (-dt * magnify::SPRING).exp();
         let calm = self.drag.is_none() && self.wdrag.is_none() && self.menu.is_none();
@@ -2082,6 +2080,8 @@ impl Dock {
         if let Some(Press { key: Some(Key::Widget(k)), at, button: Button::Left }) = self.press.as_ref().filter(|_| !locked) {
             let dy = if self.top() { p.1 - at.1 } else { at.1 - p.1 };
             if self.widgets.input.active.is_none() && dy > 12.0 && dy > (p.0 - at.0).abs() && !self.settings.side() {
+                // The pull takes over from a sideways drag of the same press: one gesture, one drag.
+                self.wdrag = None;
                 self.pull = Some(Pull { k: *k, at: *at, out: false });
                 self.widgets.close();
                 return;
@@ -2221,7 +2221,7 @@ impl Dock {
             let edge = if self.rtl() { r[0] } else { r[0] + r[2] };
             (p.0 - edge).abs() <= EDGE && p.1 >= r[1] && p.1 <= r[1] + r[3]
         };
-        if let Some(node) = self.layout.get(Node::Start) {
+        if let Some(node) = self.layout.get(Node::Start).filter(|_| !self.settings.lock_bar_size) {
             if near(self.rect_of(&Key::Start, node.w)) {
                 return Some(Resize { tiles: self.settings.start_button_width as f32, x: p.0, frame: None, widget: None, bar: None });
             }
@@ -2243,7 +2243,7 @@ impl Dock {
     /// A handle that resizes the whole bar: either end or the inner rim of the resting capsule (the bulge and the
     /// magnified icons move the drawn one, so the resting shape is used, with a generous band on both sides).
     fn bar_handle(&self, p: (f32, f32)) -> Option<Resize> {
-        if self.settings.side() || self.settings.full_bar() {
+        if self.settings.side() || self.settings.full_bar() || self.settings.lock_bar_size {
             return None;
         }
         let r = self.target_pill();
@@ -2435,7 +2435,7 @@ impl Dock {
                     (!a.windows.is_empty()).then(|| Command::Kill(a.windows.iter().map(|w| w.hwnd).collect()))
                 }
                 // Middle click on a widget: it melts out of the bar, like « Retirer ».
-                Key::Widget(k) if self.key_at(p) == Some(Key::Widget(k)) => self.remove_widget(k),
+                Key::Widget(k) if self.key_at(p) == Some(Key::Widget(k)) && !self.settings.lock_widgets => self.remove_widget(k),
                 _ => None,
             },
         }

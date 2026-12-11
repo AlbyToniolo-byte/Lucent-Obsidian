@@ -102,6 +102,9 @@ impl Panel {
         use winit::platform::windows::WindowAttributesExtWindows;
         let attrs = attrs.with_no_redirection_bitmap(true).with_skip_taskbar(true).with_undecorated_shadow(false).with_drag_and_drop(false).with_class_name(class);
         let window = Arc::new(event_loop.create_window(attrs).map_err(|e| format!("create_window: {e}"))?);
+        // Chinese / Japanese / Korean input methods hand their text over as IME commits (`Ime::Commit`).
+        // shortcut: the candidate list opens at the window's corner; call set_ime_cursor_area if users ask for it at the caret.
+        window.set_ime_allowed(true);
         let RawWindowHandle::Win32(handle) = window.window_handle().map_err(|e| e.to_string())?.as_raw() else {
             return Err("not a Win32 window".into());
         };
@@ -350,6 +353,10 @@ impl Panel {
                     MouseScrollDelta::LineDelta(_, y) => *y,
                     MouseScrollDelta::PixelDelta(p) => p.y as f32 / 40.0,
                 };
+                true
+            }
+            WindowEvent::Ime(winit::event::Ime::Commit(text)) => {
+                self.input.keys.push(KeyIn::Text(text.clone()));
                 true
             }
             WindowEvent::KeyboardInput { .. } => match key {

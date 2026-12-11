@@ -86,8 +86,8 @@ pub enum Act {
     Rates,
     /// Windows' dark mode on / off (Quick Toggles).
     DarkMode(bool),
-    /// Gaming Hub: a URI, shortcut or program, with the arguments some launchers need (Riot).
-    LaunchGame(String, String),
+    /// The media tile's corner button: the playing app's window (its SMTC source id).
+    ShowPlayer(String),
     /// The launcher: an app of the index added (path, name), Windows' Open dialog for a program or shortcut (owner,
     /// title), an added app taken out.
     GameAdd(String, String),
@@ -262,7 +262,7 @@ fn fetch(need: Need, host: &HostRef) -> Value {
             // An Xbox pad over Bluetooth is already there, with its exact charge.
             if !l.iter().any(|d| d["kind"] == "controller" && d["battery"].is_number()) {
                 l.retain(|d| d["kind"] != "controller" || !d["name"].as_str().is_some_and(|n| n.to_lowercase().contains("xbox")));
-                l.extend(bluetooth::xbox_pads().into_iter().map(|b| serde_json::json!({ "name": "Xbox Controller", "kind": "controller", "battery": b, "charging": false, "about": true })));
+                l.extend(bluetooth::xbox_pads().into_iter().map(|b| serde_json::json!({ "name": "Controller", "kind": "controller", "battery": b, "charging": false, "about": true })));
             }
             // Known charges first: the tile shows the first ones.
             l.sort_by_key(|d| d["battery"].is_null());
@@ -871,7 +871,7 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
                 report("launch game", open_game(&target, &args));
             })
         }
-        Act::LaunchGame(target, args) => slow("game", move || report("launch game", open_game(&target, &args))),
+        Act::ShowPlayer(source) => slow("player", move || report("show player", apps_enum::show_player(&source))),
         Act::DarkMode(on) => slow("dark mode", move || report("dark mode", lucent_core::win32::color_mode::set_dark(on))),
         Act::AppIconReset(id) => {
             if let Some(name) = host.settings().app_icons.get(&id).cloned() {

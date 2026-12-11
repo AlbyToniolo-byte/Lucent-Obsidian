@@ -54,6 +54,7 @@ const DEBOUNCE: Duration = Duration::from_millis(300);
 pub const SUPPORT_URL: &str = "https://ko-fi.com/ayoubyone";
 pub const ISSUES_URL: &str = "https://github.com/Ayoub-Yone/Lucent-Obsidian/issues/new";
 pub const DISCORD_URL: &str = "https://discord.gg/y2U57CQ5CC";
+pub const GITHUB_URL: &str = "https://github.com/Ayoub-Yone/Lucent-Obsidian";
 /// Discord's own app icon (its installer's app.ico), an icon key like the tab icons.
 pub const DISCORD_ICON: &str = "settings:discord";
 const CREDITS_URL: &str = "https://github.com/Ayoub-Yone/Lucent-Obsidian/blob/main/CREDITS.md";
@@ -762,6 +763,16 @@ fn build() -> Table {
     b.sec(K("settings.group.general"), None);
     b.row(K("settings.language"), Some("settings.languageHint"), seg(&LANG_CODES, |s| Lang::parse(&s.language).code().into(), |s, v| s.language = v.into(), |_, v| lang_name(v).into()));
     b.row(
+        K("settings.dateFormat"),
+        Some("settings.dateFormatHint"),
+        seg(&["auto", "dmy", "mdy", "ymd"], |s| s.date_format.clone(), |s, v| s.date_format = v.into(), |l, v| match v {
+            "dmy" => "DD/MM/YYYY".into(),
+            "mdy" => "MM/DD/YYYY".into(),
+            "ymd" => "YYYY-MM-DD".into(),
+            _ => tr(l, "settings.timeAuto").into(),
+        }),
+    );
+    b.row(
         K("settings.timeFormat"),
         Some("settings.timeFormatHint"),
         seg(&["auto", "12h", "24h"], |s| s.time_format.clone(), |s, v| s.time_format = v.into(), |l, v| {
@@ -888,6 +899,7 @@ fn build() -> Table {
     b.row(Label::None, None, Ctl::Actions(&[(K("menu.addWidgets"), Cmd::Picker)]));
     b.sec(K("settings.dock"), None);
     b.row(K("settings.lockWidgets"), Some("settings.lockWidgetsHint"), toggle!(lock_widgets));
+    b.row(K("settings.lockBarSize"), Some("settings.lockBarSizeHint"), toggle!(lock_bar_size));
     b.row(K("settings.appsScope"), Some("settings.appsScopeHint"), seg(&["all", "monitor"], |s| s.apps_scope.clone(), |s, v| s.apps_scope = v.into(), |l, v| dk(l, &format!("settings.appsScope.{v}"), v)));
     b.row(
         K("settings.appsMax"),
@@ -1084,6 +1096,7 @@ fn build() -> Table {
     b.row(K("settings.supportLabel"), Some("settings.supportHint"), Ctl::Actions(&[(Raw("Ko-fi"), Cmd::Url(SUPPORT_URL))]));
     // The server holds every wallpaper seen in the Lucent video.
     b.row(Label::Discord, None, Ctl::Actions(&[(Raw("discord.gg/y2U57CQ5CC"), Cmd::Url(DISCORD_URL))]));
+    b.row(Raw("GitHub"), None, Ctl::Actions(&[(Raw("github.com/Ayoub-Yone/Lucent-Obsidian"), Cmd::Url(GITHUB_URL))]));
     b.row(Native(Text::Credits), None, Ctl::Info(|_| "Orchard Core · BSD 3-Clause".into(), Some((K("report.open"), Cmd::Url(CREDITS_URL)))));
     b.t
 }

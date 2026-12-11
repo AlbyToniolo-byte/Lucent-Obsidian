@@ -119,7 +119,8 @@ impl DockWidget for Clock {
         let big = if one { cx.size.font } else { cx.size.font + 4.0 };
         let small = cx.size.small;
         let time = format::time(cx.lang, &cx.settings.time_format, &cx.now);
-        let date = if one { format::numeric_date(cx.lang, cx.now.date_naive()) } else { format::medium_date(cx.lang, cx.now.date_naive()) };
+        let today = cx.now.date_naive();
+        let date = format::ordered_date(&cx.settings.date_format, today).unwrap_or_else(|| if one { format::numeric_date(cx.lang, today) } else { format::medium_date(cx.lang, today) });
         let gap = 1.0;
         let top = cy - (big * 1.2 + small * 1.2 + gap) / 2.0;
         ui.label_ltr(&time, big, 600, r[0] + 4.0, r[2] - 8.0, top + big * 0.6, Align::Center, cx.theme.text);

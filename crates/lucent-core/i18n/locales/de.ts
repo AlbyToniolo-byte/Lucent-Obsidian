@@ -343,6 +343,7 @@ export const de: Dictionary = {
   "widget.launcher.name": "Spiele",
   "widget.launcher.desc": "Öffnet deine Spieleseite mit einem Klick",
   "devices.none": "Kein Geräteakku",
+  "devices.charging": "Lädt",
   "widget.storage.name": "Freier Speicher",
   "widget.storage.desc": "Freier Platz auf dem Systemlaufwerk",
   "widget.keyboard.name": "Tastatur",

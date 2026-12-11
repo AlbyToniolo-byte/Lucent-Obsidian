@@ -602,6 +602,8 @@ export const de: Dictionary = {
   "settings.hideFullscreenHint": "Gleitet weg, wenn eine Vollbild-App im Vordergrund ist",
   "settings.autoHideDock": "Dock automatisch ausblenden",
   "settings.autoHideDockHint": "Blendet die Leiste aus, wenn der Mauszeiger sich entfernt, und zeigt sie am Bildschirmrand wieder an",
+  "settings.visibleOnDesktop": "Auf dem Desktop sichtbar",
+  "settings.visibleOnDesktopHint": "Die Leiste bleibt, solange der Desktop vorne ist oder dieser Bildschirm kein offenes Fenster hat",
   "settings.launchAtLogin": "Bei der Anmeldung starten",
   "settings.ecoMode": "Sparmodus (schwacher PC)",
   "settings.ecoModeHint": "Das Live-Glas aktualisiert mit 15 fps, Hardware-Kacheln alle 2 Sekunden. Schaltet sich mit dem Windows-Energiesparmodus von selbst ein",

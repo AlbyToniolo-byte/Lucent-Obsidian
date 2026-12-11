@@ -1422,6 +1422,7 @@ impl App {
     /// Alt+Tab.
     fn sync_keys(&self) {
         win_key::set_enabled(self.bars.first().map(|b| b.hwnd), self.settings.win_key_menu, self.settings.app_hotkeys, self.settings.alt_tab);
+        sentinel::set_search_hotkey(self.settings.search_hotkey);
     }
 
     /// Hidden, ready for the next Alt+Tab (a window and its renderer take too long to build on the key press).
@@ -1533,6 +1534,23 @@ impl App {
             bar.sync_hit(i, &self.watch);
             bar.redraw();
         }
+    }
+
+    /// Alt+Space (`searchHotkey`, registered by the sentinel): the dock takes the keyboard and its search opens, or
+    /// closes when open (WinGlass `summon_search`).
+    fn on_search_hotkey(&mut self) {
+        let Some(bar) = self.bars.first_mut() else { return };
+        // Not through the keyboard helper: this process must take the foreground itself.
+        win_key::take_foreground(bar.hwnd);
+        if bar.dock.toggle_search() {
+            // Same as the Win key: a slid-away bar comes back, over a fullscreen app until the search closes.
+            bar.auto_hidden = false;
+            bar.dock.set_hidden(false);
+            bar.peek = bar.full;
+            bar.show();
+        }
+        bar.sync_hit(0, &self.watch);
+        bar.redraw();
     }
 
     /// Live glass <-> theme surface, or snapshot mode on / off, on the docks as they are (no new windows).
@@ -1891,7 +1909,7 @@ impl App {
     fn sync_watch(&self) {
         let docks = self.bars.iter().map(|b| watch::Dock { monitor: b.monitor_rect, window: b.window_rect, rects: Vec::new(), scale: b.scale, hold: false, hwnd: b.hwnd.0 as isize, edge: Some(DockEdge::parse(&b.dock.settings.position)) }).collect();
         let s = &self.settings;
-        let rules = watch::Rules { auto_hide: s.auto_hide_dock, hide_on_fullscreen: s.hide_on_fullscreen, game_mode: s.game_mode, edge: DockEdge::parse(&s.position), desktop_only: s.desktop_only, fullscreen_reveal: s.fullscreen_dwell_reveal };
+        let rules = watch::Rules { auto_hide: s.auto_hide_dock, hide_on_fullscreen: s.hide_on_fullscreen, game_mode: s.game_mode, edge: DockEdge::parse(&s.position), desktop_only: s.desktop_only, fullscreen_reveal: s.fullscreen_dwell_reveal, visible_on_desktop: s.dock_visible_on_desktop };
         self.watch.set_docks(docks, rules);
     }
 
@@ -2520,7 +2538,7 @@ impl App {
                 }
             }
             // With a bar per screen, a screen's own edge may have moved: the watcher always hears it.
-            if new.bars_per_screen || (new.auto_hide_dock, new.hide_on_fullscreen, new.game_mode, new.desktop_only, &new.position, new.fullscreen_dwell_reveal) != (old.auto_hide_dock, old.hide_on_fullscreen, old.game_mode, old.desktop_only, &old.position, old.fullscreen_dwell_reveal) {
+            if new.bars_per_screen || (new.auto_hide_dock, new.hide_on_fullscreen, new.game_mode, new.desktop_only, &new.position, new.fullscreen_dwell_reveal, new.dock_visible_on_desktop) != (old.auto_hide_dock, old.hide_on_fullscreen, old.game_mode, old.desktop_only, &old.position, old.fullscreen_dwell_reveal, old.dock_visible_on_desktop) {
                 // A dock slid away while auto-hide goes off comes back now (desktop-only: the watcher decides).
                 if !new.auto_hide_dock && !new.desktop_only {
                     for bar in self.bars.iter_mut().filter(|b| b.auto_hidden) {
@@ -2535,7 +2553,7 @@ impl App {
             }
             self.sync_bands();
         }
-        if (new.win_key_menu, new.app_hotkeys, new.alt_tab) != (old.win_key_menu, old.app_hotkeys, old.alt_tab) {
+        if (new.win_key_menu, new.app_hotkeys, new.alt_tab, new.search_hotkey) != (old.win_key_menu, old.app_hotkeys, old.alt_tab, old.search_hotkey) {
             self.sync_keys();
             if !new.alt_tab {
                 self.switcher = None;
@@ -3041,6 +3059,7 @@ impl ApplicationHandler<UserEvent> for App {
                     t.explorer_restarted();
                 }
             }
+            UserEvent::Shell(shell::Event::SearchHotkey) => self.on_search_hotkey(),
             UserEvent::Shell(shell::Event::Foreground) => {
                 switcher::note_foreground();
                 self.watch.poke();

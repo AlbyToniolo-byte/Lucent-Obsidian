@@ -602,6 +602,8 @@ export const ja: Dictionary = {
   "settings.hideFullscreenHint": "全画面アプリが前面にあるときはスライドして隠れます",
   "settings.autoHideDock": "ドックを自動的に隠す",
   "settings.autoHideDockHint": "カーソルが離れるとバーを隠し、画面の端で再表示します",
+  "settings.visibleOnDesktop": "デスクトップで表示したまま",
+  "settings.visibleOnDesktopHint": "デスクトップが前面にあるか、この画面に開いているウィンドウがない間はバーを表示",
   "settings.launchAtLogin": "サインイン時に起動",
   "settings.ecoMode": "省エネモード (低スペック PC)",
   "settings.ecoModeHint": "ライブガラスは 15 fps、ハードウェアタイルは2秒ごとに更新。Windows のバッテリー節約機能で自動的にオンになります",

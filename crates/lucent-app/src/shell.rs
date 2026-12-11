@@ -26,6 +26,8 @@ pub enum Event {
     TaskbarRecreated,
     /// Another window took the foreground: the fullscreen check runs now.
     Foreground,
+    /// Alt+Space (`searchHotkey`).
+    SearchHotkey,
 }
 
 /// `lucent-obsidian --lucent-guardian <pid>`: the guardian copy of this exe (started by `guardian::spawn`). Runs it and
@@ -153,6 +155,7 @@ pub fn start_sentinel<E: From<Event> + 'static + Send + std::fmt::Debug>(proxy: 
             }
             SentinelEvent::TaskbarRecreated => Event::TaskbarRecreated,
             SentinelEvent::ForegroundChanged(_) => Event::Foreground,
+            SentinelEvent::SearchHotkey => Event::SearchHotkey,
             _ => return,
         };
         let _ = proxy.lock().send_event(ev.into());

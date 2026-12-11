@@ -370,6 +370,22 @@ unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> BOOL 
     BOOL(1)
 }
 
+unsafe extern "system" fn any_on_monitor_proc(hwnd: HWND, lparam: LPARAM) -> BOOL {
+    use windows::Win32::Graphics::Gdi::{HMONITOR, MONITOR_DEFAULTTONULL, MonitorFromWindow};
+    let monitor = unsafe { &*(lparam.0 as *const HMONITOR) };
+    let found = is_taskbar_window(hwnd)
+        && !unsafe { IsIconic(hwnd) }.as_bool()
+        && window_pid(hwnd) != unsafe { GetCurrentProcessId() }
+        && unsafe { MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL) } == *monitor;
+    BOOL(!found as i32) // stop at the first one
+}
+
+/// Is any app window (taskbar-eligible, not minimized, not Lucent's) on `monitor`?
+pub fn any_app_window_on(monitor: windows::Win32::Graphics::Gdi::HMONITOR) -> bool {
+    // EnumWindows reports an error when the callback stopped it, i.e. when one was found.
+    unsafe { EnumWindows(Some(any_on_monitor_proc), LPARAM(&monitor as *const _ as isize)) }.is_err()
+}
+
 pub fn enumerate_windows() -> Vec<RawWindow> {
     use windows::Win32::System::Com::COINIT_MULTITHREADED;
     let mut out: Vec<RawWindow> = Vec::new();

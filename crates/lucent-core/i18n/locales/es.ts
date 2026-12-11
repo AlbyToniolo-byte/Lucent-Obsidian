@@ -602,6 +602,8 @@ export const es: Dictionary = {
   "settings.hideFullscreenHint": "Se aparta cuando una app a pantalla completa está delante",
   "settings.autoHideDock": "Ocultar el dock automáticamente",
   "settings.autoHideDockHint": "Oculta la barra cuando el cursor se aleja y la vuelve a mostrar en el borde de la pantalla",
+  "settings.visibleOnDesktop": "Visible en el escritorio",
+  "settings.visibleOnDesktopHint": "La barra se queda cuando el escritorio está delante o esta pantalla no tiene ventanas abiertas",
   "settings.launchAtLogin": "Iniciar al iniciar sesión",
   "settings.ecoMode": "Modo ahorro (PC modesto)",
   "settings.ecoModeHint": "El cristal en vivo se refresca a 15 fps y los mosaicos de hardware cada 2 segundos. Se activa solo con el ahorro de batería de Windows",

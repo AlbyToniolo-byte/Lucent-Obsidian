@@ -602,6 +602,8 @@ export const it: Dictionary = {
   "settings.hideFullscreenHint": "Scivola via quando un'app a schermo intero è in primo piano",
   "settings.autoHideDock": "Nascondi automaticamente il dock",
   "settings.autoHideDockHint": "Nasconde la barra quando il cursore si allontana e la mostra di nuovo sul bordo dello schermo",
+  "settings.visibleOnDesktop": "Resta visibile sul desktop",
+  "settings.visibleOnDesktopHint": "La barra resta visibile quando il desktop è in primo piano o su questo schermo non ci sono finestre aperte",
   "settings.launchAtLogin": "Avvia all'accesso",
   "settings.ecoMode": "Modalità risparmio (PC poco potente)",
   "settings.ecoModeHint": "Il vetro dal vivo si aggiorna a 15 fps e i riquadri hardware ogni 2 secondi. Si attiva da solo con il risparmio batteria di Windows",

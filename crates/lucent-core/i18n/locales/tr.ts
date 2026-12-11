@@ -602,6 +602,8 @@ export const tr: Dictionary = {
   "settings.hideFullscreenHint": "Önde tam ekran bir uygulama varken kayarak gizlenir",
   "settings.autoHideDock": "Dock'u otomatik gizle",
   "settings.autoHideDockHint": "İmleç uzaklaşınca çubuğu gizler, ekranın en kenarında yeniden gösterir",
+  "settings.visibleOnDesktop": "Masaüstünde görünür kal",
+  "settings.visibleOnDesktopHint": "Masaüstü öndeyken veya bu ekranda açık pencere yokken çubuk görünür kalır",
   "settings.launchAtLogin": "Oturum açıldığında başlat",
   "settings.ecoMode": "Tasarruf modu (düşük donanımlı bilgisayar)",
   "settings.ecoModeHint": "Canlı cam 15 fps'de, donanım kutucukları 2 saniyede bir yenilenir. Windows pil tasarrufuyla kendiliğinden açılır",

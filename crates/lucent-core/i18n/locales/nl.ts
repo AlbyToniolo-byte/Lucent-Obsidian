@@ -607,6 +607,8 @@ export const nl: Dictionary = {
   "settings.hideFullscreenHint": "Schuift weg als er een app op volledig scherm vooraan staat",
   "settings.autoHideDock": "Dock automatisch verbergen",
   "settings.autoHideDockHint": "Verbergt de balk als de cursor weggaat en toont hem weer aan de uiterste rand van het scherm",
+  "settings.visibleOnDesktop": "Zichtbaar op het bureaublad",
+  "settings.visibleOnDesktopHint": "De balk blijft staan zolang het bureaublad vooraan staat of dit scherm geen open venster heeft",
   "settings.launchAtLogin": "Starten bij aanmelden",
   "settings.ecoMode": "Eco-modus (minder krachtige pc)",
   "settings.ecoModeHint": "Het live glas ververst op 15 fps en hardwaretegels worden elke 2 seconden bijgewerkt. Schakelt vanzelf in met de batterijbesparing van Windows",

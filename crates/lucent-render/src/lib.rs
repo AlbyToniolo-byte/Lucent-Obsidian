@@ -616,7 +616,7 @@ impl GlassRenderer {
             p0: [look.radius * dpr, dpr, f.refraction * dpr, f.clarity],
             p1: [f.rim, f.vibrancy, look.lum.max(0.0), hover.active * look.bulge],
             p2: [(hover.x + look.pad) * dpr, hover.y, hover.vel, hover.radius * dpr],
-            p3: [look.edge_dir, look.ambient_mix, look.tint_fill, hover.wave * look.bulge],
+            p3: [look.edge_dir, look.ambient_mix, look.tint_fill, hover.wave],
             geo: [
                 vw0 / 2.0 - look.pad * dpr,
                 vh0 / 2.0 - (look.pad + look.reach) * dpr,

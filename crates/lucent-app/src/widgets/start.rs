@@ -567,7 +567,7 @@ impl StartMenu {
             let s = super::folder::s;
             let end = if cx.rtl { r[0] + 28.0 } else { r[0] + r[2] - 28.0 };
             let (del, delete) = ui.pill_button(end, cy, s(cx.lang, "Supprimer", "Delete"), 12.0, !cx.rtl);
-            ui.quad(lucent_render::Quad::new(del[0], del[1], del[2], del[3], [0.0; 4]).radius(6.0).border(1.0, with_alpha(RED, 0.8)));
+            tint(ui, del, with_alpha(RED, 0.8));
             let next = if cx.rtl { del[0] + del[2] + 8.0 } else { del[0] - 8.0 };
             let (ren, rename) = ui.pill_button(next, cy, s(cx.lang, "Renommer", "Rename"), 12.0, !cx.rtl);
             let name_w = r[2] - del[2] - ren[2] - 56.0;
@@ -604,7 +604,7 @@ impl StartMenu {
             let own = app.target == super::act::GAMES_APP;
             let (ub, un) = if own { ([next, cy, 0.0, 0.0], false) } else { ui.pill_button(next, cy, &un_label, 12.0, !cx.rtl) };
             if !own {
-                ui.quad(lucent_render::Quad::new(ub[0], ub[1], ub[2], ub[3], [0.0; 4]).radius(6.0).border(1.0, with_alpha(RED, if self.uninstall_armed { 0.9 } else { 0.5 })));
+                tint(ui, ub, with_alpha(RED, if self.uninstall_armed { 0.9 } else { 0.5 }));
             }
             if un {
                 if self.uninstall_armed {
@@ -807,7 +807,7 @@ impl StartMenu {
             let end = if cx.rtl { r[0] + 28.0 } else { r[0] + r[2] - 28.0 };
             let del_label = if self.profile_del_armed { s(cx.lang, "Oui, supprimer", "Yes, delete") } else { s(cx.lang, "Supprimer", "Delete") };
             let (del, delete) = ui.pill_button(end, cy, del_label, 12.0, !cx.rtl);
-            ui.quad(lucent_render::Quad::new(del[0], del[1], del[2], del[3], [0.0; 4]).radius(6.0).border(1.0, with_alpha(RED, if self.profile_del_armed { 0.9 } else { 0.5 })));
+            tint(ui, del, with_alpha(RED, if self.profile_del_armed { 0.9 } else { 0.5 }));
             let next = if cx.rtl { del[0] + del[2] + 8.0 } else { del[0] - 8.0 };
             let (ren, rename) = ui.pill_button(next, cy, s(cx.lang, "Renommer", "Rename"), 12.0, !cx.rtl);
             let nw = r[2] - del[2] - ren[2] - 56.0;
@@ -845,7 +845,7 @@ impl StartMenu {
         for name in &names {
             let (b, go) = place(ui, name, &mut line);
             if active.as_deref() == Some(name.as_str()) {
-                ui.quad(lucent_render::Quad::new(b[0], b[1], b[2], b[3], [0.0; 4]).radius(6.0).border(1.5, cx.theme.accent));
+                tint(ui, b, cx.theme.accent);
             }
             if go && active.as_deref() != Some(name.as_str()) {
                 ui.act(Act::Profile(ProfileOp::Switch(name.clone())));
@@ -1011,7 +1011,7 @@ impl StartMenu {
             let (b, go) = ui.pill_button(end, y + 12.0, cx.t(label), 12.0, !cx.rtl);
             let cancel_at = if cx.rtl { b[0] + b[2] + 8.0 } else { b[0] - 8.0 };
             let (_, cancel) = ui.pill_button(cancel_at, y + 12.0, cx.t("sysmenu.cancel"), 12.0, !cx.rtl);
-            ui.quad(lucent_render::Quad::new(b[0], b[1], b[2], b[3], [0.0; 4]).radius(6.0).border(1.0, with_alpha(RED, 0.8)));
+            tint(ui, b, with_alpha(RED, 0.8));
             if go {
                 ui.act(Act::Power(a));
                 self.armed = None;
@@ -1078,7 +1078,7 @@ impl StartMenu {
                 Opt::Flag(_, v) => v,
                 Opt::Link(_) | Opt::Bin => false,
             };
-            ui.quad(lucent_render::Quad::new(b[0], b[1], b[2], b[3], [1.0, 1.0, 1.0, 0.05]).radius(12.0).border(1.0, [1.0, 1.0, 1.0, 0.07]));
+            ui.quad(lucent_render::Quad::new(b[0], b[1], b[2], b[3], [1.0, 1.0, 1.0, 0.05]).radius(12.0));
             if ui.hovered(b) {
                 ui.quad(lucent_render::Quad::new(b[0], b[1], b[2], b[3], [1.0, 1.0, 1.0, 0.04]).radius(12.0));
             }
@@ -1171,7 +1171,7 @@ impl StartMenu {
         let end = if cx.rtl { s[0] + s[2] + 6.0 } else { s[0] - 6.0 };
         let (pb, go) = ui.pill_button(end, cy, &label, 12.0, !cx.rtl);
         if self.profiles_open {
-            ui.quad(lucent_render::Quad::new(pb[0], pb[1], pb[2], pb[3], [0.0; 4]).radius(6.0).border(1.0, with_alpha(cx.theme.accent, 0.8)));
+            tint(ui, pb, with_alpha(cx.theme.accent, 0.8));
         }
         if go {
             self.profiles_open = !self.profiles_open;
@@ -1184,7 +1184,7 @@ impl StartMenu {
             let end = if cx.rtl { pb[0] + pb[2] + 6.0 } else { pb[0] - 6.0 };
             let label = tr(cx.lang, Text::UpdateInstall);
             let (ub, go) = ui.pill_button(end, cy, label, 11.0, !cx.rtl);
-            ui.quad(lucent_render::Quad::new(ub[0], ub[1], ub[2], ub[3], [0.0; 4]).radius(6.0).border(1.0, [0.2, 0.78, 0.35, 0.9]));
+            tint(ui, ub, [0.2, 0.78, 0.35, 0.9]);
             if go {
                 ui.act(Act::UpdateNow);
                 ui.close_flyout = true;
@@ -1192,6 +1192,11 @@ impl StartMenu {
         }
         y + h - top
     }
+}
+
+/// A pill button's colour (armed red, active accent, update green): a tint over its fill, no outline (as in WinGlass).
+fn tint(ui: &mut Ui, b: [f32; 4], c: [f32; 4]) {
+    ui.quad(lucent_render::Quad::new(b[0], b[1], b[2], b[3], with_alpha(c, 0.3)).radius(6.0));
 }
 
 /// A folder's icon: a frosted rounded square with its first four apps in a 2 x 2 grid.

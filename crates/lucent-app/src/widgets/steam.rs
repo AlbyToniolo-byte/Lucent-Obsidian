@@ -1,7 +1,7 @@
 //! « Amis Steam »: friends online and in game (SteamWidget.tsx; data from core `api_poller::fetch_steam`, which only
 //! reads the Steam Web API: it never signs the user in). Favourites and « only favourites » are kept in the note
 //! `steam:favorites`, the same JSON as the WebView app; offline friends stay folded until asked for.
-// shortcut: avatars are initials (the dock loads no remote images); upgrade if a URL picture loader lands.
+//! Avatars come as data URLs (the provider downloads them) and load as icon layers; initials stand in until then.
 
 use lucent_render::{Quad, Rgba};
 use serde::{Deserialize, Serialize};
@@ -68,12 +68,20 @@ fn fade(c: Rgba, a: f32) -> Rgba {
     [c[0], c[1], c[2], c[3] * a]
 }
 
-/// The friend's initial on a rounded square, and the state dot on its bottom end corner.
+/// The friend's picture (else initial) on a rounded square, and the state dot on its bottom end corner.
 fn avatar(ui: &mut Ui, f: &Value, x: f32, y: f32, s: f32, a: f32) {
-    let (bg, ink) = (ui.t().card_hover, ui.t().text);
-    ui.quad(Quad::new(x, y, s, s, fade(bg, a)).radius(5.0));
-    let initial: String = text(f, "name").chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
-    ui.label_ltr(&initial, s * 0.45, 700, x, s, y + s / 2.0, Align::Center, fade(ink, a));
+    let src = text(f, "avatar");
+    if !src.is_empty() {
+        ui.icons.push(src.to_string());
+    }
+    if let Some(layer) = ui.cx.icons.peek(src).filter(|_| !src.is_empty()) {
+        ui.quad(Quad::new(x, y, s, s, [0.0; 4]).radius(5.0).icon(layer).opacity(a));
+    } else {
+        let (bg, ink) = (ui.t().card_hover, ui.t().text);
+        ui.quad(Quad::new(x, y, s, s, fade(bg, a)).radius(5.0));
+        let initial: String = text(f, "name").chars().next().map(|c| c.to_uppercase().collect()).unwrap_or_default();
+        ui.label_ltr(&initial, s * 0.45, 700, x, s, y + s / 2.0, Align::Center, fade(ink, a));
+    }
     let d = s * 0.36;
     let dx = if ui.cx.rtl { x - d * 0.15 } else { x + s - d * 0.85 };
     ui.quad(Quad::new(dx, y + s - d * 0.85, d, d, fade(state_color(f), a)).radius(d / 2.0).border(2.0, rgba(20, 22, 30, 0.9)));

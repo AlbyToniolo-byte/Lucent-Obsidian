@@ -343,6 +343,7 @@ export const it: Dictionary = {
   "widget.launcher.name": "Giochi",
   "widget.launcher.desc": "Apre la pagina dei tuoi giochi con un clic",
   "devices.none": "Nessuna batteria di dispositivo",
+  "devices.charging": "In carica",
   "widget.storage.name": "Spazio libero",
   "widget.storage.desc": "Spazio libero sull'unità di sistema",
   "widget.keyboard.name": "Tastiera",

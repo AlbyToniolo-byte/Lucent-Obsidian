@@ -343,6 +343,7 @@ export const ko: Dictionary = {
   "widget.launcher.name": "게임",
   "widget.launcher.desc": "클릭 한 번으로 게임 페이지 열기",
   "devices.none": "기기 배터리 없음",
+  "devices.charging": "충전 중",
   "widget.storage.name": "여유 공간",
   "widget.storage.desc": "시스템 드라이브의 여유 공간",
   "widget.keyboard.name": "키보드",

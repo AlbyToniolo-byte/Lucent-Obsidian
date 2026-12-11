@@ -343,6 +343,7 @@ export const ar: Dictionary = {
   "widget.launcher.name": "الألعاب",
   "widget.launcher.desc": "يفتح قائمة ألعابك بنقرة واحدة",
   "devices.none": "لا توجد بطارية جهاز",
+  "devices.charging": "قيد الشحن",
   "widget.storage.name": "المساحة الحرة",
   "widget.storage.desc": "المساحة الحرة على قرص النظام",
   "widget.keyboard.name": "لوحة المفاتيح",

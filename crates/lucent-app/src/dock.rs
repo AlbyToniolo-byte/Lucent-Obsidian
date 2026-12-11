@@ -1108,23 +1108,15 @@ impl Dock {
         keys.into_iter().filter(|k| self.icons.should_load(k)).collect()
     }
 
-    /// The Start menu's Â« Pinned Â» grid: Lucent's own Start pins once the user chose any (`kv.start_pins`), else the
-    /// dock pins in dock order (as before the choice existed).
+    /// The Start menu's Pinned grid: Lucent's own Start pins (`kv.start_pins`), never the dock's (those are on the
+    /// bar already), as in WinGlass.
     fn publish_start_pins(&mut self) {
-        let pins: Vec<serde_json::Value> = match &self.start_list {
-            Some(list) => list.clone(),
-            None => self.apps.iter().filter_map(|a| a.pinned_path.as_ref().map(|p| serde_json::json!({ "name": a.name, "path": p, "iconKey": a.icon_key }))).collect(),
-        };
+        let pins = self.start_list.clone().unwrap_or_default();
         self.start_pins = pins.iter().filter_map(|p| p.get("path").and_then(|v| v.as_str()).map(str::to_string)).collect();
         self.widgets.data.apply("dock:pins", serde_json::Value::Array(pins));
     }
 
-    /// The Start grid as it is now (to start Lucent's own list from it).
-    pub fn start_pin_values(&self) -> Vec<serde_json::Value> {
-        self.widgets.data.get("dock:pins").as_array().cloned().unwrap_or_default()
-    }
-
-    /// Lucent's own Start pins changed (None: follow the dock pins).
+    /// Lucent's own Start pins changed (None: none chosen yet).
     pub fn set_start_list(&mut self, list: Option<Vec<serde_json::Value>>) {
         self.start_list = list;
         self.publish_start_pins();
@@ -1550,7 +1542,11 @@ impl Dock {
 
         // Running dots; the icons on show stay the most recently used layers.
         for a in &self.apps {
-            self.icons.get(&a.icon_key);
+            // An icon evicted from the 64 layers (a rebuilt dock refills them from the whole cache, any widget's icon
+            // takes the oldest layer) is asked for again, like a widget's: otherwise the app showed an empty slot.
+            if self.icons.get(&a.icon_key).is_none() {
+                self.widgets.want_icons.push(a.icon_key.clone());
+            }
             let target = if a.is_active { 14.0 } else if a.windows.is_empty() { 0.0 } else { 4.0 };
             let w = self.dots.entry(a.id.clone()).or_insert(target);
             moving |= approach(w, target, k, 0.05);
@@ -1702,7 +1698,8 @@ impl Dock {
         let (rim, rim_radius) = rim_step(start_radius(r[2], r[3]) / r[2].min(r[3]).max(1.0));
         let radius = if glass { rim_radius * r[2].min(r[3]) } else { radius };
         let hover = hovered == Some(&Key::Start);
-        let base = if t.icon_theme {
+        // The user's own picture sits on the plain card with its track border in every theme, like WinGlass's `.lb-winbtn`.
+        let base = if t.icon_theme && self.media.is_none() {
             // ICON_TILE_BACKGROUND: the surface with the icon's diagonal light.
             let s = t.surface;
             let d = if hover { 0.02 } else { 0.0 };
@@ -3042,7 +3039,8 @@ mod tests {
         let mut d = dock(Lang::En);
         assert_eq!({ let p = centre(&d, "c"); click(&mut d, Button::Right, p) }, None);
         let menu = d.menu.clone().expect("open");
-        assert_eq!(menu.entries.iter().map(|e| e.action).collect::<Vec<_>>(), [Action::NewWindow, Action::Close, Action::Unpin, Action::UnpinStart, Action::AppIcon, Action::Uninstall]);
+        assert_eq!(menu.entries.iter().map(|e| e.action).collect::<Vec<_>>(), [Action::NewWindow, Action::Close, Action::Unpin, Action::PinStart, Action::AppIcon, Action::Uninstall]);
+        // The Lucent menu keeps its own pins (as WinGlass): a dock pin is not in it until pinned there.
         let row = menu.rows[1];
         assert_eq!(click(&mut d, Button::Left, (row[0] + 10.0, row[1] + 10.0)), Some(Command::Close(vec![8, 9])));
         assert!(d.menu.is_none());

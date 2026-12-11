@@ -170,6 +170,22 @@ fn tex2d(device: &wgpu::Device, w: u32, h: u32, layers: u32, mips: u32, label: &
     })
 }
 
+/// The next mip level of premultiplied RGBA8 rows, sized as wgpu sizes it (half rounded down, at least 1): each texel
+/// the mean of its 2x2 block (a 1-px side counted twice, an odd last row / column dropped).
+fn half(w: u32, h: u32, px: &[u8]) -> (u32, u32, Vec<u8>) {
+    let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
+    let at = |x: u32, y: u32, c: usize| px[((y.min(h - 1) * w + x.min(w - 1)) * 4) as usize + c] as u32;
+    let mut out = Vec::with_capacity((nw * nh * 4) as usize);
+    for y in 0..nh {
+        for x in 0..nw {
+            for c in 0..4 {
+                out.push(((at(2 * x, 2 * y, c) + at(2 * x + 1, 2 * y, c) + at(2 * x, 2 * y + 1, c) + at(2 * x + 1, 2 * y + 1, c) + 2) / 4) as u8);
+            }
+        }
+    }
+    (nw, nh, out)
+}
+
 impl UiPipeline {
     pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> UiPipeline {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("ui.wgsl"), source: wgpu::ShaderSource::Wgsl(include_str!("ui.wgsl").into()) });
@@ -302,17 +318,29 @@ impl UiPipeline {
         }
     }
 
-    /// The Start button picture (premultiplied RGBA8, `w * h * 4`); reallocated only when its size changes.
+    /// The Start button picture (premultiplied RGBA8, `w * h * 4`); reallocated only when its size changes. A full mip
+    /// chain, so a picture drawn several times smaller than its pixels stays smooth instead of grainy.
     pub(crate) fn set_media(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, w: u32, h: u32, pixels: &[u8]) {
         if w == 0 || h == 0 || pixels.len() != (w * h * 4) as usize {
             return;
         }
         if (self.media.width(), self.media.height()) != (w, h) {
-            self.media = tex2d(device, w, h, 1, 1, "start media");
+            self.media = tex2d(device, w, h, 1, 32 - w.max(h).leading_zeros(), "start media");
             self.media_view = self.media.create_view(&wgpu::TextureViewDescriptor::default());
             self.regroup(device);
         }
-        queue.write_texture(self.media.as_image_copy(), pixels, wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: Some(h) }, wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 });
+        let (mut w, mut h, mut level) = (w, h, pixels.to_vec());
+        for mip in 0..self.media.mip_level_count() {
+            if mip > 0 {
+                (w, h, level) = half(w, h, &level);
+            }
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo { texture: &self.media, mip_level: mip, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+                &level,
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: Some(h) },
+                wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            );
+        }
     }
 
     fn regroup(&mut self, device: &wgpu::Device) {
@@ -375,5 +403,13 @@ mod tests {
         let q = Quad::new(10.0, 20.0, 40.0, 30.0, [1.0; 4]).radius(8.0).scaled(0.5);
         assert_eq!(q.rect, [20.0, 27.5, 20.0, 15.0]);
         assert_eq!(q.shape[0], 4.0);
+    }
+
+    #[test]
+    fn a_mip_level_averages_each_block() {
+        // 3 x 1 -> 1 x 1: the odd last column drops out, the 1-px height stays 1.
+        let px = [0, 0, 0, 0, 100, 100, 100, 100, 50, 50, 50, 50];
+        assert_eq!(half(3, 1, &px), (1, 1, vec![50; 4]));
+        assert_eq!(half(2, 2, &[255, 0, 0, 255, 0, 0, 0, 0, 255, 0, 0, 255, 0, 0, 0, 0]), (1, 1, vec![128, 0, 0, 128]));
     }
 }

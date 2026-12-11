@@ -343,6 +343,7 @@ export const fa: Dictionary = {
   "widget.launcher.name": "بازی‌ها",
   "widget.launcher.desc": "صفحه بازی‌هایتان را با یک کلیک باز می‌کند",
   "devices.none": "باتری دستگاهی نیست",
+  "devices.charging": "در حال شارژ",
   "widget.storage.name": "فضای آزاد",
   "widget.storage.desc": "فضای آزاد درایو سیستم",
   "widget.keyboard.name": "چیدمان صفحه‌کلید",

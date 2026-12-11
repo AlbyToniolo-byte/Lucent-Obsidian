@@ -10,7 +10,7 @@ use super::caret::{self, Caret};
 use super::{Act, Cx};
 use crate::dock::{Button, Measure};
 use crate::ui::paint::{Align, Painter};
-use crate::ui::theme::{Theme, rgba, with_alpha};
+use crate::ui::theme::{Theme, ink_on, rgba, with_alpha};
 
 /// `--lb-green / amber / red / purple` (dark themes).
 pub const GREEN: Rgba = rgba(0x30, 0xD1, 0x58, 1.0);
@@ -653,22 +653,22 @@ impl<'a> Ui<'a> {
 
     /// Switch, 34 x 20 (`x` = its start). True on a click. Same look as `glass_toggle`.
     pub fn toggle(&mut self, x: f32, cy: f32, on: bool) -> bool {
-        self.lens_switch([x, cy - crate::widgets::ls(10.0), 34.0, 20.0], on)
+        self.switch([x, cy - crate::widgets::ls(10.0), 34.0, 20.0], on)
     }
 
     /// The Settings window's larger switch, 46 x 26 (`x` = its start).
     pub fn toggle_large(&mut self, x: f32, cy: f32, on: bool) -> bool {
-        self.lens_switch([x, cy - crate::widgets::ls(13.0), 46.0, 26.0], on)
+        self.switch([x, cy - crate::widgets::ls(13.0), 46.0, 26.0], on)
     }
 
     /// The Start menu's switch, 36 x 20.
     pub fn glass_toggle(&mut self, x: f32, cy: f32, on: bool) -> bool {
-        self.lens_switch([x, cy - crate::widgets::ls(10.0), 36.0, 20.0], on)
+        self.switch([x, cy - crate::widgets::ls(10.0), 36.0, 20.0], on)
     }
 
-    /// Every switch: a smoky glass pill and a clear glass lens, taller than the pill, that slides over it and lights
-    /// a glowing core when on (accent underglow beneath). The lens eases across in ~0.2 s.
-    fn lens_switch(&mut self, r: [f32; 4], on: bool) -> bool {
+    /// Every switch, flat like WinGlass's quieter Settings: off, a faint track with a hairline ring and a text-coloured
+    /// knob; on, a solid accent track and a knob in its ink. No gloss, glow or shadow. The knob eases across in ~0.2 s.
+    fn switch(&mut self, r: [f32; 4], on: bool) -> bool {
         // Keyed by place: a scrolled switch gets a new key and simply starts at rest.
         let key = self.id_base ^ ((r[0].round() as i64 as u64) << 32) ^ (r[1].round() as i64 as u64) ^ 0x5717_c400;
         let target = if on { 1.0 } else { 0.0 };
@@ -688,54 +688,22 @@ impl<'a> Ui<'a> {
         }
         self.input.anim.insert(key, (p, now));
         let mix = |a: [f32; 4], b: [f32; 4]| [a[0] + (b[0] - a[0]) * p, a[1] + (b[1] - a[1]) * p, a[2] + (b[2] - a[2]) * p, a[3] + (b[3] - a[3]) * p];
+        let t = self.t();
+        let (accent, text, track) = (t.accent, t.text, t.track);
         let rad = r[3] / 2.0;
-        // On = the accent colour (any hue picked in Settings), shaded from lit top to deep bottom.
-        let a = self.t().accent;
-        let shade = |k: f32, alpha: f32| [a[0] * k, a[1] * k, a[2] * k, alpha];
-        if p > 0.0 {
-            self.quad(Quad::new(r[0] + 3.0, r[1] + 7.0, r[2] - 6.0, r[3], with_alpha(a, 0.45 * p)).radius(rad).soft(7.0));
-        }
-        // Soft shadow under the whole switch.
-        self.quad(Quad::new(r[0] + 2.0, r[1] + 5.0, r[2] - 4.0, r[3], [0.0, 0.0, 0.0, 0.32]).radius(rad).soft(6.0));
-        // Pill: silver off, near-black on (the reference video's Light -> Dark), lit from above.
-        let top = mix([0.93, 0.94, 0.96, 0.96], shade(1.0, 0.96));
-        let mid = mix([0.84, 0.85, 0.88, 0.95], shade(0.78, 0.96));
-        let bot = mix([0.76, 0.77, 0.81, 0.95], shade(0.58, 0.96));
-        self.quad(
-            Quad::new(r[0], r[1], r[2], r[3], [0.0; 4])
-                .radius(rad)
-                .ramp(0.0, [0.0, 0.5, 1.0], [top, mid, bot])
-                .border_ramp(1.0, [[1.0, 1.0, 1.0, 0.55 - 0.4 * p], [1.0, 1.0, 1.0, 0.08], [0.0, 0.0, 0.0, 0.18]]),
-        );
-        // Travel 0..1 toward the reading end.
+        let hit = [r[0] - 4.0, r[1] - 4.0, r[2] + 8.0, r[3] + 8.0];
+        let hover = self.hovered(hit);
+        let fill = mix(track, accent);
+        self.quad(Quad::new(r[0], r[1], r[2], r[3], fill).radius(rad).border(1.0, with_alpha(text, 0.22 * (1.0 - p))));
+        // Travel 0..1 toward the reading end; the knob grows 2 px on hover (Fluent).
         let f = if self.rtl() { 1.0 - p } else { p };
-        let k = r[3] - 4.0;
-        let kx = r[0] + 2.0 + (r[2] - 4.0 - k) * f;
-        let (cx, cy) = (kx + k / 2.0, r[1] + rad);
-        // Inner knob: a solid disc that holds the light (pale off, dark on).
-        let knob = [mix([1.0, 1.0, 1.0, 0.98], shade(0.62, 1.0)), mix([0.9, 0.91, 0.93, 0.98], shade(0.45, 1.0)), mix([0.82, 0.83, 0.86, 0.98], shade(0.32, 1.0))];
-        self.quad(Quad::new(kx, r[1] + 2.0, k, k, [0.0; 4]).radius(k / 2.0).ramp(0.0, [0.0, 0.5, 1.0], knob));
-        // The glowing core: a halo, then a bright dot.
-        self.quad(Quad::new(cx - 6.0, cy - crate::widgets::ls(6.0), 12.0, 12.0, [1.0, 1.0, 1.0, 0.55]).radius(6.0).soft(4.0));
-        self.quad(Quad::new(cx - 3.0, cy - crate::widgets::ls(3.0), 6.0, 6.0, [0.98, 0.98, 1.0, 1.0]).radius(3.0));
-        // The lens: clear glass ~1.5x the pill's height over the knob; mid-travel it stretches like a moving drop.
-        let stretch = (std::f32::consts::PI * p).sin();
-        let lh = r[3] * 1.5 - 2.0 * stretch;
-        let lw = r[3] * 1.3 + 10.0 * stretch;
-        let lx = cx - lw / 2.0;
-        let ly = cy - lh / 2.0;
-        self.quad(Quad::new(lx + 1.0, ly + 3.0, lw - 2.0, lh - 1.0, [0.0, 0.0, 0.0, 0.16]).radius(lw.min(lh) / 2.0).soft(5.0));
-        self.quad(
-            Quad::new(lx, ly, lw, lh, [0.0; 4])
-                .radius(lw.min(lh) / 2.0)
-                .ramp(0.0, [0.0, 0.5, 1.0], [[1.0, 1.0, 1.0, 0.16], [1.0, 1.0, 1.0, 0.03], [1.0, 1.0, 1.0, 0.1]])
-                // Bright top rim, faint sides, a cool / warm prism along the bottom edge.
-                .border_ramp(1.2, [[1.0, 1.0, 1.0, 0.9], [0.85, 0.92, 1.0, 0.28], [1.0, 0.9, 0.82, 0.6]]),
-        );
-        self.quad(Quad::new(lx + lw * 0.22, ly + 2.5, lw * 0.56, 4.0, [1.0, 1.0, 1.0, 0.55]).radius(2.0).soft(1.5));
-        self.quad(Quad::new(lx + lw * 0.3, ly + lh - 5.0, lw * 0.4, 2.5, [1.0, 1.0, 1.0, 0.3]).radius(1.25).soft(1.5));
+        let k = r[3] - if hover { 8.0 } else { 10.0 };
+        let pad = (r[3] - k) / 2.0;
+        let kx = r[0] + pad + (r[2] - 2.0 * pad - k) * f;
+        let knob = mix(with_alpha(text, 0.8), ink_on(accent));
+        self.quad(Quad::new(kx, r[1] + pad, k, k, knob).radius(k / 2.0));
         self.a11y_kind.set(Kind::Switch(on));
-        self.clicked([r[0] - 4.0, ly, r[2] + 8.0, lh])
+        self.clicked(hit)
     }
 
     /// Horizontal slider, `value` 0..1. While dragged (or clicked, or wheeled by `step`), returns the new value.
@@ -800,15 +768,16 @@ impl<'a> Ui<'a> {
         self.clicked(r)
     }
 
-    /// A text button (`ClearRamButton`): small pill. True on a click.
+    /// A text button (`ClearRamButton`): small hairline button. True on a click.
     pub fn pill_button(&mut self, x: f32, cy: f32, text: &str, size: f32, from_end: bool) -> ([f32; 4], bool) {
         let w = self.measure(text, size, 600) + 16.0;
         let h = size + 9.0;
         let x0 = if from_end { x - w } else { x };
         let r = [x0, cy - h / 2.0, w, h];
         let hover = self.hovered(r);
-        let (track, hover_c, text_c) = (self.t().track, self.t().card_hover, self.t().text);
-        self.quad(Quad::new(r[0], r[1], r[2], r[3], if hover { hover_c } else { track }).radius(6.0));
+        let text_c = self.t().text;
+        // WinGlass's `.lgs-btn`: no fill, a 18 % hairline ring, a 6 % tint on hover.
+        self.quad(Quad::new(r[0], r[1], r[2], r[3], with_alpha(text_c, if hover { 0.06 } else { 0.0 })).radius(8.0).border(1.0, with_alpha(text_c, 0.18)));
         self.text(text, size, 600, x0 + 8.0, cy, text_c);
         (r, self.clicked(r))
     }

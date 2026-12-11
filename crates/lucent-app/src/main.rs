@@ -364,8 +364,6 @@ fn start_icon_thread(proxy: EventLoopProxy<UserEvent>) -> Sender<String> {
                 widgets::system::metric_png(&key).and_then(ui::icons::icon_mips)
             } else if key.starts_with("devices:") {
                 widgets::devices::glyph_png(&key).and_then(ui::icons::icon_mips)
-            } else if key.starts_with("picker:") {
-                picker::icon_png(&key).and_then(ui::icons::icon_mips)
             } else {
                 let png = if key.starts_with("data:") { ui::icons::picture_bytes(&key) } else { apps_enum::icon_png(&key) };
                 png.and_then(|png| ui::icons::icon_mips(&png))

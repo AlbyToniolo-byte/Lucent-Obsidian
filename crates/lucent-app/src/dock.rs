@@ -2419,6 +2419,11 @@ impl Dock {
         }
         match button {
             Button::Right => {
+                if let Some(Key::Widget(k)) = press.key.as_ref().filter(|_| self.key_at(p) == press.key) {
+                    if self.widgets.takes_right_click(*k, p) {
+                        return None;
+                    }
+                }
                 self.open_menu(press.key, p, m, s);
                 None
             }

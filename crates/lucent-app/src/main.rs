@@ -519,6 +519,8 @@ struct Bar {
     thumbs: Vec<(i64, [f32; 4])>,
     /// A hover delay ends then: draw again.
     wake_at: Option<Instant>,
+    /// When the bar was made: live glass that has no picture soon after falls back to the theme surface.
+    made: Instant,
     /// Where the window sits (work area or whole monitor): a flyout grows the window inside it.
     base: RECT,
     /// WS_EX_NOACTIVATE is off for a keyboard flyout.
@@ -532,6 +534,9 @@ struct Bar {
     /// Theme whose stone is in the Start picture's texture (None: the user's picture, or none).
     stone: Option<String>,
 }
+
+/// How long a live-glass bar waits for its first picture of the desktop.
+const FIRST_PICTURE_WAIT: Duration = Duration::from_millis(1500);
 
 impl Drop for Bar {
     fn drop(&mut self) {
@@ -1371,6 +1376,7 @@ impl App {
             peek: false,
             thumbs: Vec::new(),
             wake_at: None,
+            made: Instant::now(),
             base,
             focused: false,
             accepts_files: false,
@@ -1450,7 +1456,7 @@ impl App {
     /// The keyboard helper for the keys Lucent takes over: the lone Win key (it gives the primary dock the keyboard) and
     /// Alt+Tab.
     fn sync_keys(&self) {
-        win_key::set_enabled(self.bars.first().map(|b| b.hwnd), self.settings.win_key_menu, self.settings.alt_tab);
+        win_key::set_enabled(self.bars.first().map(|b| b.hwnd), self.settings.win_key_menu, self.settings.alt_tab, self.settings.admin_keys);
     }
 
     /// Hidden, ready for the next Alt+Tab (a window and its renderer take too long to build on the key press).
@@ -1506,7 +1512,7 @@ impl App {
         if matches!(event, WindowEvent::RedrawRequested) {
             return self.draw_switcher();
         }
-        let pick = s.window_event(event);
+        let pick = s.window_event(event, self.settings.alt_tab_hover);
         self.switch_to(pick);
     }
 
@@ -1645,7 +1651,7 @@ impl App {
         if self.settings_save.is_some() {
             self.save_settings();
         }
-        win_key::set_enabled(None, false, false);
+        win_key::set_enabled(None, false, false, false);
         self.switcher = None;
         self.island = None;
         self.pinned.clear();
@@ -1847,6 +1853,16 @@ impl App {
                 }
             }
             watch::Event::Tick => {
+                // The screen cannot be captured (rotated, another GPU, refused by the driver): a dock that waited for its
+                // first picture never came up, and the taskbar stayed. A picture that comes later takes over (`on_frame`).
+                for bar in self.bars.iter_mut().filter(|b| b.frame_size == (0, 0) && b.made.elapsed() > FIRST_PICTURE_WAIT) {
+                    lucent_core::win32::exit_log(&format!("lucent-obsidian: {} shown without live glass ({})", bar.label, graphics::status()));
+                    bar.upload_flat();
+                    if bar.visible() {
+                        bar.show();
+                    }
+                    bar.force();
+                }
                 if let Some(t) = &self.taskbar {
                     t.enforce();
                 }
@@ -2569,6 +2585,17 @@ impl App {
             }
             self.sync_bands();
         }
+        if new.admin_keys != old.admin_keys {
+            let (on, host) = (new.admin_keys, self.host.clone());
+            if !on {
+                self.sync_keys(); // the helper stops before its file goes
+            }
+            // Windows' administrator prompt: off this thread; `admin:keys` carries the answer.
+            let _ = std::thread::Builder::new().name("lucent-admin-keys".into()).spawn(move || {
+                let r = lucent_core::win32::admin_keys::set(on);
+                host.emit("admin:keys", serde_json::json!({ "on": on, "error": r.err() }));
+            });
+        }
         if (new.win_key_menu, new.alt_tab) != (old.win_key_menu, old.alt_tab) {
             self.sync_keys();
             if !new.alt_tab {
@@ -2941,6 +2968,8 @@ impl ApplicationHandler<UserEvent> for App {
         static UPDATES: std::sync::Once = std::sync::Once::new();
         UPDATES.call_once(|| {
             self.rt.spawn(update::watch(self.host.clone()));
+            // Live notification-area icons; its window exists only while the taskbar is replaced.
+            lucent_core::win32::tray_host::start(self.host.clone());
         });
         if !self.bars.is_empty() {
             return;
@@ -3038,6 +3067,10 @@ impl ApplicationHandler<UserEvent> for App {
                         p.panel.set_icon(&key, &mips);
                         p.panel.redraw();
                     }
+                    // Tray icons that change (a counter, an animation) are a new picture each time.
+                    if self.icon_cache.len() >= 512 {
+                        self.icon_cache.clear();
+                    }
                     self.icon_cache.insert(key, mips);
                 }
             }
@@ -3113,6 +3146,7 @@ impl ApplicationHandler<UserEvent> for App {
                     s.show_lyrics = w.show_lyrics;
                     s.app_icons = w.app_icons;
                     s.game_mode = w.game_mode;
+                    s.tray_pinned = w.tray_pinned;
                     self.all_looks_follow(&s);
                     self.apply_settings(event_loop, s, false);
                 }
@@ -3126,6 +3160,23 @@ impl ApplicationHandler<UserEvent> for App {
                     lucent_core::win32::exit_log(&format!("lucent-obsidian: update, installing {path}"));
                     self.install = Some(std::path::PathBuf::from(path));
                     self.quit(event_loop, concat!("main.rs:", line!()));
+                }
+            }
+            UserEvent::Data(topic, v) if topic == "admin:keys" => {
+                let (on, failed) = (widgets::data::flag(&v, "on"), v.get("error").and_then(|e| e.as_str()));
+                match failed {
+                    None if on == self.settings.admin_keys => self.sync_keys(),
+                    Some(e) if on => {
+                        // Refused: the switch goes back, with nothing to undo.
+                        eprintln!("lucent-obsidian: administrator key helper: {e}");
+                        self.settings.admin_keys = false;
+                        self.save_settings();
+                        if let Some(p) = &self.settings_panel {
+                            p.panel.redraw();
+                        }
+                        self.toast(event_loop, toast::Toast::new("admin-keys", "warning", i18n::ui(self.lang, "settings.adminKeysFailed"), None));
+                    }
+                    _ => {}
                 }
             }
             UserEvent::Data(topic, _) if topic == "open:games" => self.open_settings(event_loop, Some(settings::Tab::Gaming)),
@@ -3707,6 +3758,12 @@ fn set_autostart(on: bool) {
 }
 
 fn main() {
+    // The key helper copy (`--lucent-winkey …`) only hooks the keyboard for the dock. First of all: it may run as
+    // administrator, where nothing below may touch the user's files.
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    if args.first().is_some_and(|a| a == win_key::WINKEY_FLAG) {
+        return win_key::run_helper(&args[1..]);
+    }
     // Own settings / layout / db, apart from the Tauri Lucent's.
     lucent_core::storage::db::set_data_folder("lucent-obsidian");
     overlay::start_float_keeper();
@@ -3721,15 +3778,13 @@ fn main() {
         return;
     }
     lucent_core::diagnostics::mark_start();
+    // « Over administrator apps »: the elevated copy that installs or removes the key helper.
+    if args.first().is_some_and(|a| a == lucent_core::win32::admin_keys::SETUP_FLAG) {
+        std::process::exit(lucent_core::win32::admin_keys::run_setup(&args[1..]));
+    }
     // `--quit` (the installer, before it replaces the exe): close the running copy gracefully, taskbar first.
     if std::env::args().any(|a| a == shell::QUIT_FLAG) {
         std::process::exit(if shell::quit_running(std::time::Duration::from_secs(10)) { 0 } else { 1 });
-    }
-    // The Win key helper copy (`--lucent-winkey …`) only hooks the keyboard for the dock.
-    let args: Vec<String> = std::env::args().collect();
-    if let Some(at) = args.iter().position(|a| a == win_key::WINKEY_FLAG) {
-        win_key::run_helper(&args[at + 1..]);
-        return;
     }
     let options = match parse_args() {
         Ok(o) => o,

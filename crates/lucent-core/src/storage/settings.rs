@@ -282,6 +282,12 @@ pub struct Settings {
     pub win_key_menu: bool,
     /// Alt+Tab opens Lucent's window switcher instead of Windows' (on by default).
     pub alt_tab: bool,
+    /// Moving the mouse over the switcher selects the window under it (a click always works).
+    pub alt_tab_hover: bool,
+    /// Alt+Tab and the Windows key also work over administrator apps (`win32::admin_keys`, asks for rights once).
+    pub admin_keys: bool,
+    /// Hidden icons kept on the bar: exe names without `.exe`, lower case.
+    pub tray_pinned: Vec<String>,
     /// Alt+Space opens Lucent search (off by default: it is Windows' window menu and PowerToys Run's shortcut).
     pub search_hotkey: bool,
     /// "float": windows go under the dock (full-height work area); "reserve": the dock's band is taken off the
@@ -387,6 +393,9 @@ impl Default for Settings {
             app_volume_step: 5,
             win_key_search: false,
             alt_tab: true,
+            alt_tab_hover: true,
+            admin_keys: false,
+            tray_pinned: Vec::new(),
             win_key_menu: true, // on by default (also for WinGlass users, whose settings never had the key)
             search_hotkey: false,
             window_overlap: "float".into(),

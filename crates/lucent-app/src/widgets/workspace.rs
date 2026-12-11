@@ -185,7 +185,8 @@ impl DockWidget for Shelf {
         let label = if n > 0 { cx.tf("shelf.count", &[("n", &n.to_string())]) } else { cx.t("shelf.emptyShort").to_string() };
         if span == Span::One {
             let gx = r[0] + r[2] / 2.0;
-            ui.glyph(glyph::INBOX, 17.0, gx, cy, accent);
+            // The tray in the text colour like every other tile icon (the accent made it black with a dark accent).
+            ui.glyph(glyph::INBOX, 17.0, gx, cy, text_c);
             if n > 0 {
                 let s = n.to_string();
                 let bw = (ui.measure(&s, 9.0, 700) + 8.0).max(14.0);
@@ -196,7 +197,7 @@ impl DockWidget for Shelf {
             }
             return;
         }
-        ui.glyph(glyph::INBOX, 17.0, ui.at(r, 10.0, 17.0) + 8.5, cy, accent);
+        ui.glyph(glyph::INBOX, 17.0, ui.at(r, 10.0, 17.0) + 8.5, cy, text_c);
         let x = 10.0 + 17.0 + 8.0;
         let w = r[2] - x - 10.0;
         ui.label(cx.t("widget.shelf.name"), cx.size.font, 600, ui.at(r, x, w), w, cy - crate::widgets::ls(7.0), Align::Start, text_c);

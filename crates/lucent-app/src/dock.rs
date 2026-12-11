@@ -1706,7 +1706,8 @@ impl Dock {
         let (rim, rim_radius) = rim_step(start_radius(r[2], r[3]) / r[2].min(r[3]).max(1.0));
         let radius = if glass { rim_radius * r[2].min(r[3]) } else { radius };
         let hover = hovered == Some(&Key::Start);
-        let base = if t.icon_theme {
+        // The user's own picture sits on the plain card with its track border in every theme, like WinGlass's `.lb-winbtn`.
+        let base = if t.icon_theme && self.media.is_none() {
             // ICON_TILE_BACKGROUND: the surface with the icon's diagonal light.
             let s = t.surface;
             let d = if hover { 0.02 } else { 0.0 };

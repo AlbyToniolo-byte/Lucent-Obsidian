@@ -1550,7 +1550,11 @@ impl Dock {
 
         // Running dots; the icons on show stay the most recently used layers.
         for a in &self.apps {
-            self.icons.get(&a.icon_key);
+            // An icon evicted from the 64 layers (a rebuilt dock refills them from the whole cache, any widget's icon
+            // takes the oldest layer) is asked for again, like a widget's: otherwise the app showed an empty slot.
+            if self.icons.get(&a.icon_key).is_none() {
+                self.widgets.want_icons.push(a.icon_key.clone());
+            }
             let target = if a.is_active { 14.0 } else if a.windows.is_empty() { 0.0 } else { 4.0 };
             let w = self.dots.entry(a.id.clone()).or_insert(target);
             moving |= approach(w, target, k, 0.05);

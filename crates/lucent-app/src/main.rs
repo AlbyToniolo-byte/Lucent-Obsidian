@@ -186,6 +186,9 @@ struct Options {
     setup_wizard: bool,
 }
 
+/// Start, closing the running copy first (see `quit_running`).
+const RESTART_FLAG: &str = "--restart";
+
 fn parse_args() -> Result<Options, String> {
     // Lucent replaces the taskbar: it hides it unless told not to (live checks, benchmarks).
     let mut o = Options { hide_taskbar: true, ..Options::default() };
@@ -205,6 +208,7 @@ fn parse_args() -> Result<Options, String> {
             "--demo-toasts" => o.demo_toasts = true,
             "--open-picker" => o.open_picker = true,
             "--setup-wizard" => o.setup_wizard = true,
+            RESTART_FLAG => {}
             "--open-settings" => {
                 let tab = args.peek().and_then(|a| settings::Tab::parse(a));
                 if tab.is_some() {
@@ -1010,6 +1014,10 @@ struct App {
     ambient_pal: Option<[[f32; 3]; 3]>,
     /// Each screen's own bar look (`bars_per_screen`), by monitor name (`kv.screen_settings`).
     screen_settings: std::collections::BTreeMap<String, Settings>,
+    /// The PC woke from sleep: the bars are made again then, once the screens are back.
+    rebuild_at: Option<Instant>,
+    /// A copy that takes over was started (GPU device lost).
+    restarting: bool,
     /// The bar Settings › Appearance edits: 0 = all bars, n = the bar on screen n.
     settings_target: usize,
     /// The bar whose widget layout edits land on (0 = the shared layout, n = the bar on screen n's own).
@@ -1916,6 +1924,25 @@ impl App {
                 }
             }
             watch::Event::Tick => {
+                // A lost GPU device draws nothing again: a new copy of Lucent takes over (it closes this one, taskbar first).
+                if lucent_render::device_lost() && !self.restarting {
+                    self.restarting = true;
+                    lucent_core::win32::exit_log("lucent-obsidian: restarting with a new GPU device");
+                    if let Ok(exe) = std::env::current_exe() {
+                        let _ = std::process::Command::new(exe).arg(RESTART_FLAG).spawn();
+                    }
+                }
+                // After sleep the windows and their surfaces may be gone while Lucent still runs: the bars are made again.
+                if self.rebuild_at.is_some_and(|t| Instant::now() >= t) {
+                    self.rebuild_at = None;
+                    let data = self.bars.first_mut().map(|b| std::mem::take(&mut b.dock.widgets.data));
+                    self.bars.clear();
+                    if let Err(e) = self.sync_bars(event_loop) {
+                        self.error = Some(e);
+                        return self.quit(event_loop, concat!("main.rs:", line!()));
+                    }
+                    self.seed_bars(data);
+                }
                 // The screen cannot be captured (rotated, another GPU, refused by the driver): a dock that waited for its
                 // first picture never came up, and the taskbar stayed. A picture that comes later takes over (`on_frame`).
                 for bar in self.bars.iter_mut().filter(|b| b.frame_size == (0, 0) && b.made.elapsed() > FIRST_PICTURE_WAIT) {
@@ -3172,6 +3199,9 @@ impl ApplicationHandler<UserEvent> for App {
                 self.anims.insert(key, (frames, 0, due));
             }
             UserEvent::Shell(shell::Event::Quit) => self.quit(event_loop, concat!("main.rs:", line!())),
+            UserEvent::Shell(shell::Event::Resumed) => {
+                self.rebuild_at = Some(Instant::now() + Duration::from_secs(2));
+            }
             UserEvent::Shell(shell::Event::TaskbarRecreated) => {
                 if let Some(t) = &self.taskbar {
                     t.explorer_restarted();
@@ -3858,6 +3888,10 @@ fn main() {
     if args.first().is_some_and(|a| a == lucent_core::win32::admin_keys::SETUP_FLAG) {
         std::process::exit(lucent_core::win32::admin_keys::run_setup(&args[1..]));
     }
+    // `--restart` (a copy whose GPU device was lost): close it gracefully, then start as usual.
+    if std::env::args().any(|a| a == RESTART_FLAG) {
+        shell::quit_running(std::time::Duration::from_secs(10));
+    }
     // `--quit` (the installer, before it replaces the exe): close the running copy gracefully, taskbar first.
     if std::env::args().any(|a| a == shell::QUIT_FLAG) {
         std::process::exit(if shell::quit_running(std::time::Duration::from_secs(10)) { 0 } else { 1 });
@@ -3956,6 +3990,8 @@ fn main() {
         proxy,
         settings,
         screen_settings: host.db().kv_get("screen_settings").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
+        rebuild_at: None,
+        restarting: false,
         settings_target: 0,
         edit_bar: 0,
         picker_bar: 0,

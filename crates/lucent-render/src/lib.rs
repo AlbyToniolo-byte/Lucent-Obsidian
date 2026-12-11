@@ -176,6 +176,14 @@ fn target(device: &wgpu::Device, w: u32, h: u32, format: wgpu::TextureFormat, us
     Target { tex, view, w, h }
 }
 
+/// The GPU device is gone (driver reset, wake from sleep): nothing can be drawn on it again.
+static DEVICE_LOST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// True once the device was lost: the app starts again with a new one.
+pub fn device_lost() -> bool {
+    DEVICE_LOST.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 /// Where a GPU error goes (the app's exit.log); set once at start.
 pub static ERROR_LOG: std::sync::OnceLock<fn(&str)> = std::sync::OnceLock::new();
 
@@ -263,6 +271,15 @@ impl Gpu {
                 log(&line);
             }
         }));
+        // A lost device draws nothing forever: the bar stayed invisible after sleep while Lucent kept the Win key.
+        device.set_device_lost_callback(|reason, msg| {
+            if reason == wgpu::DeviceLostReason::Unknown {
+                DEVICE_LOST.store(true, std::sync::atomic::Ordering::Relaxed);
+                if let Some(log) = ERROR_LOG.get() {
+                    log(&format!("lucent-obsidian: GPU device lost: {msg}"));
+                }
+            }
+        });
         if !errors.is_empty() {
             eprintln!("lucent-obsidian: GPU fallback to {} after: {}", adapter.get_info().name, errors.join("; "));
         }

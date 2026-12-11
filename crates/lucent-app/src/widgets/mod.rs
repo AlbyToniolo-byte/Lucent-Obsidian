@@ -551,6 +551,15 @@ impl Widgets {
         }
     }
 
+    /// Open or close the flyout of the first `widget` instance (Alt+Space: the Search widget). `None`: not on this dock.
+    pub fn toggle_widget(&mut self, widget: &str) -> Option<bool> {
+        let i = self.items.iter().position(|it| it.widget == widget)?;
+        let mut acts = Vec::new();
+        self.toggle(i, true, &mut acts);
+        self.pending.extend(acts);
+        Some(self.open_index() == Some(i))
+    }
+
     /// Tile widths for this frame (CSS px).
     pub fn measure(&mut self, cx: &CxParts, m: &mut dyn Measure) -> &[f32] {
         for (i, w) in self.inst.iter_mut().enumerate() {

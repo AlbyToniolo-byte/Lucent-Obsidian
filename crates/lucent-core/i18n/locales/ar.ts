@@ -603,6 +603,8 @@ export const ar: Dictionary = {
   "settings.hideFullscreenHint": "ينزلق بعيدًا عندما يكون تطبيق بملء الشاشة في المقدمة",
   "settings.autoHideDock": "إخفاء الشريط تلقائيًا",
   "settings.autoHideDockHint": "يخفي الشريط عند ابتعاد المؤشر ويعيد إظهاره عند حافة الشاشة تمامًا",
+  "settings.visibleOnDesktop": "يبقى ظاهرًا على سطح المكتب",
+  "settings.visibleOnDesktopHint": "يبقى الشريط ظاهرًا عندما يكون سطح المكتب في المقدمة أو لا توجد نوافذ مفتوحة على هذه الشاشة",
   "settings.launchAtLogin": "التشغيل عند تسجيل الدخول",
   "settings.ecoMode": "وضع التوفير (جهاز متواضع)",
   "settings.ecoModeHint": "يتحدث الزجاج الحي بمعدل 15 إطارًا في الثانية وبلاطات العتاد كل ثانيتين. يتفعل تلقائيًا مع موفر البطارية في Windows",

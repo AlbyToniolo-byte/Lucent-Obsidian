@@ -2541,6 +2541,13 @@ impl Dock {
         self.widgets.toggle_menu()
     }
 
+    /// Alt+Space: open or close the Search widget's flyout, else the Start menu (its search pill takes the typing).
+    pub fn toggle_search(&mut self) -> bool {
+        self.close_preview();
+        self.menu = None;
+        self.widgets.toggle_widget("search").unwrap_or_else(|| self.widgets.toggle_menu())
+    }
+
     /// Escape, or a click in another window.
     pub fn dismiss(&mut self) -> bool {
         self.press = None;

@@ -73,6 +73,7 @@ struct State {
     desktop_only: bool,
     /// Over a fullscreen app, the cursor resting at the docked edge brings the dock back until it leaves.
     fullscreen_reveal: bool,
+    visible_on_desktop: bool,
 }
 
 /// What `set_docks` needs besides the docks.
@@ -85,6 +86,9 @@ pub struct Rules {
     pub edge: DockEdge,
     pub desktop_only: bool,
     pub fullscreen_reveal: bool,
+    /// WinGlass « Resta visibile sul desktop »: auto-hide pauses while the desktop is in front or the dock's screen
+    /// has no app window.
+    pub visible_on_desktop: bool,
 }
 
 #[derive(Clone)]
@@ -98,7 +102,7 @@ impl Watch {
     pub fn set_docks(&self, docks: Vec<Dock>, r: Rules) {
         let mut s = self.state.lock();
         s.generation += 1;
-        (s.docks, s.auto_hide, s.hide_on_fullscreen, s.edge, s.desktop_only, s.fullscreen_reveal, s.game_mode) = (docks, r.auto_hide, r.hide_on_fullscreen, Some(r.edge), r.desktop_only, r.fullscreen_reveal, r.game_mode);
+        (s.docks, s.auto_hide, s.hide_on_fullscreen, s.edge, s.desktop_only, s.fullscreen_reveal, s.game_mode, s.visible_on_desktop) = (docks, r.auto_hide, r.hide_on_fullscreen, Some(r.edge), r.desktop_only, r.fullscreen_reveal, r.game_mode, r.visible_on_desktop);
         drop(s);
         self.poke();
     }
@@ -138,6 +142,13 @@ pub fn desktop_in_front(fg: Option<&ForegroundInfo>) -> bool {
     fg.is_none_or(|fg| fg.own_process || SHELL_CLASSES.contains(&fg.class.as_str()))
 }
 
+/// « Resta visibile sul desktop »: the desktop is in front, or the dock's screen has no app window (focus may sit on
+/// another screen).
+fn on_desktop(fg: Option<&ForegroundInfo>, dock: isize) -> bool {
+    use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromWindow};
+    desktop_in_front(fg) || !lucent_core::win32::apps_enum::any_app_window_on(unsafe { MonitorFromWindow(windows::Win32::Foundation::HWND(dock as *mut _), MONITOR_DEFAULTTONEAREST) })
+}
+
 /// The adaptive bar's trigger: an app window in front on this screen, maximized or covering it.
 pub fn maximized_on(fg: Option<&ForegroundInfo>, monitor: RECT) -> bool {
     fg.is_some_and(|fg| {
@@ -154,13 +165,13 @@ fn run<E: From<Event> + std::fmt::Debug>(state: Arc<Mutex<State>>, poke: Receive
     let mut was_gaming = false;
     let mut followed: Option<RECT> = None;
     loop {
-        let (docks, auto_hide, hide_full, edge, desktop_only, reveal, game_mode) = {
+        let (docks, auto_hide, hide_full, edge, desktop_only, reveal, game_mode, visible_on_desktop) = {
             let s = state.lock();
             if s.generation != generation {
                 generation = s.generation;
                 per = s.docks.iter().map(|_| PerDock { full: false, maximized: false, auto: AutoHide::default(), peek: false, dwell: EdgeDwell::default() }).collect();
             }
-            (s.docks.clone(), s.auto_hide, s.hide_on_fullscreen, s.edge.unwrap_or(DockEdge::Bottom), s.desktop_only, s.fullscreen_reveal, s.game_mode)
+            (s.docks.clone(), s.auto_hide, s.hide_on_fullscreen, s.edge.unwrap_or(DockEdge::Bottom), s.desktop_only, s.fullscreen_reveal, s.game_mode, s.visible_on_desktop)
         };
         let now = Instant::now();
         let fg = foreground_info(unsafe { GetForegroundWindow() });
@@ -172,8 +183,9 @@ fn run<E: From<Event> + std::fmt::Debug>(state: Arc<Mutex<State>>, poke: Receive
         // Genie lock: the dock stays put while a window pours into it or back out (its icon is the target).
         let genie = lucent_core::win32::genie::busy();
         let mut fast = false;
-        // One dock at a time: the cursor at the dock's edge of another screen takes it there.
-        if let (Some(c), Some(d)) = (cursor, docks.first()) {
+        // One dock at a time: the cursor at the dock's edge of another screen takes it there. Auto-hide only (WinGlass):
+        // an always-visible dock stays on its screen, it never jumps away from under the user.
+        if let (Some(c), Some(d), true) = (cursor, docks.first(), auto_hide) {
             let e = d.edge.unwrap_or(edge);
             let (cx, cy) = ((d.window.left + d.window.right) / 2, (d.window.top + d.window.bottom) / 2);
             let target = monitors
@@ -238,7 +250,7 @@ fn run<E: From<Event> + std::fmt::Debug>(state: Arc<Mutex<State>>, poke: Receive
                 }
             }
             // Edge hover never reveals over a fullscreen app (aim flicks).
-            let hides = auto_hide || app_in_front;
+            let hides = (auto_hide && !(visible_on_desktop && on_desktop(fg.as_ref(), d.hwnd))) || app_in_front;
             if full || !hides {
                 if !hides && st.auto.is_hidden() {
                     st.auto = AutoHide::default();

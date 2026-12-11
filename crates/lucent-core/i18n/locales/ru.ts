@@ -603,6 +603,8 @@ export const ru: Dictionary = {
   "settings.hideFullscreenHint": "Уезжает, когда впереди полноэкранное приложение",
   "settings.autoHideDock": "Автоматически скрывать док",
   "settings.autoHideDockHint": "Скрывает панель, когда курсор уходит, и снова показывает у самого края экрана",
+  "settings.visibleOnDesktop": "Видна на рабочем столе",
+  "settings.visibleOnDesktopHint": "Панель остаётся, пока рабочий стол на переднем плане или на этом экране нет открытых окон",
   "settings.launchAtLogin": "Запускать при входе в систему",
   "settings.ecoMode": "Экономный режим (слабый ПК)",
   "settings.ecoModeHint": "Живое стекло обновляется с частотой 15 кадров/с, плитки оборудования раз в 2 секунды. Включается само в режиме экономии заряда Windows",

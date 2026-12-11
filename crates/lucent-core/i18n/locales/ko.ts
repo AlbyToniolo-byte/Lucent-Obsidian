@@ -603,6 +603,8 @@ export const ko: Dictionary = {
   "settings.hideFullscreenHint": "전체 화면 앱이 앞에 있으면 밀려나 숨겨집니다",
   "settings.autoHideDock": "독 자동 숨기기",
   "settings.autoHideDockHint": "커서가 멀어지면 바를 숨기고, 화면 가장자리에 닿으면 다시 표시합니다",
+  "settings.visibleOnDesktop": "바탕 화면에서 계속 표시",
+  "settings.visibleOnDesktopHint": "바탕 화면이 앞에 있거나 이 화면에 열린 창이 없으면 바가 계속 표시됩니다",
   "settings.launchAtLogin": "로그인 시 시작",
   "settings.ecoMode": "절약 모드 (저사양 PC)",
   "settings.ecoModeHint": "실시간 유리는 15fps, 하드웨어 타일은 2초마다 갱신합니다. Windows 배터리 절약 모드에서 자동으로 켜집니다",

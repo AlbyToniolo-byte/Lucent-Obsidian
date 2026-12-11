@@ -603,6 +603,8 @@ export const fa: Dictionary = {
   "settings.hideFullscreenHint": "وقتی برنامه تمام‌صفحه جلوست کنار می‌رود",
   "settings.autoHideDock": "پنهان‌سازی خودکار داک",
   "settings.autoHideDockHint": "وقتی نشانگر دور می‌شود نوار را پنهان می‌کند و در لبه صفحه دوباره نشان می‌دهد",
+  "settings.visibleOnDesktop": "نمایان روی دسکتاپ",
+  "settings.visibleOnDesktopHint": "وقتی دسکتاپ در جلو است یا این صفحه پنجره بازی ندارد، نوار نمایان می‌ماند",
   "settings.launchAtLogin": "اجرا هنگام ورود",
   "settings.ecoMode": "حالت صرفه‌جویی (رایانه ضعیف)",
   "settings.ecoModeHint": "شیشه زنده با ۱۵ فریم بر ثانیه تازه می‌شود و کاشی‌های سخت‌افزار هر ۲ ثانیه به‌روز می‌شوند. با صرفه‌جویی باتری ویندوز خودبه‌خود روشن می‌شود",

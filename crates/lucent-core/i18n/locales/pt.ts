@@ -603,6 +603,8 @@ export const pt: Dictionary = {
   "settings.hideFullscreenHint": "Desliza para fora quando um app em tela cheia está na frente",
   "settings.autoHideDock": "Ocultar o dock automaticamente",
   "settings.autoHideDockHint": "Oculta a barra quando o cursor se afasta e mostra de novo na borda da tela",
+  "settings.visibleOnDesktop": "Visível na área de trabalho",
+  "settings.visibleOnDesktopHint": "A barra fica enquanto a área de trabalho está à frente ou esta tela não tem janelas abertas",
   "settings.launchAtLogin": "Iniciar ao entrar no Windows",
   "settings.ecoMode": "Modo econômico (PC mais fraco)",
   "settings.ecoModeHint": "O vidro ao vivo atualiza a 15 fps e os blocos de hardware a cada 2 segundos. Liga sozinho com a economia de bateria do Windows",

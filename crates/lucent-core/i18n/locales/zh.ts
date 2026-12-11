@@ -603,6 +603,8 @@ export const zh: Dictionary = {
   "settings.hideFullscreenHint": "有全屏应用在前台时滑开隐藏",
   "settings.autoHideDock": "自动隐藏程序坞",
   "settings.autoHideDockHint": "光标移开时隐藏任务条，移到屏幕边缘时重新显示",
+  "settings.visibleOnDesktop": "在桌面上保持显示",
+  "settings.visibleOnDesktopHint": "当桌面位于前台或此屏幕没有打开的窗口时，栏保持显示",
   "settings.launchAtLogin": "登录时启动",
   "settings.ecoMode": "节能模式（低配电脑）",
   "settings.ecoModeHint": "实时玻璃以 15 fps 刷新，硬件磁贴每 2 秒更新一次。开启 Windows 节电模式时自动启用",

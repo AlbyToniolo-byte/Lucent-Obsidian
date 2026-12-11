@@ -753,6 +753,7 @@ fn build() -> Table {
         Some("settings.autoHideDockHint"),
         seg(&["always", "auto"], |s| (if s.auto_hide_dock { "auto" } else { "always" }).into(), |s, v| s.auto_hide_dock = v == "auto", |l, v| tr(l, if v == "auto" { "settings.autoHideShort" } else { "settings.alwaysVisible" }).into()),
     );
+    b.row(K("settings.visibleOnDesktop"), Some("settings.visibleOnDesktopHint"), toggle!(dock_visible_on_desktop)).show = |s| s.auto_hide_dock;
     b.row(
         K("settings.autoHideStyle"),
         None,

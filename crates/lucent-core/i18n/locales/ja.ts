@@ -343,6 +343,7 @@ export const ja: Dictionary = {
   "widget.launcher.name": "ゲーム",
   "widget.launcher.desc": "ゲームのページをワンクリックで開く",
   "devices.none": "デバイスのバッテリーなし",
+  "devices.charging": "充電中",
   "widget.storage.name": "空き容量",
   "widget.storage.desc": "システムドライブの空き容量",
   "widget.keyboard.name": "キーボード",

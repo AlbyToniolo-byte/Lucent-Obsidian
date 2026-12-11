@@ -343,6 +343,7 @@ export const ru: Dictionary = {
   "widget.launcher.name": "Игры",
   "widget.launcher.desc": "Открывает страницу ваших игр в один клик",
   "devices.none": "Нет батарей устройств",
+  "devices.charging": "Заряжается",
   "widget.storage.name": "Свободное место",
   "widget.storage.desc": "Свободное место на системном диске",
   "widget.keyboard.name": "Клавиатура",

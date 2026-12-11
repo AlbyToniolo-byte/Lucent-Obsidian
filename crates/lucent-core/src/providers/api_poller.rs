@@ -907,6 +907,55 @@ fn sort_steam_friends(friends: &mut [Value]) {
     friends.sort_by_cached_key(|f| (rank(f), f["name"].as_str().unwrap_or("").to_lowercase()));
 }
 
+/// Friends' avatars as data URLs by picture URL (the URL changes with the picture): the dock loads no remote images.
+static STEAM_AVATARS: Lazy<Mutex<HashMap<String, String>>> = Lazy::new(|| Mutex::new(HashMap::new()));
+const STEAM_AVATAR_MAX: usize = 64 * 1024;
+
+/// Only Steam's own avatar CDN (`avatars.steamstatic.com`, `avatars.akamai.steamstatic.com`, ...), over HTTPS.
+fn steam_avatar_url(url: &str) -> bool {
+    url.strip_prefix("https://").and_then(|r| r.split('/').next()).is_some_and(|h| h.starts_with("avatars.") && h.ends_with(".steamstatic.com"))
+}
+
+async fn steam_avatar(url: &str) -> Option<String> {
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let resp = CLIENT.get(url).timeout(Duration::from_secs(5)).send().await.ok()?.error_for_status().ok()?;
+    if resp.content_length().is_some_and(|n| n > STEAM_AVATAR_MAX as u64) {
+        return None;
+    }
+    let bytes = resp.bytes().await.ok().filter(|b| b.len() <= STEAM_AVATAR_MAX)?;
+    let mime = if bytes.starts_with(b"\x89PNG") { "image/png" } else { "image/jpeg" };
+    Some(format!("data:{mime};base64,{}", STANDARD.encode(&bytes)))
+}
+
+/// Each friend's `avatar` URL -> a data URL (cached), "" when it cannot be had: the widget draws initials then.
+/// After the first failed download, only cached pictures this poll (a blocked CDN must not cost 5 s a friend).
+async fn steam_avatars(friends: &mut [Value]) {
+    let mut fetch = true;
+    for f in friends {
+        let url = f["avatar"].as_str().unwrap_or("").to_string();
+        let cached = STEAM_AVATARS.lock().get(&url).cloned();
+        let data = match cached {
+            Some(d) => d,
+            None if fetch && steam_avatar_url(&url) => match steam_avatar(&url).await {
+                Some(d) => {
+                    let mut cache = STEAM_AVATARS.lock();
+                    if cache.len() >= 1024 {
+                        cache.clear();
+                    }
+                    cache.insert(url, d.clone());
+                    d
+                }
+                None => {
+                    fetch = false;
+                    String::new()
+                }
+            },
+            None => String::new(),
+        };
+        f["avatar"] = Value::String(data);
+    }
+}
+
 async fn fetch_steam(ctx: &Ctx) -> R<Outcome> {
     let (Some(key), Some(me)) = (ctx.secret("steam_api_key"), ctx.secret("steam_id")) else {
         return Ok(Outcome::Unconfigured("Add your Steam Web API key and SteamID64 in Settings › Accounts".into()));
@@ -924,6 +973,7 @@ async fn fetch_steam(ctx: &Ctx) -> R<Outcome> {
         friends.extend(path(&v, "response.players").and_then(|p| p.as_array()).into_iter().flatten().filter_map(steam_friend));
     }
     sort_steam_friends(&mut friends);
+    steam_avatars(&mut friends).await;
     Ok(Outcome::Data(json!({ "friends": friends })))
 }
 
@@ -1405,7 +1455,7 @@ mod gemini_tests {
 
 #[cfg(test)]
 mod steam_tests {
-    use super::{sort_steam_friends, steam_friend};
+    use super::{sort_steam_friends, steam_avatar_url, steam_friend};
     use serde_json::{Value, json};
 
     #[test]
@@ -1426,5 +1476,15 @@ mod steam_tests {
         assert_eq!(friends[2]["state"], "away");
         assert_eq!(friends[3]["state"], "offline");
         assert!(friends[3]["game"].is_null(), "an offline friend shows no game");
+    }
+
+    #[test]
+    fn steam_avatars_come_only_from_steams_cdn() {
+        assert!(steam_avatar_url("https://avatars.steamstatic.com/abc_medium.jpg"));
+        assert!(steam_avatar_url("https://avatars.akamai.steamstatic.com/abc_medium.jpg"));
+        assert!(!steam_avatar_url("http://avatars.steamstatic.com/abc_medium.jpg"));
+        assert!(!steam_avatar_url("https://avatars.steamstatic.com.evil.net/x.jpg"));
+        assert!(!steam_avatar_url("https://evil.net/avatars.steamstatic.com/x.jpg"));
+        assert!(!steam_avatar_url(""));
     }
 }

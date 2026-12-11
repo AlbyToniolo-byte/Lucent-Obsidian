@@ -26,15 +26,15 @@ pub fn make() -> Box<dyn DockWidget> {
     Box::new(StartMenu::default())
 }
 
-const WIDTH: f32 = 600.0;
+const WIDTH: f32 = 540.0;
 const COLS: usize = 6;
 const ROWS: usize = 3;
-const CELL_H: f32 = 86.0;
+const CELL_H: f32 = 84.0;
 /// A typed command's row: two of them take one line of the grid.
 const CMD_H: f32 = 40.0;
 /// App icon in a grid cell, and the cell's hover tile radius.
-const ICON: f32 = 40.0;
-const CELL_RADIUS: f32 = 14.0;
+const ICON: f32 = 30.0;
+const CELL_RADIUS: f32 = 10.0;
 /// Search pill height.
 const SEARCH_H: f32 = 42.0;
 /// Round quick-action buttons in the bottom bar.
@@ -567,7 +567,7 @@ impl StartMenu {
             let s = super::folder::s;
             let end = if cx.rtl { r[0] + 28.0 } else { r[0] + r[2] - 28.0 };
             let (del, delete) = ui.pill_button(end, cy, s(cx.lang, "Supprimer", "Delete"), 12.0, !cx.rtl);
-            ui.quad(lucent_render::Quad::new(del[0], del[1], del[2], del[3], [0.0; 4]).radius(6.0).border(1.0, with_alpha(RED, 0.8)));
+            tint(ui, del, with_alpha(RED, 0.8));
             let next = if cx.rtl { del[0] + del[2] + 8.0 } else { del[0] - 8.0 };
             let (ren, rename) = ui.pill_button(next, cy, s(cx.lang, "Renommer", "Rename"), 12.0, !cx.rtl);
             let name_w = r[2] - del[2] - ren[2] - 56.0;
@@ -604,7 +604,7 @@ impl StartMenu {
             let own = app.target == super::act::GAMES_APP;
             let (ub, un) = if own { ([next, cy, 0.0, 0.0], false) } else { ui.pill_button(next, cy, &un_label, 12.0, !cx.rtl) };
             if !own {
-                ui.quad(lucent_render::Quad::new(ub[0], ub[1], ub[2], ub[3], [0.0; 4]).radius(6.0).border(1.0, with_alpha(RED, if self.uninstall_armed { 0.9 } else { 0.5 })));
+                tint(ui, ub, with_alpha(RED, if self.uninstall_armed { 0.9 } else { 0.5 }));
             }
             if un {
                 if self.uninstall_armed {
@@ -661,7 +661,6 @@ impl StartMenu {
 
     /// One grid cell (app or folder). `from` is the folder an app sits in (drag source).
     fn cell(&mut self, ui: &mut Ui, item: &Item, b: [f32; 4]) {
-        let cx = ui.cx;
         let dragging = self.drag.as_ref().is_some_and(|d| d.live);
         // A press starts a possible drag (pins and folder apps only, never search results).
         if let Some((x, y, Button::Left)) = ui.input.press {
@@ -690,8 +689,8 @@ impl StartMenu {
                 }
                 // Pressed: the icon sinks a little.
                 let s = if ui.held(b) && !dragging { ICON - 3.0 } else { ICON };
-                ui.app_icon(&app.icon, [b[0] + (b[2] - s) / 2.0, b[1] + 12.0 + (ICON - s) / 2.0, s, s]);
-                ui.label(&app.name, 11.5, 500, b[0] + 6.0, b[2] - 12.0, b[1] + 66.0, Align::Center, cx.theme.text);
+                ui.app_icon(&app.icon, [b[0] + (b[2] - s) / 2.0, b[1] + 10.0 + (ICON - s) / 2.0, s, s]);
+                cell_name(ui, &app.name, b);
             }
             Item::Folder(i) => {
                 let Some(g) = self.groups.get(*i).cloned() else { return };
@@ -705,9 +704,9 @@ impl StartMenu {
                 // A drag hovering the folder swells it, like it is about to take the app.
                 let over = dragging && ui.hovered(b);
                 let s = if over { ICON + 6.0 } else if ui.held(b) && !dragging { ICON - 3.0 } else { ICON };
-                let f = [b[0] + (b[2] - s) / 2.0, b[1] + 12.0 + (ICON - s) / 2.0, s, s];
+                let f = [b[0] + (b[2] - s) / 2.0, b[1] + 10.0 + (ICON - s) / 2.0, s, s];
                 folder_icon(ui, &g, f);
-                ui.label(&g.name, 11.5, 500, b[0] + 6.0, b[2] - 12.0, b[1] + 66.0, Align::Center, cx.theme.text);
+                cell_name(ui, &g.name, b);
             }
         }
         ui.alpha = saved;
@@ -807,7 +806,7 @@ impl StartMenu {
             let end = if cx.rtl { r[0] + 28.0 } else { r[0] + r[2] - 28.0 };
             let del_label = if self.profile_del_armed { s(cx.lang, "Oui, supprimer", "Yes, delete") } else { s(cx.lang, "Supprimer", "Delete") };
             let (del, delete) = ui.pill_button(end, cy, del_label, 12.0, !cx.rtl);
-            ui.quad(lucent_render::Quad::new(del[0], del[1], del[2], del[3], [0.0; 4]).radius(6.0).border(1.0, with_alpha(RED, if self.profile_del_armed { 0.9 } else { 0.5 })));
+            tint(ui, del, with_alpha(RED, if self.profile_del_armed { 0.9 } else { 0.5 }));
             let next = if cx.rtl { del[0] + del[2] + 8.0 } else { del[0] - 8.0 };
             let (ren, rename) = ui.pill_button(next, cy, s(cx.lang, "Renommer", "Rename"), 12.0, !cx.rtl);
             let nw = r[2] - del[2] - ren[2] - 56.0;
@@ -845,7 +844,7 @@ impl StartMenu {
         for name in &names {
             let (b, go) = place(ui, name, &mut line);
             if active.as_deref() == Some(name.as_str()) {
-                ui.quad(lucent_render::Quad::new(b[0], b[1], b[2], b[3], [0.0; 4]).radius(6.0).border(1.5, cx.theme.accent));
+                tint(ui, b, cx.theme.accent);
             }
             if go && active.as_deref() != Some(name.as_str()) {
                 ui.act(Act::Profile(ProfileOp::Switch(name.clone())));
@@ -1011,7 +1010,7 @@ impl StartMenu {
             let (b, go) = ui.pill_button(end, y + 12.0, cx.t(label), 12.0, !cx.rtl);
             let cancel_at = if cx.rtl { b[0] + b[2] + 8.0 } else { b[0] - 8.0 };
             let (_, cancel) = ui.pill_button(cancel_at, y + 12.0, cx.t("sysmenu.cancel"), 12.0, !cx.rtl);
-            ui.quad(lucent_render::Quad::new(b[0], b[1], b[2], b[3], [0.0; 4]).radius(6.0).border(1.0, with_alpha(RED, 0.8)));
+            tint(ui, b, with_alpha(RED, 0.8));
             if go {
                 ui.act(Act::Power(a));
                 self.armed = None;
@@ -1078,7 +1077,7 @@ impl StartMenu {
                 Opt::Flag(_, v) => v,
                 Opt::Link(_) | Opt::Bin => false,
             };
-            ui.quad(lucent_render::Quad::new(b[0], b[1], b[2], b[3], [1.0, 1.0, 1.0, 0.05]).radius(12.0).border(1.0, [1.0, 1.0, 1.0, 0.07]));
+            ui.quad(lucent_render::Quad::new(b[0], b[1], b[2], b[3], [1.0, 1.0, 1.0, 0.05]).radius(12.0));
             if ui.hovered(b) {
                 ui.quad(lucent_render::Quad::new(b[0], b[1], b[2], b[3], [1.0, 1.0, 1.0, 0.04]).radius(12.0));
             }
@@ -1171,7 +1170,7 @@ impl StartMenu {
         let end = if cx.rtl { s[0] + s[2] + 6.0 } else { s[0] - 6.0 };
         let (pb, go) = ui.pill_button(end, cy, &label, 12.0, !cx.rtl);
         if self.profiles_open {
-            ui.quad(lucent_render::Quad::new(pb[0], pb[1], pb[2], pb[3], [0.0; 4]).radius(6.0).border(1.0, with_alpha(cx.theme.accent, 0.8)));
+            tint(ui, pb, with_alpha(cx.theme.accent, 0.8));
         }
         if go {
             self.profiles_open = !self.profiles_open;
@@ -1184,7 +1183,7 @@ impl StartMenu {
             let end = if cx.rtl { pb[0] + pb[2] + 6.0 } else { pb[0] - 6.0 };
             let label = tr(cx.lang, Text::UpdateInstall);
             let (ub, go) = ui.pill_button(end, cy, label, 11.0, !cx.rtl);
-            ui.quad(lucent_render::Quad::new(ub[0], ub[1], ub[2], ub[3], [0.0; 4]).radius(6.0).border(1.0, [0.2, 0.78, 0.35, 0.9]));
+            tint(ui, ub, [0.2, 0.78, 0.35, 0.9]);
             if go {
                 ui.act(Act::UpdateNow);
                 ui.close_flyout = true;
@@ -1194,7 +1193,40 @@ impl StartMenu {
     }
 }
 
+/// A pill button's colour (armed red, active accent, update green): a tint over its fill, no outline (as in WinGlass).
+fn tint(ui: &mut Ui, b: [f32; 4], c: [f32; 4]) {
+    ui.quad(lucent_render::Quad::new(b[0], b[1], b[2], b[3], with_alpha(c, 0.3)).radius(6.0));
+}
+
 /// A folder's icon: a frosted rounded square with its first four apps in a 2 x 2 grid.
+/// A grid cell's name under its icon: 11 px regular, centred, up to two lines (the rest ellipsised), as in Start.
+fn cell_name(ui: &mut Ui, name: &str, b: [f32; 4]) {
+    let (x, w, color) = (b[0] + 4.0, b[2] - 8.0, ui.cx.theme.text);
+    let (one, two) = two_lines(name, |l| ui.measure(l, 11.0, 400) <= w);
+    ui.label(&one, 11.0, 400, x, w, b[1] + 46.0 + 6.9, Align::Center, color);
+    if !two.is_empty() {
+        ui.label(&two, 11.0, 400, x, w, b[1] + 46.0 + 20.6, Align::Center, color);
+    }
+}
+
+/// Splits `text` into a first line of the words that `fits`, and the rest (the second line, cut by its label).
+fn two_lines(text: &str, mut fits: impl FnMut(&str) -> bool) -> (String, String) {
+    let mut words = text.split_whitespace();
+    let mut one = words.next().unwrap_or_default().to_string();
+    let mut rest: Vec<&str> = Vec::new();
+    for w in words.by_ref() {
+        if fits(&format!("{one} {w}")) {
+            one.push(' ');
+            one.push_str(w);
+        } else {
+            rest.push(w);
+            break;
+        }
+    }
+    rest.extend(words);
+    (one, rest.join(" "))
+}
+
 fn folder_icon(ui: &mut Ui, g: &Group, f: [f32; 4]) {
     ui.quad(lucent_render::Quad::new(f[0], f[1], f[2], f[3], [1.0, 1.0, 1.0, 0.14]).radius(f[2] * 0.3).border(1.0, [1.0, 1.0, 1.0, 0.12]));
     let pad = f[2] * 0.12;
@@ -1243,6 +1275,11 @@ impl DockWidget for StartMenu {
 
     fn flyout_width(&self, _cx: &Cx) -> Option<f32> {
         Some(WIDTH)
+    }
+
+    /// SystemMenu.tsx: radius 24.
+    fn flyout_radius(&self) -> f32 {
+        24.0
     }
 
     fn opened(&mut self, acts: &mut Vec<Act>) {
@@ -1440,6 +1477,15 @@ impl DockWidget for StartMenu {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cell_names_wrap_onto_two_lines() {
+        let fits = |l: &str| l.len() <= 10;
+        assert_eq!(two_lines("Visual Studio Code", fits), ("Visual".into(), "Studio Code".into()));
+        assert_eq!(two_lines("Steam", fits), ("Steam".into(), String::new()));
+        assert_eq!(two_lines("Microsoft Edge Beta", fits), ("Microsoft".into(), "Edge Beta".into()));
+        assert_eq!(two_lines("Go to it", fits), ("Go to it".into(), String::new()));
+    }
 
     #[test]
     fn every_menu_option_has_a_unique_id_and_a_label_in_every_language() {

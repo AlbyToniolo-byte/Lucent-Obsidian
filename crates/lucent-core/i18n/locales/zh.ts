@@ -343,6 +343,7 @@ export const zh: Dictionary = {
   "widget.launcher.name": "游戏",
   "widget.launcher.desc": "一键打开你的游戏页面",
   "devices.none": "没有设备电池",
+  "devices.charging": "正在充电",
   "widget.storage.name": "可用空间",
   "widget.storage.desc": "系统盘可用空间",
   "widget.keyboard.name": "键盘",

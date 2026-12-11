@@ -9,9 +9,8 @@ use lucent_render::{Quad, Rgba};
 use super::caret::{self, Caret};
 use super::{Act, Cx};
 use crate::dock::{Button, Measure};
-use crate::ui::menu;
 use crate::ui::paint::{Align, Painter};
-use crate::ui::theme::{Theme, rgba, with_alpha};
+use crate::ui::theme::{Theme, ink_on, rgba, with_alpha};
 
 /// `--lb-green / amber / red / purple` (dark themes).
 pub const GREEN: Rgba = rgba(0x30, 0xD1, 0x58, 1.0);
@@ -89,6 +88,94 @@ pub mod glyph {
     pub const WARNING: char = '\u{E7BA}';
     pub const STAR: char = '\u{E734}';
     pub const STAR_FILL: char = '\u{E735}';
+
+    /// The Lucide line icon WinGlass draws where Obsidian names a Segoe glyph (`ui::lucide::ICONS`). None: the
+    /// glyph stays (filled media / star glyphs, which WinGlass fills too, and glyphs with no Lucide match).
+    pub fn lucide(g: char) -> Option<&'static str> {
+        Some(match g as u32 {
+            0xE950 => "cpu",
+            0xE964 => "memory-stick",
+            // TVMonitor: the GPU tile and the « keep awake » row.
+            0xE7F4 => "monitor",
+            0xE9CA => "thermometer",
+            0xE701 => "wifi",
+            0xE839 => "ethernet-port",
+            0xE702 => "bluetooth",
+            0xE704 => "radio-tower",
+            0xE708 => "moon",
+            0xE706 => "sun",
+            0xEC8A => "sun-dim",
+            0xE753 => "cloud",
+            0xE945 => "zap",
+            0xED39 => "sunrise",
+            0xE774 => "globe",
+            0xE765 => "keyboard",
+            0xE720 => "mic",
+            0xEC54 => "mic-off",
+            0xE992 | 0xE993 => "volume",
+            0xE994 => "volume-1",
+            0xE995 => "volume-2",
+            0xE74F => "volume-x",
+            0xE7F5 => "speaker",
+            0xE7FC => "gamepad-2",
+            0xEC4F => "music",
+            0xE787 => "calendar-days",
+            0xE70B => "sticky-note",
+            0xE7C4 | 0xE81E => "layers",
+            0xE943 => "code",
+            0xE77F => "clipboard-paste",
+            0xE8C8 => "clipboard-copy",
+            0xE74D => "trash-2",
+            0xE718 => "pin",
+            0xE77A => "pin-off",
+            0xE7E8 => "power",
+            0xE710 => "plus",
+            0xE711 | 0xE8BB => "x",
+            0xE72C => "refresh-cw",
+            0xE713 => "settings",
+            0xE9E9 => "sliders-horizontal",
+            0xE70E => "chevron-up",
+            0xE70D => "chevron-down",
+            0xE76B => "chevron-left",
+            0xE76C => "chevron-right",
+            0xE721 => "search",
+            // Battery0..9 (E850..E859) and Battery10 (E83F), in WinGlass's three steps (SystemWidgets.tsx batteryIcon).
+            0xE850..=0xE852 => "battery-low",
+            0xE853..=0xE856 => "battery-medium",
+            0xE857..=0xE859 | 0xE83F => "battery-full",
+            0xEA93 => "battery-charging",
+            0xE8A5 => "file",
+            0xE8B7 => "folder",
+            0xEDA2 => "hard-drive",
+            0xE88E => "usb",
+            0xE81C => "history",
+            0xE7C1 => "flag",
+            0xE73E => "check",
+            0xE762 => "list",
+            0xE91B => "image",
+            0xE9D9 => "activity",
+            0xE8D1 => "inbox",
+            0xE8A7 => "external-link",
+            0xE916 => "timer",
+            0xE896 => "download",
+            0xECAD => "flame",
+            0xEA8F => "bell",
+            0xE7ED => "bell-off",
+            0xE71C => "filter",
+            0xE7BA => "triangle-alert",
+            0xE734 => "star",
+            0xE712 => "ellipsis",
+            0xE72E => "lock",
+            0xE756 => "square-terminal",
+            0xE77B => "user-round",
+            0xE790 => "palette",
+            0xE8EF => "calculator",
+            0xE8AC => "pencil",
+            0xE71B => "link",
+            0xEA80 => "lightbulb",
+            _ => return None,
+        })
+    }
 }
 
 /// One key or typed text for the focused widget (search).
@@ -237,15 +324,25 @@ pub fn inside(r: [f32; 4], p: (f32, f32)) -> bool {
     p.0 >= r[0] && p.0 < r[0] + r[2] && p.1 >= r[1] && p.1 < r[1] + r[3]
 }
 
-/// Quads `flyout_card` draws (shadow, body, sheen).
-pub fn flyout_card(p: &mut Painter, t: &Theme, r: [f32; 4], a: f32) {
+/// A popup card (WinGlass `.lb-menu`: menus, flyouts, the preview card, toasts): a 0 10px 36px shadow, the menu fill
+/// frosted over the desktop (`Quad::frost`: blurred and saturated behind live glass, opaque elsewhere) with its
+/// hairline, the top sheen, and a 1 px inner top lip of white at 20 %.
+pub fn popup_quads(t: &Theme, r: [f32; 4], radius: f32) -> [Quad; 4] {
     let [x, y, w, h] = r;
-    p.quad(Quad::new(x, y + 6.0, w, h, [0.0, 0.0, 0.0, t.shadow.max(0.12)]).radius(menu::RADIUS).soft(12.0).opacity(a));
-    let fill = [t.menu[0], t.menu[1], t.menu[2], t.menu[3].max(0.94)];
-    p.quad(Quad::new(x, y, w, h, fill).radius(menu::RADIUS).border(1.0, t.border).opacity(a));
-    if t.sheen[0] > 0.0 {
-        let white = |v: f32| [1.0, 1.0, 1.0, v];
-        p.quad(Quad::new(x, y, w, h, [1.0; 4]).radius(menu::RADIUS).ramp(0.0, [0.0, t.sheen[2], 1.0], [white(t.sheen[0]), white(t.sheen[1]), white(0.0)]).opacity(a));
+    let white = |v: f32| [1.0, 1.0, 1.0, v];
+    let lip_to = (radius / h.max(1.0)).clamp(0.02, 0.5);
+    [
+        Quad::new(x, y + 10.0, w, h, [0.0, 0.0, 0.0, t.shadow.max(0.12)]).radius(radius).soft(18.0),
+        Quad::new(x, y, w, h, t.menu).radius(radius).frost().border(1.0, t.border),
+        Quad::new(x, y, w, h, [1.0; 4]).radius(radius).ramp(0.0, [0.0, t.sheen[2], 1.0], [white(t.sheen[0]), white(t.sheen[1]), white(0.0)]),
+        // Inside the hairline, fading out where the corners turn down.
+        Quad::new(x + 1.0, y + 1.0, w - 2.0, h - 2.0, white(0.0)).radius(radius - 1.0).ramp(0.0, [0.0, lip_to, 1.0], [white(0.0); 3]).border_ramp(1.0, [white(0.2), white(0.0), white(0.0)]),
+    ]
+}
+
+pub fn flyout_card(p: &mut Painter, t: &Theme, r: [f32; 4], radius: f32, a: f32) {
+    for q in popup_quads(t, r, radius) {
+        p.quad(q.opacity(a));
     }
 }
 
@@ -553,6 +650,13 @@ impl<'a> Ui<'a> {
     }
 
     pub fn glyph(&mut self, g: char, size: f32, cx: f32, cy: f32, color: Rgba) {
+        // WinGlass's Lucide line icon in a `size` px box (lucide-react's `size`); the Segoe glyph until it is loaded.
+        if let Some(name) = glyph::lucide(g) {
+            let h = size / 2.0;
+            if self.loaded_mask(&crate::ui::icons::lucide_key(name), [cx - h, cy - h, size, size], color) {
+                return;
+            }
+        }
         let c = self.fade(color);
         self.p.glyph(self.m, g, size, cx, cy, c);
     }
@@ -644,22 +748,22 @@ impl<'a> Ui<'a> {
 
     /// Switch, 34 x 20 (`x` = its start). True on a click. Same look as `glass_toggle`.
     pub fn toggle(&mut self, x: f32, cy: f32, on: bool) -> bool {
-        self.lens_switch([x, cy - crate::widgets::ls(10.0), 34.0, 20.0], on)
+        self.switch([x, cy - crate::widgets::ls(10.0), 34.0, 20.0], on)
     }
 
     /// The Settings window's larger switch, 46 x 26 (`x` = its start).
     pub fn toggle_large(&mut self, x: f32, cy: f32, on: bool) -> bool {
-        self.lens_switch([x, cy - crate::widgets::ls(13.0), 46.0, 26.0], on)
+        self.switch([x, cy - crate::widgets::ls(13.0), 46.0, 26.0], on)
     }
 
     /// The Start menu's switch, 36 x 20.
     pub fn glass_toggle(&mut self, x: f32, cy: f32, on: bool) -> bool {
-        self.lens_switch([x, cy - crate::widgets::ls(10.0), 36.0, 20.0], on)
+        self.switch([x, cy - crate::widgets::ls(10.0), 36.0, 20.0], on)
     }
 
-    /// Every switch: a smoky glass pill and a clear glass lens, taller than the pill, that slides over it and lights
-    /// a glowing core when on (accent underglow beneath). The lens eases across in ~0.2 s.
-    fn lens_switch(&mut self, r: [f32; 4], on: bool) -> bool {
+    /// Every switch, flat like WinGlass's quieter Settings: off, a faint track with a hairline ring and a text-coloured
+    /// knob; on, a solid accent track and a knob in its ink. No gloss, glow or shadow. The knob eases across in ~0.2 s.
+    fn switch(&mut self, r: [f32; 4], on: bool) -> bool {
         // Keyed by place: a scrolled switch gets a new key and simply starts at rest.
         let key = self.id_base ^ ((r[0].round() as i64 as u64) << 32) ^ (r[1].round() as i64 as u64) ^ 0x5717_c400;
         let target = if on { 1.0 } else { 0.0 };
@@ -679,54 +783,22 @@ impl<'a> Ui<'a> {
         }
         self.input.anim.insert(key, (p, now));
         let mix = |a: [f32; 4], b: [f32; 4]| [a[0] + (b[0] - a[0]) * p, a[1] + (b[1] - a[1]) * p, a[2] + (b[2] - a[2]) * p, a[3] + (b[3] - a[3]) * p];
+        let t = self.t();
+        let (accent, text, track) = (t.accent, t.text, t.track);
         let rad = r[3] / 2.0;
-        // On = the accent colour (any hue picked in Settings), shaded from lit top to deep bottom.
-        let a = self.t().accent;
-        let shade = |k: f32, alpha: f32| [a[0] * k, a[1] * k, a[2] * k, alpha];
-        if p > 0.0 {
-            self.quad(Quad::new(r[0] + 3.0, r[1] + 7.0, r[2] - 6.0, r[3], with_alpha(a, 0.45 * p)).radius(rad).soft(7.0));
-        }
-        // Soft shadow under the whole switch.
-        self.quad(Quad::new(r[0] + 2.0, r[1] + 5.0, r[2] - 4.0, r[3], [0.0, 0.0, 0.0, 0.32]).radius(rad).soft(6.0));
-        // Pill: silver off, near-black on (the reference video's Light -> Dark), lit from above.
-        let top = mix([0.93, 0.94, 0.96, 0.96], shade(1.0, 0.96));
-        let mid = mix([0.84, 0.85, 0.88, 0.95], shade(0.78, 0.96));
-        let bot = mix([0.76, 0.77, 0.81, 0.95], shade(0.58, 0.96));
-        self.quad(
-            Quad::new(r[0], r[1], r[2], r[3], [0.0; 4])
-                .radius(rad)
-                .ramp(0.0, [0.0, 0.5, 1.0], [top, mid, bot])
-                .border_ramp(1.0, [[1.0, 1.0, 1.0, 0.55 - 0.4 * p], [1.0, 1.0, 1.0, 0.08], [0.0, 0.0, 0.0, 0.18]]),
-        );
-        // Travel 0..1 toward the reading end.
+        let hit = [r[0] - 4.0, r[1] - 4.0, r[2] + 8.0, r[3] + 8.0];
+        let hover = self.hovered(hit);
+        let fill = mix(track, accent);
+        self.quad(Quad::new(r[0], r[1], r[2], r[3], fill).radius(rad).border(1.0, with_alpha(text, 0.22 * (1.0 - p))));
+        // Travel 0..1 toward the reading end; the knob grows 2 px on hover (Fluent).
         let f = if self.rtl() { 1.0 - p } else { p };
-        let k = r[3] - 4.0;
-        let kx = r[0] + 2.0 + (r[2] - 4.0 - k) * f;
-        let (cx, cy) = (kx + k / 2.0, r[1] + rad);
-        // Inner knob: a solid disc that holds the light (pale off, dark on).
-        let knob = [mix([1.0, 1.0, 1.0, 0.98], shade(0.62, 1.0)), mix([0.9, 0.91, 0.93, 0.98], shade(0.45, 1.0)), mix([0.82, 0.83, 0.86, 0.98], shade(0.32, 1.0))];
-        self.quad(Quad::new(kx, r[1] + 2.0, k, k, [0.0; 4]).radius(k / 2.0).ramp(0.0, [0.0, 0.5, 1.0], knob));
-        // The glowing core: a halo, then a bright dot.
-        self.quad(Quad::new(cx - 6.0, cy - crate::widgets::ls(6.0), 12.0, 12.0, [1.0, 1.0, 1.0, 0.55]).radius(6.0).soft(4.0));
-        self.quad(Quad::new(cx - 3.0, cy - crate::widgets::ls(3.0), 6.0, 6.0, [0.98, 0.98, 1.0, 1.0]).radius(3.0));
-        // The lens: clear glass ~1.5x the pill's height over the knob; mid-travel it stretches like a moving drop.
-        let stretch = (std::f32::consts::PI * p).sin();
-        let lh = r[3] * 1.5 - 2.0 * stretch;
-        let lw = r[3] * 1.3 + 10.0 * stretch;
-        let lx = cx - lw / 2.0;
-        let ly = cy - lh / 2.0;
-        self.quad(Quad::new(lx + 1.0, ly + 3.0, lw - 2.0, lh - 1.0, [0.0, 0.0, 0.0, 0.16]).radius(lw.min(lh) / 2.0).soft(5.0));
-        self.quad(
-            Quad::new(lx, ly, lw, lh, [0.0; 4])
-                .radius(lw.min(lh) / 2.0)
-                .ramp(0.0, [0.0, 0.5, 1.0], [[1.0, 1.0, 1.0, 0.16], [1.0, 1.0, 1.0, 0.03], [1.0, 1.0, 1.0, 0.1]])
-                // Bright top rim, faint sides, a cool / warm prism along the bottom edge.
-                .border_ramp(1.2, [[1.0, 1.0, 1.0, 0.9], [0.85, 0.92, 1.0, 0.28], [1.0, 0.9, 0.82, 0.6]]),
-        );
-        self.quad(Quad::new(lx + lw * 0.22, ly + 2.5, lw * 0.56, 4.0, [1.0, 1.0, 1.0, 0.55]).radius(2.0).soft(1.5));
-        self.quad(Quad::new(lx + lw * 0.3, ly + lh - 5.0, lw * 0.4, 2.5, [1.0, 1.0, 1.0, 0.3]).radius(1.25).soft(1.5));
+        let k = r[3] - if hover { 8.0 } else { 10.0 };
+        let pad = (r[3] - k) / 2.0;
+        let kx = r[0] + pad + (r[2] - 2.0 * pad - k) * f;
+        let knob = mix(with_alpha(text, 0.8), ink_on(accent));
+        self.quad(Quad::new(kx, r[1] + pad, k, k, knob).radius(k / 2.0));
         self.a11y_kind.set(Kind::Switch(on));
-        self.clicked([r[0] - 4.0, ly, r[2] + 8.0, lh])
+        self.clicked(hit)
     }
 
     /// Horizontal slider, `value` 0..1. While dragged (or clicked, or wheeled by `step`), returns the new value.
@@ -791,15 +863,16 @@ impl<'a> Ui<'a> {
         self.clicked(r)
     }
 
-    /// A text button (`ClearRamButton`): small pill. True on a click.
+    /// A text button (`ClearRamButton`): small hairline button. True on a click.
     pub fn pill_button(&mut self, x: f32, cy: f32, text: &str, size: f32, from_end: bool) -> ([f32; 4], bool) {
         let w = self.measure(text, size, 600) + 16.0;
         let h = size + 9.0;
         let x0 = if from_end { x - w } else { x };
         let r = [x0, cy - h / 2.0, w, h];
         let hover = self.hovered(r);
-        let (track, hover_c, text_c) = (self.t().track, self.t().card_hover, self.t().text);
-        self.quad(Quad::new(r[0], r[1], r[2], r[3], if hover { hover_c } else { track }).radius(6.0));
+        let text_c = self.t().text;
+        // WinGlass's `.lgs-btn`: no fill, a 18 % hairline ring, a 6 % tint on hover.
+        self.quad(Quad::new(r[0], r[1], r[2], r[3], with_alpha(text_c, if hover { 0.06 } else { 0.0 })).radius(8.0).border(1.0, with_alpha(text_c, 0.18)));
         self.text(text, size, 600, x0 + 8.0, cy, text_c);
         (r, self.clicked(r))
     }
@@ -951,5 +1024,15 @@ impl<'a> Ui<'a> {
             let x = x_of(ui, l, caret.at).clamp(r[0], r[0] + r[2] - 1.5);
             ui.quad(Quad::new(x, cy - size * 0.6, 1.5, size * 1.2, accent));
         });
+    }
+}
+
+#[cfg(test)]
+mod lucide_glyphs {
+    #[test]
+    fn every_mapped_glyph_has_its_lucide_icon() {
+        for g in ('\u{E000}'..='\u{F8FF}').filter_map(super::glyph::lucide) {
+            assert!(crate::ui::lucide::ICONS.iter().any(|(n, _)| *n == g), "{g} missing from ui/lucide.rs");
+        }
     }
 }

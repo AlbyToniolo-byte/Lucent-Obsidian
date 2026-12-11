@@ -1108,23 +1108,15 @@ impl Dock {
         keys.into_iter().filter(|k| self.icons.should_load(k)).collect()
     }
 
-    /// The Start menu's Â« Pinned Â» grid: Lucent's own Start pins once the user chose any (`kv.start_pins`), else the
-    /// dock pins in dock order (as before the choice existed).
+    /// The Start menu's Pinned grid: Lucent's own Start pins (`kv.start_pins`), never the dock's (those are on the
+    /// bar already), as in WinGlass.
     fn publish_start_pins(&mut self) {
-        let pins: Vec<serde_json::Value> = match &self.start_list {
-            Some(list) => list.clone(),
-            None => self.apps.iter().filter_map(|a| a.pinned_path.as_ref().map(|p| serde_json::json!({ "name": a.name, "path": p, "iconKey": a.icon_key }))).collect(),
-        };
+        let pins = self.start_list.clone().unwrap_or_default();
         self.start_pins = pins.iter().filter_map(|p| p.get("path").and_then(|v| v.as_str()).map(str::to_string)).collect();
         self.widgets.data.apply("dock:pins", serde_json::Value::Array(pins));
     }
 
-    /// The Start grid as it is now (to start Lucent's own list from it).
-    pub fn start_pin_values(&self) -> Vec<serde_json::Value> {
-        self.widgets.data.get("dock:pins").as_array().cloned().unwrap_or_default()
-    }
-
-    /// Lucent's own Start pins changed (None: follow the dock pins).
+    /// Lucent's own Start pins changed (None: none chosen yet).
     pub fn set_start_list(&mut self, list: Option<Vec<serde_json::Value>>) {
         self.start_list = list;
         self.publish_start_pins();
@@ -1550,7 +1542,11 @@ impl Dock {
 
         // Running dots; the icons on show stay the most recently used layers.
         for a in &self.apps {
-            self.icons.get(&a.icon_key);
+            // An icon evicted from the 64 layers (a rebuilt dock refills them from the whole cache, any widget's icon
+            // takes the oldest layer) is asked for again, like a widget's: otherwise the app showed an empty slot.
+            if self.icons.get(&a.icon_key).is_none() {
+                self.widgets.want_icons.push(a.icon_key.clone());
+            }
             let target = if a.is_active { 14.0 } else if a.windows.is_empty() { 0.0 } else { 4.0 };
             let w = self.dots.entry(a.id.clone()).or_insert(target);
             moving |= approach(w, target, k, 0.05);
@@ -1702,7 +1698,8 @@ impl Dock {
         let (rim, rim_radius) = rim_step(start_radius(r[2], r[3]) / r[2].min(r[3]).max(1.0));
         let radius = if glass { rim_radius * r[2].min(r[3]) } else { radius };
         let hover = hovered == Some(&Key::Start);
-        let base = if t.icon_theme {
+        // The user's own picture sits on the plain card with its track border in every theme, like WinGlass's `.lb-winbtn`.
+        let base = if t.icon_theme && self.media.is_none() {
             // ICON_TILE_BACKGROUND: the surface with the icon's diagonal light.
             let s = t.surface;
             let d = if hover { 0.02 } else { 0.0 };
@@ -1913,12 +1910,7 @@ impl Dock {
         let a = self.preview_alpha;
         let rtl = self.rtl();
         let [x, y, w, h] = pv.rect;
-        p.quad(Quad::new(x, y + 6.0, w, h, [0.0, 0.0, 0.0, t.shadow.max(0.12)]).radius(preview::CARD_RADIUS).soft(12.0).opacity(a));
-        let fill = [t.menu[0], t.menu[1], t.menu[2], t.menu[3].max(0.94)];
-        p.quad(Quad::new(x, y, w, h, fill).radius(preview::CARD_RADIUS).border(1.0, t.border).opacity(a));
-        if t.sheen[0] > 0.0 {
-            p.quad(Quad::new(x, y, w, h, [1.0; 4]).radius(preview::CARD_RADIUS).ramp(0.0, [0.0, t.sheen[2], 1.0], [[1.0, 1.0, 1.0, t.sheen[0]], [1.0, 1.0, 1.0, t.sheen[1]], [1.0, 1.0, 1.0, 0.0]]).opacity(a));
-        }
+        widgets::ui::flyout_card(p, t, [x, y, w, h], preview::CARD_RADIUS, a);
         let layer = self.icons.peek(&pv.icon_key);
         let icon = |p: &mut Painter, r: [f32; 4]| match layer {
             Some(l) => p.quad(Quad::new(r[0], r[1], r[2], r[3], [0.0; 4]).icon(l).opacity(a)),
@@ -1937,9 +1929,9 @@ impl Dock {
             icon(p, [ic, cy - s / 2.0, s, s]);
             let color = with_alpha(t.text, a);
             if rtl {
-                p.text(m, &it.title, preview::TITLE_FONT, 400, false, ic - preview::GAP, cy, true, color);
+                p.text(m, &it.title, preview::TITLE_FONT, 500, false, ic - preview::GAP, cy, true, color);
             } else {
-                p.text(m, &it.title, preview::TITLE_FONT, 400, false, ic + s + preview::GAP, cy, false, color);
+                p.text(m, &it.title, preview::TITLE_FONT, 500, false, ic + s + preview::GAP, cy, false, color);
             }
             if hovered {
                 let c = it.close;
@@ -1952,7 +1944,7 @@ impl Dock {
             // Thumbnail box: DWM draws the live window over it; a minimized window shows the genie's picture of it, else
             // its app icon.
             let th = it.thumb;
-            p.quad(Quad::new(th[0], th[1], th[2], th[3], t.card).radius(preview::THUMB_RADIUS).border(1.0, t.border).opacity(a));
+            p.quad(Quad::new(th[0], th[1], th[2], th[3], [0.0, 0.0, 0.0, 0.28]).radius(preview::THUMB_RADIUS).opacity(a));
             let snap = it.minimized.then(|| lucent_core::win32::genie_funnel::kept_id(it.hwnd as isize)).flatten().map(|id| format!("genie:{}:{id}", it.hwnd));
             let shown = snap.is_some_and(|key| match self.pictures.peek(&key) {
                 Some((layer, b)) => {
@@ -2018,15 +2010,8 @@ impl Dock {
         let t = &self.theme;
         let [x, y, w, h] = menu.rect;
         let rtl = self.rtl();
-        p.quad(Quad::new(x, y + 6.0, w, h, [0.0, 0.0, 0.0, t.shadow.max(0.12)]).radius(menu::RADIUS).soft(12.0));
-        // shortcut: menus are a near-opaque panel, not refracted glass (the capture only covers the capsule); Step 2b
-        // can widen the capture while a menu is open and run the composite over its rect.
-        // Over an open flyout: opaque, or its white texts show through faintly.
-        let fill = [t.menu[0], t.menu[1], t.menu[2], if self.widgets.flyout.is_some() { 1.0 } else { t.menu[3].max(0.94) }];
-        p.quad(Quad::new(x, y, w, h, fill).radius(menu::RADIUS).border(1.0, t.border));
-        if t.sheen[0] > 0.0 {
-            p.quad(Quad::new(x, y, w, h, [1.0; 4]).radius(menu::RADIUS).ramp(0.0, [0.0, t.sheen[2], 1.0], [[1.0, 1.0, 1.0, t.sheen[0]], [1.0, 1.0, 1.0, t.sheen[1]], [1.0, 1.0, 1.0, 0.0]]));
-        }
+        // Frosted over the desktop (the capture covers open popups too): an open flyout under it never shows through.
+        widgets::ui::flyout_card(p, t, [x, y, w, h], menu::RADIUS, 1.0);
         for s in &menu.seps {
             p.quad(Quad::new(s[0], s[1], s[2], s[3], t.track));
         }
@@ -2056,10 +2041,10 @@ impl Dock {
             let color = if e.enabled { t.text } else { t.faint };
             let cy = r[1] + r[3] / 2.0;
             // Row: 8 px, a 16 px icon box, 8 px, the label; mirrored in right-to-left languages.
-            let tint = if e.enabled { t.muted } else { t.faint };
             if let Some(layer) = e.action.lucide().and_then(|n| self.icons.peek(&crate::ui::icons::lucide_key(n))) {
-                let gx = if rtl { r[0] + r[2] - 24.0 } else { r[0] + 8.0 };
-                p.quad(Quad::new(gx, cy - 8.0, 16.0, 16.0, tint).mask(layer));
+                // ContextMenu.tsx: a 14 px icon at 80 % of the label colour, centred in the 16 px box.
+                let gx = if rtl { r[0] + r[2] - 23.0 } else { r[0] + 9.0 };
+                p.quad(Quad::new(gx, cy - 7.0, 14.0, 14.0, with_alpha(color, 0.8)).mask(layer));
             } else if icons {
                 let glyph = e.icon.to_string();
                 let gw = m.measure(&glyph, TextStyle { size: MENU_ICON * p.s, weight: 400, icons: true })[0] / p.s;
@@ -3061,7 +3046,8 @@ mod tests {
         let mut d = dock(Lang::En);
         assert_eq!({ let p = centre(&d, "c"); click(&mut d, Button::Right, p) }, None);
         let menu = d.menu.clone().expect("open");
-        assert_eq!(menu.entries.iter().map(|e| e.action).collect::<Vec<_>>(), [Action::NewWindow, Action::Close, Action::Unpin, Action::UnpinStart, Action::AppIcon, Action::Uninstall]);
+        assert_eq!(menu.entries.iter().map(|e| e.action).collect::<Vec<_>>(), [Action::NewWindow, Action::Close, Action::Unpin, Action::PinStart, Action::AppIcon, Action::Uninstall]);
+        // The Lucent menu keeps its own pins (as WinGlass): a dock pin is not in it until pinned there.
         let row = menu.rows[1];
         assert_eq!(click(&mut d, Button::Left, (row[0] + 10.0, row[1] + 10.0)), Some(Command::Close(vec![8, 9])));
         assert!(d.menu.is_none());

@@ -1,4 +1,4 @@
-"""Settings sidebar and widget picker icons, cut from the user's renders (« LUCENT - ICONES APPLE-STYLE »).
+"""Widget picker icons (the Settings sidebar now draws plain Lucide icons, like WinGlass), cut from the user's renders (« LUCENT - ICONES APPLE-STYLE »).
 
 design/settings-icons.jpg: ten tiles, two rows of five, in Settings sidebar order.
 design/picker-icons.jpg: nine tiles, three rows of three, in picker sidebar order (Tous … « n dans le dock »).
@@ -19,8 +19,6 @@ ASSETS = os.path.join(ROOT, "crates", "lucent-app", "assets")
 
 # (sheet, output folder, tile side px, column x, row y, names): tile top-left corners measured from each sheet.
 SHEETS = [
-    ("settings-icons.jpg", "settings", 272, [125, 494, 864, 1233, 1602], [230, 678],
-     [["general", "appearance", "widgets", "modules", "calendar"], ["accounts", "integrations", "automations", "advanced", "about"]]),
     ("picker-icons.jpg", "picker", 178, [544, 910, 1277], [201, 498, 796],
      [["all", "apps", "ai"], ["media", "productivity", "social"], ["system", "utilities", "dock"]]),
 ]

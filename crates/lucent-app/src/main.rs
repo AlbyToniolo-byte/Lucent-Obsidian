@@ -364,8 +364,6 @@ fn start_icon_thread(proxy: EventLoopProxy<UserEvent>) -> Sender<String> {
                 widgets::system::metric_png(&key).and_then(ui::icons::icon_mips)
             } else if key.starts_with("devices:") {
                 widgets::devices::glyph_png(&key).and_then(ui::icons::icon_mips)
-            } else if key.starts_with("picker:") {
-                picker::icon_png(&key).and_then(ui::icons::icon_mips)
             } else {
                 let png = if key.starts_with("data:") { ui::icons::picture_bytes(&key) } else { apps_enum::icon_png(&key) };
                 png.and_then(|png| ui::icons::icon_mips(&png))
@@ -736,13 +734,20 @@ impl Bar {
         }
     }
 
-    /// The capture follows where the capsule is heading (the wider of now / target, so a growing pill is covered).
+    /// The capture follows where the capsule is heading (the wider of now / target, so a growing pill is covered), plus
+    /// the open popups (menu, flyout, preview card), frosted over what it captures.
     /// Also called from `layout`: a live dock draws nothing before its first frame, so it must ask for one first.
     fn sync_capture(&mut self) {
         if !self.live() {
             return;
         }
-        let target = Self::rect_of(self.to_screen(self.dock.screen_target_pill()));
+        let (_, _, popups, card) = self.dock.shape();
+        let target = popups.iter().chain(card.first()).map(|r| Self::rect_of(self.to_screen(*r))).fold(Self::rect_of(self.to_screen(self.dock.screen_target_pill())), |u, r| RECT {
+            left: u.left.min(r.left),
+            top: u.top.min(r.top),
+            right: u.right.max(r.right),
+            bottom: u.bottom.max(r.bottom),
+        });
         if self.capture_rect != Some(target) {
             self.capture_rect = Some(target);
             if self.main() {
@@ -798,6 +803,7 @@ impl Bar {
                 [(pill[0] - PAD) * s, (pill[1] - PAD - reach) * s, (pill[2] + 2.0 * PAD) * s, (pill[3] + 2.0 * (PAD + reach)) * s]
             },
             inner,
+            frost: self.live().then(|| [(self.window_rect.left - self.origin[0]) as f32, (self.window_rect.top - self.origin[1]) as f32]),
         };
         // A widget redrawn by an event that changed nothing visible (the same CPU %) presents nothing.
         let scene = scene_hash(&glass, &frame.quads, &frame.texts);
@@ -972,6 +978,33 @@ struct App {
 
 /// The settings that make a bar's look: what a screen's own bar may change (`bars_per_screen`). Position, size of the
 /// window, auto-hide and everything app-wide stay shared.
+/// Lucent's own Start pins: `kv.start_pins`, else the list WinGlass kept inside its settings (`startPins`, copied over
+/// with `%APPDATA%\lucent`), saved to `kv.start_pins` so the next settings save (which drops that field) cannot lose it.
+fn load_start_pins(db: &Db) -> Option<Vec<serde_json::Value>> {
+    if let Some(j) = db.kv_get("start_pins") {
+        return serde_json::from_str(&j).ok();
+    }
+    let list = winglass_start_pins(&db.kv_get("settings")?)?;
+    if let Err(e) = db.kv_set("start_pins", &serde_json::Value::Array(list.clone()).to_string()) {
+        eprintln!("lucent-obsidian: start pins: {e}");
+    }
+    Some(list)
+}
+
+/// WinGlass's `settings.startPins` (`[{ path, name }]`) as Start pins; the icon is read from the path, as for search hits.
+fn winglass_start_pins(settings: &str) -> Option<Vec<serde_json::Value>> {
+    let s: serde_json::Value = serde_json::from_str(settings).ok()?;
+    let pins = s.get("startPins")?.as_array()?;
+    Some(
+        pins.iter()
+            .filter_map(|p| {
+                let path = p.get("path")?.as_str()?;
+                Some(serde_json::json!({ "name": p.get("name").and_then(|v| v.as_str()).unwrap_or(""), "path": path, "iconKey": path }))
+            })
+            .collect(),
+    )
+}
+
 fn copy_look(to: &mut Settings, from: &Settings) {
     to.theme = from.theme.clone();
     to.accent = from.accent.clone();
@@ -1727,14 +1760,14 @@ impl App {
                 return self.apply_settings(event_loop, new, true);
             }
             Command::PinStart { target, name, icon_key } => {
-                let mut list = self.start_list.clone().unwrap_or_else(|| self.bars.first().map_or(Vec::new(), |b| b.dock.start_pin_values()));
+                let mut list = self.start_list.clone().unwrap_or_default();
                 if !list.iter().any(|p| p.get("path").and_then(|v| v.as_str()) == Some(target)) {
                     list.push(serde_json::json!({ "name": name, "path": target, "iconKey": icon_key }));
                 }
                 return self.set_start_list(Some(list));
             }
             Command::UnpinStart(target) => {
-                let mut list = self.start_list.clone().unwrap_or_else(|| self.bars.first().map_or(Vec::new(), |b| b.dock.start_pin_values()));
+                let mut list = self.start_list.clone().unwrap_or_default();
                 list.retain(|p| p.get("path").and_then(|v| v.as_str()) != Some(target));
                 return self.set_start_list(Some(list));
             }
@@ -2710,7 +2743,7 @@ impl App {
             let db = self.host.db();
             let new = Settings::load(db);
             let items = widgets::layout(db.kv_get("layout").as_deref(), &[]);
-            let start: Option<Vec<serde_json::Value>> = db.kv_get("start_pins").and_then(|j| serde_json::from_str(&j).ok());
+            let start = load_start_pins(db);
             apps_enum::load_pins(db);
             self.apply_settings(event_loop, new, false);
             self.edit_bar = 0;
@@ -2788,7 +2821,8 @@ impl App {
         }
         let Some(bar) = self.bars.first() else { return };
         let style = panel::Style { settings: &self.settings, theme: &bar.dock.theme, size: &bar.dock.size, lang: self.lang };
-        let frame = self.toasts.draw(id, &style);
+        // Frosted over the desktop while the docks run live glass (its capture), opaque elsewhere.
+        let frame = self.toasts.draw(id, &style, self.body == Body::Live);
         for a in frame.acts {
             self.runner.send(a);
         }
@@ -2940,6 +2974,10 @@ impl ApplicationHandler<UserEvent> for App {
                     if let Some(p) = &mut self.settings_panel {
                         p.panel.on_frame();
                     }
+                    return;
+                }
+                if label.starts_with(toast::LIVE) {
+                    self.toasts.on_frame(&label);
                     return;
                 }
                 if label == island::LABEL {
@@ -3621,6 +3659,7 @@ fn scene_hash(glass: &GlassDraw, quads: &[lucent_render::Quad], texts: &[lucent_
     let mut f = |v: &[f32]| v.iter().for_each(|x| x.to_bits().hash(&mut h));
     f(&glass.viewport);
     f(&glass.inner);
+    f(&glass.frost.unwrap_or([f32::NAN; 2]));
     let mut h2 = std::collections::hash_map::DefaultHasher::new();
     // Look and Hover are small plain structs: their Debug text covers every field.
     format!("{:?}{:?}", glass.look, glass.hover).hash(&mut h2);
@@ -3812,7 +3851,7 @@ fn main() {
     // Empty = closed (an unreadable layout would read as the default one, which has a media widget).
     let db_island = host.db().kv_get(KV_ISLAND).filter(|j| !j.trim().is_empty()).and_then(|j| widgets::layout(Some(&j), &[]).into_iter().find(|it| it.widget == "media"));
     let db_floats = host.db().kv_get("floating_pictures").map(|j| floating::parse(&j)).unwrap_or_default();
-    let db_start_pins: Option<Vec<serde_json::Value>> = host.db().kv_get("start_pins").and_then(|j| serde_json::from_str(&j).ok());
+    let db_start_pins: Option<Vec<serde_json::Value>> = load_start_pins(host.db());
     let mut app = App {
         options,
         follow: None,
@@ -3904,6 +3943,16 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn winglass_start_pins_keep_order_and_read_icons_from_the_path() {
+        let s = r#"{"size":"m","startPins":[{"path":"C:\\a.exe","name":"A"},{"name":"no path"},{"path":"B!App","name":"B"}]}"#;
+        let l = winglass_start_pins(s).unwrap();
+        assert_eq!(l.len(), 2);
+        assert_eq!(l[0], serde_json::json!({ "name": "A", "path": "C:\\a.exe", "iconKey": "C:\\a.exe" }));
+        assert_eq!(l[1]["path"], "B!App");
+        assert!(winglass_start_pins(r#"{"size":"m"}"#).is_none());
+    }
 
     #[test]
     fn luminance_reads_the_pill_area_only() {

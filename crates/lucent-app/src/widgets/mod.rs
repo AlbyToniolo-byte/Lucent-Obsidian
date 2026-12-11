@@ -323,6 +323,10 @@ pub trait DockWidget {
     fn flyout_width(&self, _cx: &Cx) -> Option<f32> {
         None
     }
+    /// Corner radius of its flyout card.
+    fn flyout_radius(&self) -> f32 {
+        crate::ui::menu::RADIUS
+    }
     /// Paint the flyout content in `r` (`[x, top, w, max height]`); returns the height used.
     fn flyout(&mut self, _ui: &mut Ui, _r: [f32; 4]) -> f32 {
         0.0
@@ -732,7 +736,7 @@ impl Widgets {
         }
         // The flyout is drawn over the tiles: it never overlaps them (it opens above the capsule), so the text-after-
         // quads order of the renderer cannot put a tile's label over it.
-        ui::flyout_card(out.painter, cx.theme, card, alpha);
+        ui::flyout_card(out.painter, cx.theme, card, self.inst[i].flyout_radius(), alpha);
         out.painter.quads.append(&mut sub.quads);
         out.painter.texts.append(&mut sub.texts);
         if let Some(f) = &mut self.flyout {

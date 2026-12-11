@@ -1,6 +1,6 @@
-//! LiveIsland: the media widget pulled off the dock, a mini player of its own in Liner's layout: album art, the title
-//! (scrolling when it does not fit) and artist, then previous / play-pause / next in plain white on a card tinted by
-//! the cover. Always on top, anywhere on any monitor: dragged by its art and text with Windows' own move loop; where it
+//! LiveIsland: the media widget pulled off the dock, WinGlass's small frosted pill (LiveIsland.tsx): round album art,
+//! the title and artist; previous / play-pause / next show while the cursor is over it, and a click opens the large
+//! player. Always on top, anywhere on any monitor: dragged by its art and text with Windows' own move loop; where it
 //! lands is kept in `kv.island_pos`. A right-click puts it back on the dock (main.rs).
 //!
 //! « Afficher les paroles » on: the card grows a line under the player with the current line of the track's synced
@@ -29,18 +29,20 @@ use lucent_core::i18n::Lang;
 use lucent_core::win32::media_smtc::MediaCommand;
 use lucent_render::Gpu;
 
-const W: f32 = 280.0;
+const W: f32 = 300.0;
 /// The large player, CSS px.
 const BIG: (f32, f32) = (340.0, 150.0);
-const H: f32 = 48.0;
+const H: f32 = 36.0;
 const RADIUS: f32 = 18.0;
-/// Art inset 10 px, so its corners stay concentric with the card (18 - 10 = 8).
-const INSET: f32 = 6.0;
+/// Art inset 4 px, so the round art stays concentric with the pill (18 - 4 = 14).
+const INSET: f32 = 4.0;
 const ART: f32 = H - 2.0 * INSET;
 /// One transport button, CSS px.
 const BTN: f32 = 24.0;
 /// Controls block width from the end edge: three buttons, two gaps, the end margin.
 const CONTROLS: f32 = 3.0 * BTN + 2.0 * 2.0 + 8.0;
+/// The « open the playing app » button's slot before the transport.
+const SOURCE: f32 = 20.0;
 /// Redraw rate while a long lyrics line slides.
 const FPS: f32 = 240.0;
 /// Redraw rate while the karaoke fill runs: ~100 px/s of type, so 1.6 px a frame.
@@ -148,14 +150,10 @@ impl Island {
 
     pub fn apply(&mut self, topic: &str, v: Value) {
         if topic == "ambient:palette" {
-            // The card takes the cover's first colour, kept dark so the white type still reads (Liner's look).
-            // Glassy: a see-through card washed with the cover's colours, its rim glowing with them.
+            // The cover's colours: the large player's backdrop and the live glass's tint; the pill stays frosted glass.
             let pal = serde_json::from_value::<Vec<[f32; 3]>>(v).ok().filter(|p| !p.is_empty());
             let pal = pal.map(|p| [p[0], p[p.len().min(2) - 1], p[p.len().min(3) - 1]]);
             self.panel.ambient = pal;
-            self.panel.body = pal.map(|p| p[0].map(|x| 0.04 + x * 0.22));
-            // The opaque cover fill draws the whole card: no glass under it, whose rim showed as a jagged line at the edge.
-            self.panel.opacity = if pal.is_some() && !self.panel.is_live() { 0.0 } else { 1.0 };
             self.panel.redraw();
             return;
         }
@@ -396,30 +394,12 @@ impl Island {
         let mut out = self.panel.draw(style, &data, |ui, r| {
             vol.wheel(ui, r, &m);
             let cx = ui.cx;
-            let white = [1.0; 4];
-            let muted = [1.0, 1.0, 1.0, 0.62];
+            // Theme ink on the frosted pill (WinGlass: --lb-text, --lb-muted), so the light theme reads too.
+            let white = cx.theme.text;
+            let muted = cx.theme.muted;
             let rtl = ui.rtl();
-            if has_lyrics {
-                // Liner's black band: it runs under the opaque player, whose rounded bottom corners sit on it.
-                // One rounded rectangle for the whole card: black from the top, so the player's rounded bottom corners never notch the sides.
-                // Under live glass the band starts below the player (black behind the glass would darken it).
-                let top = if live { H } else { 0.0 };
-                ui.quad(Quad::new(r[0], r[1] + top, r[2], r[3] - top, [0.0, 0.0, 0.0, 0.92]).radius(RADIUS));
-            }
-            if let Some(p) = pal.filter(|_| !live) {
-                // A matte, faded fill in the cover's colours, left to right (opaque: no glass shows through).
-                let c = |c: [f32; 3], _: f32| [c[0] * 0.55 + 0.06, c[1] * 0.55 + 0.06, c[2] * 0.55 + 0.06, 1.0];
-                let ends = if rtl { [c(p[2], 0.5), c(p[1], 0.42), c(p[0], 0.5)] } else { [c(p[0], 0.5), c(p[1], 0.42), c(p[2], 0.5)] };
-                ui.quad(Quad::new(r[0], r[1], r[2], if has_lyrics { H } else { r[3] }, [0.0; 4]).radius(RADIUS).ramp(1.0, [0.0, 0.5, 1.0], ends));
-            }
-            // Liner's backdrop: the cover itself, cropped to the player, heavily blurred and darkened (the matte fill above stays while it loads).
-            let cover = text(&m, "thumbnail");
-            let top = [r[0], r[1], r[2], if has_lyrics { H } else { r[3] }];
-            if !live && !cover.is_empty() && ui.picture_blurred(&cover_key(cover), cover, top, RADIUS, 4.0) {
-                ui.quad(Quad::new(top[0], top[1], top[2], top[3], [0.0, 0.0, 0.0, 0.42]).radius(RADIUS));
-                // Glass sheen: light from the top, fading out by the middle.
-                ui.quad(Quad::new(top[0], top[1], top[2], top[3], [0.0; 4]).radius(RADIUS).ramp(0.0, [0.0, 0.45, 1.0], [[1.0, 1.0, 1.0, 0.16], [1.0, 1.0, 1.0, 0.03], [1.0, 1.0, 1.0, 0.0]]));
-            }
+            // The transport shows while the cursor is over the pill; the title has the whole width otherwise.
+            let hover = ui.hovered(r);
             // Live glass under a dark cover: black edges.
             let edge = if live { pal.as_ref().map_or(0.0, crate::dock::music_edge) } else { 0.0 };
             if edge > 0.01 {
@@ -428,8 +408,8 @@ impl Island {
             // Right after a wheel notch: the volume on the background, under the content.
             vol.backdrop(ui, [r[0], r[1], r[2], if has_lyrics { H } else { r[3] }], RADIUS);
             let cy = r[1] + H / 2.0;
-            let tx = INSET + ART + 12.0;
-            let tw = r[2] - tx - CONTROLS - 8.0;
+            let tx = INSET + ART + 9.0;
+            let tw = r[2] - tx - if hover { CONTROLS + SOURCE + 8.0 } else { 14.0 };
             // Art, title and artist of one track, `dx` px aside (the skip slide), faded by `a`.
             let track = |ui: &mut Ui, t: &Value, dx: f32, a: f32| {
                 let rr = [r[0] + dx, r[1], r[2], r[3]];
@@ -442,13 +422,13 @@ impl Island {
                 // Title and artist first: the controls' panel then covers the end of a long title (Liner).
                 let (title, artist) = (text(t, "title"), text(t, "artist"));
                 // No artist (browsers often send none): the title sits in the middle.
-                let ty = if artist.is_empty() { cy } else { cy - 7.0 };
+                let ty = if artist.is_empty() { cy } else { cy - 6.5 };
                 let x0 = ui.at(rr, tx, tw);
-                ui.label(title, 13.0, 700, x0, tw, ty, Align::Start, with_alpha(white, a));
-                ui.label(artist, 11.0, 400, x0, tw, cy + 9.0, Align::Start, with_alpha(muted, a));
+                ui.label(title, 12.0, 600, x0, tw, ty, Align::Start, with_alpha(white, a));
+                ui.label(artist, 10.5, 400, x0, tw, cy + 7.0, Align::Start, with_alpha(muted, a));
             };
             // Clipped short of the controls: the leaving track slides out under them, the new one in.
-            let band = [r[0], r[1], r[2] - CONTROLS - 4.0, H];
+            let band = [r[0], r[1], if hover { r[2] - CONTROLS - SOURCE - 4.0 } else { r[2] }, H];
             let flip = if rtl { -1.0 } else { 1.0 };
             ui.clipped(band, |ui| {
                 if let Some(old) = &leaving {
@@ -461,16 +441,20 @@ impl Island {
             if swap < 1.0 {
                 ui.moving = true;
             }
-            // Transport, plain white.
+            // Transport, in the theme's ink (or the accent), only under the cursor.
+            let ink = if cx.settings.accent_controls { cx.theme.accent } else { cx.theme.text };
             let mut x = r[2] - CONTROLS;
             for (cmd, g, can) in [
                 (MediaCommand::Previous, glyph::PREV, flag(&m, "canPrevious")),
                 (MediaCommand::TogglePlayPause, if playing { glyph::PAUSE } else { glyph::PLAY }, true),
                 (MediaCommand::Next, glyph::NEXT, flag(&m, "canNext")),
             ] {
+                if !hover {
+                    break;
+                }
                 let b = [ui.at(r, x, BTN), cy - BTN / 2.0, BTN, BTN];
                 let size = if cmd == MediaCommand::TogglePlayPause { 16.0 } else { 13.0 };
-                if ui.icon_button(b, g, size, if can { ui.media_ink() } else { muted }, None) && can {
+                if ui.icon_button(b, g, size, if can { ink } else { muted }, None) && can {
                     match cmd {
                         MediaCommand::Next => skipped = Some(1.0),
                         MediaCommand::Previous => skipped = Some(-1.0),
@@ -480,10 +464,12 @@ impl Island {
                 }
                 x += BTN + 2.0;
             }
-            // Corner: open the app that plays.
-            crate::widgets::media::open_source(ui, [ui.at(r, r[2] - 17.0, 15.0), r[1] + 1.0, 15.0, 15.0], &m, muted);
+            // Before the transport: open the app that plays (a corner would fall outside the pill).
+            if hover {
+                crate::widgets::media::open_source(ui, [ui.at(r, r[2] - CONTROLS - SOURCE + 2.0, 15.0), cy - 7.5, 15.0, 15.0], &m, muted);
+            }
             // The grip: art and text.
-            let gw = r[2] - CONTROLS;
+            let gw = r[2] - CONTROLS - SOURCE;
             grip = [ui.at(r, 0.0, gw), r[1], gw, r[3]];
             if has_lyrics {
                 // The current line under the player, Liner's way: white, bold, one line (the instrumental gaps: ♪).
@@ -504,7 +490,7 @@ impl Island {
                     if slide < 1.0 && !prev.is_empty() {
                         let a = 1.0 - slide_e;
                         let px = if rtl { lx + lw - ui.measure(&format!("{}{prev}", lucent_render::DISPLAY), 14.0, 700) } else { lx };
-                        ui.text(&format!("{}{prev}", lucent_render::DISPLAY), 14.0, 700, px.max(lx - 400.0), ly + slide_e * LYRIC_H * 0.8, [1.0, 1.0, 1.0, a]);
+                        ui.text(&format!("{}{prev}", lucent_render::DISPLAY), 14.0, 700, px.max(lx - 400.0), ly + slide_e * LYRIC_H * 0.8, with_alpha(white, a));
                     }
                     let y = ly - (1.0 - slide_e) * LYRIC_H * 0.8;
                     ui.karaoke(&shown, 14.0, 700, x, y, [ink[0], ink[1], ink[2], ink[3] * slide_e], fill);

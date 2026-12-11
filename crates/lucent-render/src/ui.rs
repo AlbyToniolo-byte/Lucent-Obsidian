@@ -7,8 +7,8 @@
 pub const ICON_SIZE: u32 = 64;
 /// Mip levels of an icon layer: 64 .. 1.
 pub const ICON_MIPS: u32 = 7;
-/// Layers in the icon array (the dock's icon cache never holds more).
-pub const ICON_LAYERS: u32 = 64;
+/// Layers in the icon array (the dock's icon cache never holds more): app icons plus the widgets' Lucide glyphs.
+pub const ICON_LAYERS: u32 = 128;
 /// Widget pictures (album art, the image frame): square layers with a full mip chain.
 pub const PICTURE_SIZE: u32 = 256;
 pub const PICTURE_MIPS: u32 = 9;
@@ -29,7 +29,7 @@ pub struct Quad {
     pub stops: [f32; 4],
     pub fill: [Rgba; 3],
     pub edge: [Rgba; 3],
-    /// Texture kind (0 none, 1 icon layer, 2 media, 3 picture layer), layer, inset px, unused.
+    /// Texture kind (0 none, 1 icon layer, 2 media, 3 picture layer), layer, inset px, 1 = mask / 2 = frosted.
     pub tex: [f32; 4],
     pub uv: [f32; 4],
     /// Clip rect `[left, top, right, bottom]` px in the target (scrolling lists).
@@ -102,6 +102,12 @@ impl Quad {
         self.uv = uv;
         self
     }
+    /// Frosted glass: the fill over the live desktop behind it, blurred and saturated (`GlassDraw::frost`); with no
+    /// live desktop, the fill made opaque.
+    pub fn frost(mut self) -> Quad {
+        self.tex = [0.0, 0.0, 0.0, 2.0];
+        self
+    }
     /// Blur a picture quad: sample lod mip levels down.
     pub fn blurred(mut self, lod: f32) -> Quad {
         self.tex[0] = 3.0 + lod.max(0.0);
@@ -124,7 +130,11 @@ impl Quad {
 #[derive(Clone, Copy, bytemuck::Pod, bytemuck::Zeroable)]
 struct Globals {
     size: [f32; 2],
-    _pad: [f32; 2],
+    /// 1 = frosted quads see the desktop.
+    frost_on: f32,
+    _pad: f32,
+    /// Target px -> source px offset, source size.
+    frost: [f32; 4],
 }
 
 pub(crate) struct UiPipeline {
@@ -139,6 +149,8 @@ pub(crate) struct UiPipeline {
     media_view: wgpu::TextureView,
     pictures: wgpu::Texture,
     pictures_view: wgpu::TextureView,
+    /// The deep blur behind frosted quads (None: the media texture stands in, unread).
+    frost_view: Option<wgpu::TextureView>,
     sampler: wgpu::Sampler,
     group: wgpu::BindGroup,
     count: u32,
@@ -158,6 +170,22 @@ fn tex2d(device: &wgpu::Device, w: u32, h: u32, layers: u32, mips: u32, label: &
     })
 }
 
+/// The next mip level of premultiplied RGBA8 rows, sized as wgpu sizes it (half rounded down, at least 1): each texel
+/// the mean of its 2x2 block (a 1-px side counted twice, an odd last row / column dropped).
+fn half(w: u32, h: u32, px: &[u8]) -> (u32, u32, Vec<u8>) {
+    let (nw, nh) = ((w / 2).max(1), (h / 2).max(1));
+    let at = |x: u32, y: u32, c: usize| px[((y.min(h - 1) * w + x.min(w - 1)) * 4) as usize + c] as u32;
+    let mut out = Vec::with_capacity((nw * nh * 4) as usize);
+    for y in 0..nh {
+        for x in 0..nw {
+            for c in 0..4 {
+                out.push(((at(2 * x, 2 * y, c) + at(2 * x + 1, 2 * y, c) + at(2 * x, 2 * y + 1, c) + at(2 * x + 1, 2 * y + 1, c) + 2) / 4) as u8);
+            }
+        }
+    }
+    (nw, nh, out)
+}
+
 impl UiPipeline {
     pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> UiPipeline {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("ui.wgsl"), source: wgpu::ShaderSource::Wgsl(include_str!("ui.wgsl").into()) });
@@ -172,13 +200,14 @@ impl UiPipeline {
             entries: &[
                 wgpu::BindGroupLayoutEntry {
                     binding: 0,
-                    visibility: wgpu::ShaderStages::VERTEX,
+                    visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Buffer { ty: wgpu::BufferBindingType::Uniform, has_dynamic_offset: false, min_binding_size: None },
                     count: None,
                 },
                 tex_entry(1, wgpu::TextureViewDimension::D2Array),
                 tex_entry(2, wgpu::TextureViewDimension::D2),
                 tex_entry(4, wgpu::TextureViewDimension::D2Array),
+                tex_entry(5, wgpu::TextureViewDimension::D2),
                 wgpu::BindGroupLayoutEntry { binding: 3, visibility: wgpu::ShaderStages::FRAGMENT, ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering), count: None },
             ],
         });
@@ -227,8 +256,8 @@ impl UiPipeline {
             mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default()
         });
-        let group = Self::bind_group(device, &layout, &globals, &icons_view, &media_view, &pictures_view, &sampler);
-        UiPipeline { pipeline, layout, globals, instances, capacity, icons, icons_view, media, media_view, pictures, pictures_view, sampler, group, count: 0 }
+        let group = Self::bind_group(device, &layout, &globals, [&icons_view, &media_view, &pictures_view, &media_view], &sampler);
+        UiPipeline { pipeline, layout, globals, instances, capacity, icons, icons_view, media, media_view, pictures, pictures_view, frost_view: None, sampler, group, count: 0 }
     }
 
     fn instance_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
@@ -240,7 +269,9 @@ impl UiPipeline {
         })
     }
 
-    fn bind_group(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, globals: &wgpu::Buffer, icons: &wgpu::TextureView, media: &wgpu::TextureView, pictures: &wgpu::TextureView, sampler: &wgpu::Sampler) -> wgpu::BindGroup {
+    /// `views`: icons, media, pictures, frost.
+    fn bind_group(device: &wgpu::Device, layout: &wgpu::BindGroupLayout, globals: &wgpu::Buffer, views: [&wgpu::TextureView; 4], sampler: &wgpu::Sampler) -> wgpu::BindGroup {
+        let [icons, media, pictures, frost] = views;
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("ui"),
             layout,
@@ -250,6 +281,7 @@ impl UiPipeline {
                 wgpu::BindGroupEntry { binding: 2, resource: wgpu::BindingResource::TextureView(media) },
                 wgpu::BindGroupEntry { binding: 3, resource: wgpu::BindingResource::Sampler(sampler) },
                 wgpu::BindGroupEntry { binding: 4, resource: wgpu::BindingResource::TextureView(pictures) },
+                wgpu::BindGroupEntry { binding: 5, resource: wgpu::BindingResource::TextureView(frost) },
             ],
         })
     }
@@ -286,21 +318,46 @@ impl UiPipeline {
         }
     }
 
-    /// The Start button picture (premultiplied RGBA8, `w * h * 4`); reallocated only when its size changes.
+    /// The Start button picture (premultiplied RGBA8, `w * h * 4`); reallocated only when its size changes. A full mip
+    /// chain, so a picture drawn several times smaller than its pixels stays smooth instead of grainy.
     pub(crate) fn set_media(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, w: u32, h: u32, pixels: &[u8]) {
         if w == 0 || h == 0 || pixels.len() != (w * h * 4) as usize {
             return;
         }
         if (self.media.width(), self.media.height()) != (w, h) {
-            self.media = tex2d(device, w, h, 1, 1, "start media");
+            self.media = tex2d(device, w, h, 1, 32 - w.max(h).leading_zeros(), "start media");
             self.media_view = self.media.create_view(&wgpu::TextureViewDescriptor::default());
-            self.group = Self::bind_group(device, &self.layout, &self.globals, &self.icons_view, &self.media_view, &self.pictures_view, &self.sampler);
+            self.regroup(device);
         }
-        queue.write_texture(self.media.as_image_copy(), pixels, wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: Some(h) }, wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 });
+        let (mut w, mut h, mut level) = (w, h, pixels.to_vec());
+        for mip in 0..self.media.mip_level_count() {
+            if mip > 0 {
+                (w, h, level) = half(w, h, &level);
+            }
+            queue.write_texture(
+                wgpu::TexelCopyTextureInfo { texture: &self.media, mip_level: mip, origin: wgpu::Origin3d::ZERO, aspect: wgpu::TextureAspect::All },
+                &level,
+                wgpu::TexelCopyBufferLayout { offset: 0, bytes_per_row: Some(w * 4), rows_per_image: Some(h) },
+                wgpu::Extent3d { width: w, height: h, depth_or_array_layers: 1 },
+            );
+        }
     }
 
-    pub(crate) fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, size: [f32; 2], quads: &[Quad]) {
-        queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&Globals { size, _pad: [0.0; 2] }));
+    fn regroup(&mut self, device: &wgpu::Device) {
+        let frost = self.frost_view.as_ref().unwrap_or(&self.media_view);
+        self.group = Self::bind_group(device, &self.layout, &self.globals, [&self.icons_view, &self.media_view, &self.pictures_view, frost], &self.sampler);
+    }
+
+    /// The deep blur frosted quads read (a new texture whenever the blur chain was rebuilt).
+    pub(crate) fn set_frost(&mut self, device: &wgpu::Device, view: &wgpu::TextureView) {
+        self.frost_view = Some(view.clone());
+        self.regroup(device);
+    }
+
+    /// `frost`: target px -> source px offset and source size, when frosted quads see the desktop.
+    pub(crate) fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, size: [f32; 2], frost: Option<[f32; 4]>, quads: &[Quad]) {
+        let g = Globals { size, frost_on: if frost.is_some() { 1.0 } else { 0.0 }, _pad: 0.0, frost: frost.unwrap_or([0.0, 0.0, 1.0, 1.0]) };
+        queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&g));
         if quads.len() > self.capacity {
             self.capacity = quads.len().next_power_of_two();
             self.instances = Self::instance_buffer(device, self.capacity);
@@ -334,6 +391,11 @@ mod tests {
         naga::valid::Validator::new(naga::valid::ValidationFlags::all(), naga::valid::Capabilities::empty()).validate(&module).expect("valid WGSL");
         // 12 vec4 attributes.
         assert_eq!(std::mem::size_of::<Quad>(), 12 * 16);
+        let globals = module.types.iter().find(|(_, t)| t.name.as_deref() == Some("Globals")).map(|(_, t)| match t.inner {
+            naga::TypeInner::Struct { span, .. } => span as usize,
+            _ => 0,
+        });
+        assert_eq!(globals, Some(std::mem::size_of::<Globals>()));
     }
 
     #[test]
@@ -341,5 +403,13 @@ mod tests {
         let q = Quad::new(10.0, 20.0, 40.0, 30.0, [1.0; 4]).radius(8.0).scaled(0.5);
         assert_eq!(q.rect, [20.0, 27.5, 20.0, 15.0]);
         assert_eq!(q.shape[0], 4.0);
+    }
+
+    #[test]
+    fn a_mip_level_averages_each_block() {
+        // 3 x 1 -> 1 x 1: the odd last column drops out, the 1-px height stays 1.
+        let px = [0, 0, 0, 0, 100, 100, 100, 100, 50, 50, 50, 50];
+        assert_eq!(half(3, 1, &px), (1, 1, vec![50; 4]));
+        assert_eq!(half(2, 2, &[255, 0, 0, 255, 0, 0, 0, 0, 255, 0, 0, 255, 0, 0, 0, 0]), (1, 1, vec![128, 0, 0, 128]));
     }
 }

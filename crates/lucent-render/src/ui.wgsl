@@ -4,7 +4,9 @@
 
 struct Globals {
     size: vec2f, // target size, px
-    _pad: vec2f,
+    frost_on: f32, // 1 = frosted quads see the desktop
+    _pad: f32,
+    frost: vec4f, // target px -> source px offset, source size
 }
 
 @group(0) @binding(0) var<uniform> g: Globals;
@@ -12,6 +14,7 @@ struct Globals {
 @group(0) @binding(2) var t_media: texture_2d<f32>;
 @group(0) @binding(3) var s_ui: sampler;
 @group(0) @binding(4) var t_pictures: texture_2d_array<f32>;
+@group(0) @binding(5) var t_frost: texture_2d<f32>; // the desktop behind, deeply blurred
 
 struct QuadIn {
     @location(0) rect: vec4f,  // x, y, w, h (px)
@@ -23,7 +26,7 @@ struct QuadIn {
     @location(6) edge0: vec4f, // border colour at each stop
     @location(7) edge1: vec4f,
     @location(8) edge2: vec4f,
-    @location(9) tex: vec4f,   // kind (0 none, 1 icon layer, 2 media, 3 picture layer), layer, inset px, unused
+    @location(9) tex: vec4f,   // kind (0 none, 1 icon layer, 2 media, 3 picture layer), layer, inset px, 1 mask / 2 frost
     @location(10) uv: vec4f,   // texture u0 v0 u1 v1 across the (inset) rect
     @location(11) clip: vec4f, // left, top, right, bottom (px in the target)
 }
@@ -116,7 +119,13 @@ fn fs_ui(v: VsOut) -> @location(0) vec4f {
     let picture = textureSampleBias(t_pictures, s_ui, tuv, i32(v.tex.y + 0.5), max(v.tex.x - 3.0, 0.0));
     let inside = step(0.0, q.x) * step(q.x, 1.0) * step(0.0, q.y) * step(q.y, 1.0);
     let texel = select(select(picture, media, v.tex.x < 2.5), icon, v.tex.x < 1.5) * inside * step(0.5, v.tex.x);
-    if v.tex.w > 0.5 {
+    // Frosted glass (WinGlass menus: blur + saturate(180%)): the fill over the blurred desktop; opaque fill without it.
+    let behind = textureSampleLevel(t_frost, s_ui, (v.pos.xy + g.frost.xy) / g.frost.zw, 0.0).rgb;
+    let grey = dot(behind, vec3f(0.2126, 0.7152, 0.0722));
+    let vivid = vec4f(clamp(mix(vec3f(grey), behind, 1.8), vec3f(0.0), vec3f(1.0)), 1.0);
+    if v.tex.w > 1.5 {
+        col = select(vec4f(fill.rgb, 1.0), col + vivid * (1.0 - col.a), g.frost_on > 0.5);
+    } else if v.tex.w > 0.5 {
         // Mask: the icon's coverage in the fill colour, nothing under it.
         col = col * texel.a;
     } else {

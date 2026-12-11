@@ -343,6 +343,7 @@ export const nl: Dictionary = {
   "widget.launcher.name": "Games",
   "widget.launcher.desc": "Opent je gamepagina met één klik",
   "devices.none": "Geen apparaatbatterij",
+  "devices.charging": "Opladen",
   "widget.storage.name": "Vrije opslag",
   "widget.storage.desc": "Vrije ruimte op het systeemstation",
   "widget.keyboard.name": "Toetsenbordindeling",

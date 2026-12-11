@@ -1,7 +1,7 @@
 //! WidgetPickerModal: the catalog of all 55 widgets in a glass Panel of its own, opened from the dock's context menu
-//! (« Add Widgets… »). Category tabs, a live search (Escape clears it, a second Escape closes), one card per widget
-//! (localized name and description, category badge, « n in dock », size chips, Add / Remove) and, beside the
-//! catalog, the dock's widgets in order with move and remove controls. Every change is saved to `kv.layout` (the
+//! (« Add Widgets… »), laid out as WinGlass's one pane. Category chips, a live search (Escape clears it, a second Escape closes), one card per widget
+//! (localized name and description, category badge, « n in dock », size chips, Add / Remove) and, behind the
+//! last chip, the dock's widgets in order with move and remove controls. Every change is saved to `kv.layout` (the
 //! Tauri app's format) and the docks reload at once (main.rs `apply_layout`). The search is the WebView's smart one
 //! (`lucent_core::search`: synonyms, typos, any order), and each card shows the real tile live, drawn from the dock's
 //! data at the dock's size, input off.
@@ -24,11 +24,9 @@ use crate::widgets::{Data, DockWidget, Item, Need, Span, span_width, tile_height
 const W: f32 = 860.0;
 const H: f32 = 640.0;
 const RADIUS: f32 = 26.0;
-/// Padding of the modal; inner cards are concentric (26 − 20 = 6, kept at 12 for the cards' own content).
+/// Padding of the modal (WinGlass's px-5).
 const EDGE: f32 = 20.0;
-/// The sidebar, as wide as Settings'.
-const SIDE: f32 = 232.0;
-const CARD_R: f32 = 16.0;
+const CARD_R: f32 = 20.0;
 /// A card without its preview band (padding, name, one line of description, the size row).
 const CARD_BASE: f32 = 100.0;
 const GAP: f32 = 12.0;
@@ -279,35 +277,38 @@ impl Picker {
         let card_h = CARD_BASE + dsize.height;
         let mut wake: Option<f32> = None;
         let mut dock_view = self.dock_view;
-        // Settings' look: a dark see-through sidebar over the desktop whatever the dock theme, with the user's accent.
+        // The dark theme whatever the dock's, with the user's accent.
         let dark = crate::ui::theme::theme("obsidian", &style.settings.accent);
         let look = Style { settings: style.settings, theme: &dark, size: style.size, lang };
         let frame = self.panel.draw(&look, data, |ui, r| {
             let t = ui.t().clone();
-            // System Settings layout: a see-through sidebar (title, search, categories on coloured tiles), an opaque pane.
-            let col = [ui.at(r, 0.0, SIDE), r[1], SIDE, r[3]];
-            let pane_col = [ui.at(r, SIDE, r[2] - SIDE), r[1], r[2] - SIDE, r[3]];
-            ui.clipped(col, |ui| ui.quad(Quad::new(r[0], r[1], r[2], r[3], [1.0, 1.0, 1.0, 0.05]).radius(RADIUS)));
-            // Opaque pane in the ink's opposite: the glass themes' card is a faint white, which at 82 % read as a white slab.
+            // WinGlass's one pane (WidgetPickerModal.tsx): a header row (title, search pill, close), a row of
+            // category chips, then the catalog.
             let light_ink = t.text[0] + t.text[1] + t.text[2] > 1.5;
             let pane_fill = if light_ink { [0.11, 0.11, 0.12, 0.88] } else { [0.96, 0.96, 0.97, 0.9] };
-            ui.clipped(pane_col, |ui| ui.quad(Quad::new(r[0], r[1], r[2], r[3], pane_fill).radius(RADIUS)));
-            ui.quad(Quad::new(ui.at(r, SIDE - 1.0, 1.0), r[1], 1.0, r[3], t.track));
-            let sb = [ui.at(r, 8.0, SIDE - 16.0), r[1] + 8.0, SIDE - 16.0, r[3] - 16.0];
-            let pad = 14.0;
-            let iw = sb[2] - 2.0 * pad;
+            ui.quad(Quad::new(r[0], r[1], r[2], r[3], pane_fill).radius(RADIUS));
+            let iw = r[2] - 2.0 * EDGE;
+            let inner = [ui.at(r, EDGE, iw), r[1], iw, r[3]];
             let title = tr(lang, "picker.title");
-            let ty = sb[1] + 28.0;
-            let tw = ui.measure(title, 17.0, 600).min(iw);
-            let tx = ui.at(sb, pad, tw);
-            ui.label(title, 17.0, 600, tx, tw, ty, Align::Start, t.text);
-            grip = [tx - 6.0, ty - 16.0, tw + 12.0, 32.0];
-            let field = [ui.at(sb, pad, iw), ty + 24.0, iw, 32.0];
+            let hy = r[1] + 34.0;
+            let tw = ui.measure(title, 17.0, 600).min(iw / 3.0);
+            let tx = ui.at(inner, 0.0, tw);
+            ui.label(title, 17.0, 600, tx, tw, hy, Align::Start, t.text);
+            grip = [tx - 6.0, hy - 16.0, tw + 12.0, 32.0];
+            let close_r = [ui.at(inner, iw - 32.0, 32.0), hy - 16.0, 32.0, 32.0];
+            if ui.icon_button(close_r, glyph::CLOSE, 12.0, t.muted, None) {
+                close = true;
+            }
+            // The search pill: magnifier, then the field.
+            let fw = iw - tw - 12.0 - 32.0 - 12.0;
+            let field = [ui.at(inner, tw + 12.0, fw), hy - 16.0, fw, 32.0];
+            ui.quad(Quad::new(field[0], field[1], fw, 32.0, t.card).radius(16.0));
+            ui.glyph(glyph::SEARCH, 12.0, ui.at(field, 12.0, 14.0) + 7.0, hy, t.muted);
             let placeholder = ui_fill(lang, "picker.search", &[("count", &CATALOG.len().to_string())]);
-            ui.text_field(field, &query, &placeholder, Some(&mut caret), 12.5);
-            // Categories, then the dock's own order.
+            ui.edit_line([ui.at(field, 34.0, fw - 46.0), field[1], fw - 46.0, 32.0], &query, &placeholder, Some(&mut caret), 13.0);
+            // Category chips (the selected one in the ink, the others on the card), wrapping to a second row when the
+            // language's names do not fit; the last chip lists the dock's own widgets in order.
             let shown: Vec<usize> = (0..items.len()).filter(|i| !disabled.contains(&items[*i].widget)).collect();
-            let area = [sb[0] + 6.0, field[1] + 32.0 + 12.0, sb[2] - 12.0, sb[3] - 84.0];
             // Categories whose widgets are all turned off in Settings › Modules are left out.
             let tabs: Vec<Option<&'static str>> = std::iter::once(None)
                 .chain(CATEGORIES.iter().filter(|c| CATALOG.iter().any(|d| d.category == **c && !disabled.iter().any(|x| x == d.id))).map(|c| Some(*c)))
@@ -316,67 +317,42 @@ impl Picker {
                 cat = None;
             }
             let in_dock = ui_fill(lang, "picker.inDock", &[("count", &shown.len().to_string())]);
-            ui.clipped(area, |ui| {
-                let mut y = area[1];
-                for (k, c) in tabs.iter().map(Some).chain([None]).enumerate() {
-                    if c.is_none() {
-                        y += 10.0;
-                    }
-                    let row = [area[0], y, area[2], 32.0];
-                    let on = match c {
-                        Some(c) => !dock_view && *c == cat,
-                        None => dock_view,
-                    };
-                    if on {
-                        ui.quad(Quad::new(row[0], row[1], row[2], row[3], t.accent).radius(8.0));
-                    } else if ui.hovered(row) {
-                        ui.quad(Quad::new(row[0], row[1], row[2], row[3], t.card_hover).radius(8.0));
-                    }
-                    let tile = [ui.at(row, 6.0, 22.0), y + 5.0, 22.0, 22.0];
-                    // The picture once loaded; the glyph tile before that, and for categories without one.
-                    if !cat_icon(c.copied()).is_some_and(|key| ui.loaded_icon(key, tile)) {
-                        let (tint, g) = match c {
-                            Some(c) => cat_tile(*c),
-                            None => (rgb(0x2C, 0x2C, 0x2E), glyph::LIST),
-                        };
-                        ui.quad(Quad::new(tile[0], tile[1], tile[2], tile[3], tint).radius(6.0).border(1.0, [1.0, 1.0, 1.0, 0.12]));
-                        ui.glyph(g, 12.0, tile[0] + 11.0, y + 16.0, [1.0; 4]);
-                    }
-                    let label = match c {
-                        Some(c) => category(lang, c.unwrap_or("All")),
-                        None => in_dock.as_str(),
-                    };
-                    let lw = row[2] - 44.0;
-                    ui.label(label, 12.5, if on { 600 } else { 500 }, ui.at(row, 36.0, lw), lw, y + 16.0, Align::Start, if on { crate::ui::theme::ink_on(t.accent) } else { t.text });
-                    if ui.clicked(row) {
-                        match c {
-                            Some(c) => {
-                                cat = *c;
-                                dock_view = false;
-                            }
-                            None => dock_view = true,
-                        }
-                    }
-                    let _ = k;
-                    y += 34.0;
+            let (mut cx0, mut cy0) = (0.0, hy + 16.0 + 12.0);
+            for c in tabs.iter().map(Some).chain([None]) {
+                let label = match c {
+                    Some(c) => category(lang, c.unwrap_or("All")),
+                    None => in_dock.as_str(),
+                };
+                let w = ui.measure(label, 12.0, 400) + 24.0;
+                if cx0 > 0.0 && cx0 + w > iw {
+                    (cx0, cy0) = (0.0, cy0 + 26.0 + 6.0);
                 }
-            });
+                let chip = [ui.at(inner, cx0, w), cy0, w, 26.0];
+                let on = match c {
+                    Some(c) => !dock_view && *c == cat,
+                    None => dock_view,
+                };
+                let bg = if on { t.text } else if ui.hovered(chip) { t.card_hover } else { t.card };
+                ui.quad(Quad::new(chip[0], chip[1], w, 26.0, bg).radius(13.0));
+                ui.label(label, 12.0, 400, chip[0], w, cy0 + 13.0, Align::Center, if on { crate::ui::theme::ink_on(t.text) } else { t.text });
+                if ui.clicked(chip) {
+                    match c {
+                        Some(c) => {
+                            cat = *c;
+                            dock_view = false;
+                        }
+                        None => dock_view = true,
+                    }
+                }
+                cx0 += w + 6.0;
+            }
             // A search always looks in the catalog.
             if !query.trim().is_empty() {
                 dock_view = false;
             }
-
-            // The pane: large title, count, close.
-            let px = SIDE + 24.0;
-            let pw = r[2] - px - EDGE;
-            let pane = [ui.at(r, px, pw), r[1], pw, r[3]];
-            let heading = if dock_view { in_dock.clone() } else { category(lang, cat.unwrap_or("All")).to_string() };
-            ui.label(&heading, 22.0, 700, ui.at(pane, 0.0, pw - 44.0), pw - 44.0, r[1] + 38.0, Align::Start, t.text);
-            let close_r = [ui.at(r, r[2] - EDGE - 30.0, 30.0), r[1] + 23.0, 30.0, 30.0];
-            if ui.icon_button(close_r, glyph::CLOSE, 12.0, t.muted, None) {
-                close = true;
-            }
-            let top = r[1] + 70.0;
+            let pw = iw;
+            let pane = inner;
+            let top = cy0 + 26.0 + 12.0;
             let bottom = r[1] + r[3] - EDGE;
 
             if dock_view {
@@ -450,7 +426,7 @@ impl Picker {
                     // The live preview: a slice of the dock with the real tile in it (inner radius = card − padding).
                     let dw = cw - 2.0 * pad;
                     let band = [ui.at(card, pad, dw), y + pad, dw, dsize.height + 12.0];
-                    ui.quad(Quad::new(band[0], band[1], dw, band[3], t.card_hover).radius(CARD_R - pad + 4.0));
+                    ui.quad(Quad::new(band[0], band[1], dw, band[3], [0.0, 0.0, 0.0, 0.18]).radius(CARD_R - pad + 4.0));
                     if !previews.contains_key(d.id) {
                         if let Some(w) = crate::widgets::make(d.id) {
                             previews.insert(d.id, w);
@@ -557,41 +533,6 @@ fn rgb(r: u8, g: u8, b: u8) -> Rgba {
     [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, 1.0]
 }
 
-/// The sidebar icons (`assets/picker/<id>.png`, cut from the user's render by scripts/gen_settings_icons.py), by
-/// icon-array key. Revenue and Developer have no picture yet: they keep their `cat_tile`.
-const ICONS: [(&str, &[u8]); 9] = [
-    ("picker:all", include_bytes!("../assets/picker/all.png")),
-    ("picker:apps", include_bytes!("../assets/picker/apps.png")),
-    ("picker:ai", include_bytes!("../assets/picker/ai.png")),
-    ("picker:media", include_bytes!("../assets/picker/media.png")),
-    ("picker:productivity", include_bytes!("../assets/picker/productivity.png")),
-    ("picker:social", include_bytes!("../assets/picker/social.png")),
-    ("picker:system", include_bytes!("../assets/picker/system.png")),
-    ("picker:utilities", include_bytes!("../assets/picker/utilities.png")),
-    ("picker:dock", include_bytes!("../assets/picker/dock.png")),
-];
-
-/// The PNG behind a `picker:<id>` icon key (decoded on the icon thread).
-pub fn icon_png(key: &str) -> Option<&'static [u8]> {
-    ICONS.iter().find(|i| i.0 == key).map(|i| i.1)
-}
-
-/// A sidebar row's picture: Some(category) (None = All), or None for « n in dock ».
-fn cat_icon(row: Option<Option<&str>>) -> Option<&'static str> {
-    Some(match row {
-        None => "picker:dock",
-        Some(None) => "picker:all",
-        Some(Some("Apps")) => "picker:apps",
-        Some(Some("AI")) => "picker:ai",
-        Some(Some("Media")) => "picker:media",
-        Some(Some("Productivity")) => "picker:productivity",
-        Some(Some("Social")) => "picker:social",
-        Some(Some("System")) => "picker:system",
-        Some(Some("Utilities")) => "picker:utilities",
-        _ => return None,
-    })
-}
-
 /// A category's icon tile (System Settings style: white glyph on a coloured rounded square); None = All.
 fn cat_tile(c: Option<&str>) -> (Rgba, char) {
     match c {
@@ -636,11 +577,6 @@ mod tests {
             assert!(d.sizes.contains(&default_span(d)), "{} default size not offered", d.id);
         }
         assert_eq!(crate::widgets::KNOWN.len(), CATALOG.len());
-        // Every sidebar picture key has its PNG; only Revenue and Developer fall back to a glyph tile.
-        let rows = [None, Some(None)].into_iter().chain(CATEGORIES.iter().map(|c| Some(Some(*c))));
-        let pictured: Vec<_> = rows.filter_map(cat_icon).collect();
-        assert_eq!(pictured.len(), ICONS.len());
-        assert!(pictured.iter().all(|k| icon_png(k).is_some()));
     }
 
     #[test]

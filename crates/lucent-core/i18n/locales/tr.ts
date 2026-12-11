@@ -343,6 +343,7 @@ export const tr: Dictionary = {
   "widget.launcher.name": "Oyunlar",
   "widget.launcher.desc": "Oyun sayfanızı tek tıkla açar",
   "devices.none": "Cihaz pili yok",
+  "devices.charging": "Şarj oluyor",
   "widget.storage.name": "Boş alan",
   "widget.storage.desc": "Sistem sürücüsündeki boş alan",
   "widget.keyboard.name": "Klavye düzeni",

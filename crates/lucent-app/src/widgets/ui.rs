@@ -9,7 +9,6 @@ use lucent_render::{Quad, Rgba};
 use super::caret::{self, Caret};
 use super::{Act, Cx};
 use crate::dock::{Button, Measure};
-use crate::ui::menu;
 use crate::ui::paint::{Align, Painter};
 use crate::ui::theme::{Theme, rgba, with_alpha};
 
@@ -238,14 +237,14 @@ pub fn inside(r: [f32; 4], p: (f32, f32)) -> bool {
 }
 
 /// Quads `flyout_card` draws (shadow, body, sheen).
-pub fn flyout_card(p: &mut Painter, t: &Theme, r: [f32; 4], a: f32) {
+pub fn flyout_card(p: &mut Painter, t: &Theme, r: [f32; 4], a: f32, radius: f32) {
     let [x, y, w, h] = r;
-    p.quad(Quad::new(x, y + 6.0, w, h, [0.0, 0.0, 0.0, t.shadow.max(0.12)]).radius(menu::RADIUS).soft(12.0).opacity(a));
+    p.quad(Quad::new(x, y + 6.0, w, h, [0.0, 0.0, 0.0, t.shadow.max(0.12)]).radius(radius).soft(12.0).opacity(a));
     let fill = [t.menu[0], t.menu[1], t.menu[2], t.menu[3].max(0.94)];
-    p.quad(Quad::new(x, y, w, h, fill).radius(menu::RADIUS).border(1.0, t.border).opacity(a));
+    p.quad(Quad::new(x, y, w, h, fill).radius(radius).border(1.0, t.border).opacity(a));
     if t.sheen[0] > 0.0 {
         let white = |v: f32| [1.0, 1.0, 1.0, v];
-        p.quad(Quad::new(x, y, w, h, [1.0; 4]).radius(menu::RADIUS).ramp(0.0, [0.0, t.sheen[2], 1.0], [white(t.sheen[0]), white(t.sheen[1]), white(0.0)]).opacity(a));
+        p.quad(Quad::new(x, y, w, h, [1.0; 4]).radius(radius).ramp(0.0, [0.0, t.sheen[2], 1.0], [white(t.sheen[0]), white(t.sheen[1]), white(0.0)]).opacity(a));
     }
 }
 

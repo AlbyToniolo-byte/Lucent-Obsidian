@@ -7,8 +7,8 @@
 pub const ICON_SIZE: u32 = 64;
 /// Mip levels of an icon layer: 64 .. 1.
 pub const ICON_MIPS: u32 = 7;
-/// Layers in the icon array (the dock's icon cache never holds more).
-pub const ICON_LAYERS: u32 = 64;
+/// Layers in the icon array (the dock's icon cache never holds more): app icons plus the widgets' Lucide glyphs.
+pub const ICON_LAYERS: u32 = 128;
 /// Widget pictures (album art, the image frame): square layers with a full mip chain.
 pub const PICTURE_SIZE: u32 = 256;
 pub const PICTURE_MIPS: u32 = 9;

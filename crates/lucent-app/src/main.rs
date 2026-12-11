@@ -971,12 +971,36 @@ fn copy_look(to: &mut Settings, from: &Settings) {
     to.dock_radius = from.dock_radius;
     to.glass_refraction = from.glass_refraction;
     to.start_button_width = from.start_button_width;
+    to.start_button_round = from.start_button_round;
     to.start_slot = from.start_slot;
     to.apps_max = from.apps_max;
     to.apps_scope = from.apps_scope.clone();
     to.position = from.position.clone();
     to.size = from.size.clone();
     to.dock_offset = from.dock_offset;
+}
+
+/// « All bars »: a screen's own look takes the settings that just changed and keeps its other ones.
+fn follow_look(own: &mut Settings, old: &Settings, new: &Settings) {
+    use serde_json::{Value, to_value};
+    let (Ok(Value::Object(mut mine)), Ok(Value::Object(old)), Ok(Value::Object(new))) = (to_value(&*own), to_value(old), to_value(new)) else { return };
+    mine.extend(new.into_iter().filter(|(k, v)| old.get(k) != Some(v)));
+    if let Ok(s) = serde_json::from_value(Value::Object(mine)) {
+        *own = s;
+    }
+}
+
+/// « All bars »: a screen's own widgets take what was just added, removed or resized and keep their own order.
+fn follow_layout(own: &mut Vec<widgets::Item>, old: &[widgets::Item], new: &[widgets::Item]) {
+    let find = |l: &[widgets::Item], id: &str| l.iter().find(|it| it.instance == id).cloned();
+    own.retain(|o| find(old, &o.instance).is_none() || find(new, &o.instance).is_some());
+    for it in new.iter().filter(|it| find(old, &it.instance).as_ref() != Some(*it)) {
+        match own.iter_mut().find(|o| o.instance == it.instance) {
+            Some(o) => *o = it.clone(),
+            None if find(old, &it.instance).is_none() => own.push(it.clone()),
+            None => {}
+        }
+    }
 }
 
 /// A bar's body: the shared one, unless its own look asks for a flat one (live glass needs the shared capture).
@@ -1030,9 +1054,10 @@ impl App {
             self.set_start_list(snap.start_list);
         }
         if snap.layout != self.layout {
+            self.edit_bar = 0;
             self.apply_layout(&snap.layout);
         }
-        self.apply_settings(event_loop, snap.settings, true);
+        self.apply_for(event_loop, 0, snap.settings);
         self.undoing = false;
     }
 
@@ -1190,13 +1215,14 @@ impl App {
     /// Settings changed for bar `n` (0 = all bars): that screen keeps its own look, everything else is the app's.
     fn apply_for(&mut self, event_loop: &ActiveEventLoop, n: usize, s: Settings) {
         let s = match n {
-            0 => s,
+            0 => {
+                self.all_looks_follow(&s);
+                s
+            }
             n => {
                 if let Some(name) = self.bars.get(n - 1).and_then(|b| b.monitor.name()) {
                     self.screen_settings.insert(name, s.clone());
-                    if let Ok(j) = serde_json::to_string(&self.screen_settings) {
-                        let _ = self.host.db().kv_set("screen_settings", &j);
-                    }
+                    self.save_screen_settings();
                 }
                 let mut g = s;
                 copy_look(&mut g, &self.settings);
@@ -1204,6 +1230,23 @@ impl App {
             }
         };
         self.apply_settings(event_loop, s, true);
+    }
+
+    fn save_screen_settings(&self) {
+        if let Ok(j) = serde_json::to_string(&self.screen_settings) {
+            let _ = self.host.db().kv_set("screen_settings", &j);
+        }
+    }
+
+    /// Before `new` replaces the shared settings: the screens with their own look take what changes.
+    fn all_looks_follow(&mut self, new: &Settings) {
+        if !self.settings.bars_per_screen || self.screen_settings.is_empty() {
+            return;
+        }
+        for own in self.screen_settings.values_mut() {
+            follow_look(own, &self.settings, new);
+        }
+        self.save_screen_settings();
     }
 
     /// The settings of the bar on `monitor`: the app's, with that screen's own look when bars differ per screen.
@@ -1510,6 +1553,8 @@ impl App {
             bar.peek = bar.full;
             bar.show();
             bar.sync_hit(0, &self.watch);
+            // Else it still believes the bar slid away, and never hides it again.
+            self.watch.update(0, |d| d.revealed = true);
             bar.redraw();
             return;
         }
@@ -1788,6 +1833,13 @@ impl App {
                 }
                 bar.redraw();
             }
+            watch::Event::ReleaseHolds(i) => {
+                let Some(bar) = self.bars.get_mut(i) else { return };
+                lucent_core::win32::exit_log(&format!("lucent-obsidian: dock {i} was held open, released"));
+                bar.dock.dismiss();
+                bar.sync_hit(i, &self.watch);
+                bar.redraw();
+            }
             watch::Event::Monitors => {
                 if let Err(e) = self.sync_bars(event_loop) {
                     self.error = Some(e);
@@ -1858,7 +1910,7 @@ impl App {
 
     /// The docks, auto-hide and fullscreen rules for the watcher.
     fn sync_watch(&self) {
-        let docks = self.bars.iter().map(|b| watch::Dock { monitor: b.monitor_rect, window: b.window_rect, rects: Vec::new(), scale: b.scale, hold: false, hwnd: b.hwnd.0 as isize, edge: Some(DockEdge::parse(&b.dock.settings.position)) }).collect();
+        let docks = self.bars.iter().map(|b| watch::Dock { monitor: b.monitor_rect, window: b.window_rect, rects: Vec::new(), scale: b.scale, hold: false, revealed: false, hwnd: b.hwnd.0 as isize, edge: Some(DockEdge::parse(&b.dock.settings.position)) }).collect();
         let s = &self.settings;
         // Kept on the other screens, the covered one's bar is still a rest at the edge away.
         let keep_others = s.keep_other_screens && s.dock_all_monitors;
@@ -2510,6 +2562,10 @@ impl App {
                     }
                 }
                 self.sync_watch();
+                // The watcher never hides a dock whose place it does not know.
+                for (i, bar) in self.bars.iter_mut().enumerate() {
+                    bar.sync_hit(i, &self.watch);
+                }
             }
             self.sync_bands();
         }
@@ -2524,7 +2580,7 @@ impl App {
             genie::set_title_bar_hook(new.macos_window_animation);
         }
         // Only while this run manages the taskbar (`--hide-taskbar`): given back, then taken in the new mode.
-        if new.taskbar_mode != old.taskbar_mode && self.taskbar.is_some() {
+        if new.taskbar_mode != old.taskbar_mode && self.options.hide_taskbar {
             self.taskbar = None;
             self.taskbar = shell::TaskbarGuard::arm(&new.taskbar_mode);
             if let Some(t) = &mut self.taskbar {
@@ -2598,7 +2654,7 @@ impl App {
             self.runner.send(a);
         }
         if let Some(s) = out.changed {
-            self.apply_settings(event_loop, s, true);
+            self.apply_for(event_loop, 0, s);
         }
         if let Some(items) = out.layout {
             self.apply_layout(&items);
@@ -2706,6 +2762,12 @@ impl App {
             eprintln!("lucent-obsidian: layout: {e}");
         }
         if key == "layout" {
+            for k in self.bars.iter().filter_map(|b| self.layout_key(&b.monitor)) {
+                let Some(j) = self.host.db().kv_get(&k) else { continue };
+                let mut own = widgets::layout(Some(&j), &[]);
+                follow_layout(&mut own, &stored, items);
+                let _ = self.host.db().kv_set(&k, &widgets::layout_json(&own));
+            }
             self.layout = widgets::layout(Some(&json), &self.settings.disabled_modules);
         }
         let layouts: Vec<Vec<widgets::Item>> = self.bars.iter().map(|b| self.layout_of(&b.monitor)).collect();
@@ -3051,6 +3113,7 @@ impl ApplicationHandler<UserEvent> for App {
                     s.show_lyrics = w.show_lyrics;
                     s.app_icons = w.app_icons;
                     s.game_mode = w.game_mode;
+                    self.all_looks_follow(&s);
                     self.apply_settings(event_loop, s, false);
                 }
             }
@@ -3068,15 +3131,11 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Data(topic, _) if topic == "open:games" => self.open_settings(event_loop, Some(settings::Tab::Gaming)),
             UserEvent::Data(topic, v) if topic == "game:boosted" => {
                 self.boosted_at = Some(Instant::now());
-                // Straight to the cards: `toast` holds back behind a fullscreen app, and that is the game.
-                if let Some(anchor) = self.toast_anchor().filter(|_| !self.settings.do_not_disturb) {
+                // Never over the game: a new topmost window throws an exclusive fullscreen game back to the desktop.
+                if self.gaming.is_none() {
                     let size = widgets::format::gb(self.lang, v.as_f64().unwrap_or(0.0) / (1u64 << 30) as f64);
                     let (title, line) = (lucent_core::i18n::bi(self.lang, "Mode gaming optimisé", "Gaming mode optimized"), lucent_core::i18n::bi(self.lang, "Mémoire libérée : {size}", "Memory freed: {size}").replace("{size}", &size));
-                    let exclude = self.panels_excluded();
-                    let t = toast::Toast::new("game-boost", "success", title, Some(line));
-                    if let Err(e) = self.toasts.push(event_loop, &mut self.gpus, t, anchor, self.lang, exclude) {
-                        eprintln!("lucent-obsidian: toast: {e}");
-                    }
+                    self.toast(event_loop, toast::Toast::new("game-boost", "success", title, Some(line)));
                 }
             }
             UserEvent::Data(topic, _) if topic == "shelf:dragged" => {
@@ -3850,6 +3909,26 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn all_bars_changes_reach_a_screen_with_its_own_look() {
+        let old = Settings::default();
+        let mut own = Settings { theme: "black".into(), dock_offset: 7.0, ..old.clone() };
+        let new = Settings { size: "large".into(), dock_offset: 20.0, ..old.clone() };
+        assert_ne!(old.size, new.size);
+        follow_look(&mut own, &old, &new);
+        assert_eq!((own.size.as_str(), own.dock_offset), ("large", 20.0), "what changed for all bars");
+        assert_eq!(own.theme, "black", "its own theme stays");
+    }
+
+    #[test]
+    fn all_bars_widgets_reach_a_screen_with_its_own_layout() {
+        let full = widgets::layout(None, &[]);
+        let (a, b, c) = (full[0].clone(), full[1].clone(), full[2].clone());
+        let mut own = vec![b.clone(), a.clone()];
+        follow_layout(&mut own, &[a.clone(), b.clone()], &[a.clone(), c.clone()]);
+        assert_eq!(own, vec![a, c], "b removed, c added");
+    }
 
     #[test]
     fn luminance_reads_the_pill_area_only() {

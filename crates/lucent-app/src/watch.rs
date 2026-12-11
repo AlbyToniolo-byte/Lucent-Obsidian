@@ -8,7 +8,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::time::{Duration, Instant};
 
 use lucent_core::win32::dock::{
-    AUTO_HIDE_IDLE_POLL, AUTO_HIDE_MARGIN, AUTO_HIDE_POLL, AutoHide, AutoHideEffect, AutoHideSample, DockEdge, EdgeDwell, ForegroundInfo, SHELL_CLASSES, at_reveal_edge,
+    AUTO_HIDE_IDLE_POLL, AUTO_HIDE_MARGIN, AUTO_HIDE_POLL, AutoHide, AutoHideEffect, AutoHideSample, DockEdge, EdgeDwell, ForegroundInfo, SHELL_CLASSES, StaleHold, at_reveal_edge,
     d3d_fullscreen, foreground_info, in_edge_gap, near_any, should_hide_for,
 };
 use parking_lot::Mutex;
@@ -33,6 +33,8 @@ pub enum Event {
     /// Dock `index` is behind a fullscreen app on its monitor (true) or not any more.
     Fullscreen(usize, bool),
     AutoHide(usize, AutoHideEffect),
+    /// Whatever keeps dock `index` open was left behind (`StaleHold`): close it.
+    ReleaseHolds(usize),
     /// Monitors were added, removed or moved.
     Monitors,
     /// Every 500 ms (taskbar re-hide).
@@ -53,6 +55,8 @@ pub struct Dock {
     pub scale: f64,
     /// Something open keeps it on screen.
     pub hold: bool,
+    /// The event loop showed it itself (Win key): the watcher's auto-hide starts again from « shown ».
+    pub revealed: bool,
     /// The dock window (kept above Windows' auto-hide taskbar).
     pub hwnd: isize,
     /// Its own edge when it differs per screen; `None` = the shared one.
@@ -133,6 +137,7 @@ struct PerDock {
     /// Shown over a fullscreen app by the edge (`fullscreen_reveal`).
     peek: bool,
     dwell: EdgeDwell,
+    stale: StaleHold,
 }
 
 /// « Seulement sur le bureau » (Lucent 2.1.5 `desktop_in_front`): the desktop, a shell surface (Start, Alt+Tab, the
@@ -169,10 +174,15 @@ fn run<E: From<Event> + std::fmt::Debug>(state: Arc<Mutex<State>>, poke: Receive
     let mut was_gaming = false;
     loop {
         let (docks, auto_hide, hide_full, edge, desktop_only, reveal, game_mode, keep_others) = {
-            let s = state.lock();
+            let mut s = state.lock();
             if s.generation != generation {
                 generation = s.generation;
-                per = s.docks.iter().map(|_| PerDock { full: false, cover: 0, maximized: false, auto: AutoHide::default(), peek: false, dwell: EdgeDwell::default() }).collect();
+                per = s.docks.iter().map(|_| PerDock { full: false, cover: 0, maximized: false, auto: AutoHide::default(), peek: false, dwell: EdgeDwell::default(), stale: StaleHold::default() }).collect();
+            }
+            for (d, st) in s.docks.iter_mut().zip(per.iter_mut()) {
+                if std::mem::take(&mut d.revealed) {
+                    st.auto = AutoHide::default();
+                }
             }
             (s.docks.clone(), s.auto_hide, s.hide_on_fullscreen, s.edge.unwrap_or(DockEdge::Bottom), s.desktop_only, s.fullscreen_reveal, s.game_mode, s.keep_others)
         };
@@ -249,6 +259,12 @@ fn run<E: From<Event> + std::fmt::Debug>(state: Arc<Mutex<State>>, poke: Receive
             }
             // Edge hover never reveals over a fullscreen app (aim flicks).
             let hides = auto_hide || app_in_front;
+            // A menu, card or drag left open with the pointer away, no button down and another app in front.
+            let margin = (AUTO_HIDE_MARGIN * d.scale).round() as i32;
+            let left_open = (hides || full) && d.hold && !genie && !buttons_down() && fg.as_ref().is_none_or(|f| !f.own_process) && cursor.is_some_and(|c| !near_any(c, &d.rects, margin));
+            if st.stale.step(left_open, now) && !send(Event::ReleaseHolds(i)) {
+                return;
+            }
             if full || !hides {
                 if !hides && st.auto.is_hidden() {
                     st.auto = AutoHide::default();
@@ -259,7 +275,6 @@ fn run<E: From<Event> + std::fmt::Debug>(state: Arc<Mutex<State>>, poke: Receive
                 continue;
             }
             let Some(c) = cursor else { continue };
-            let margin = (AUTO_HIDE_MARGIN * d.scale).round() as i32;
             let sample = AutoHideSample {
                 away: !d.rects.is_empty() && !near_any(c, &d.rects, margin) && !in_edge_gap(c, &d.rects, d.monitor, d.edge.unwrap_or(edge)),
                 at_edge: at_reveal_edge(c, d.monitor, (d.window.left, d.window.right), d.edge.unwrap_or(edge)),

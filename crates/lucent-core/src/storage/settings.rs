@@ -306,6 +306,8 @@ pub struct Settings {
     pub start_button_image_path: Option<String>,
     /// Start button width in square tiles (1 .. 4), set by dragging its edge.
     pub start_button_width: f64,
+    /// Fully round ends: a circle one tile wide, an oval when wider. Off = the app-icon square.
+    pub start_button_round: bool,
     /// Where the Start button sits: the number of bar entries (apps group, widgets) before it; 0 = first.
     pub start_slot: u32,
     /// Each screen's bar has its own look (Settings › Appearance, « Bar on screen N »); off = one look everywhere.
@@ -396,6 +398,7 @@ impl Default for Settings {
             time_format: "auto".into(),
             start_button_image_path: None,
             start_button_width: 1.0,
+            start_button_round: false,
             start_slot: 0,
             bars_per_screen: false,
             custom_css: String::new(),

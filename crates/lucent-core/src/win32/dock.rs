@@ -439,6 +439,21 @@ impl StaleHold {
 }
 
 #[cfg(test)]
+mod stale_tests {
+    use super::*;
+
+    #[test]
+    fn a_hold_left_behind_is_released_after_ten_seconds_and_not_before() {
+        let (mut s, t) = (StaleHold::default(), Instant::now());
+        assert!(!s.step(true, t));
+        assert!(!s.step(true, t + Duration::from_secs(9)));
+        assert!(!s.step(false, t + Duration::from_millis(9500)), "the pointer came back: the count starts over");
+        assert!(!s.step(true, t + Duration::from_secs(11)));
+        assert!(s.step(true, t + Duration::from_secs(21)));
+    }
+}
+
+#[cfg(test)]
 mod game_tests {
     #[test]
     fn games_are_told_from_their_launchers() {

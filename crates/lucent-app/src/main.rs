@@ -3691,6 +3691,8 @@ fn main() {
         return;
     }
     lucent_core::diagnostics::mark_start();
+    // Learn which variables Windows has now, so a later launch can tell one deleted since then.
+    std::thread::spawn(lucent_core::win32::fresh_env::refresh);
     // `--quit` (the installer, before it replaces the exe): close the running copy gracefully, taskbar first.
     if std::env::args().any(|a| a == shell::QUIT_FLAG) {
         std::process::exit(if shell::quit_running(std::time::Duration::from_secs(10)) { 0 } else { 1 });

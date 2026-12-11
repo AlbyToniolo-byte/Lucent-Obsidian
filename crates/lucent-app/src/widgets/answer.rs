@@ -124,27 +124,32 @@ impl Calc<'_> {
         Some(v)
     }
     fn product(&mut self) -> Option<f64> {
-        let mut v = self.power()?;
+        let mut v = self.unary()?;
         while let Some(op @ (b'*' | b'/')) = self.peek() {
             self.i += 1;
-            let r = self.power()?;
+            let r = self.unary()?;
             v = if op == b'*' { v * r } else { v / r };
         }
         Some(v)
     }
-    fn power(&mut self) -> Option<f64> {
-        let base = self.unary()?;
-        if self.peek() == Some(b'^') {
-            self.i += 1;
-            return Some(base.powf(self.power()?));
-        }
-        Some(base)
-    }
+    /// A leading sign binds looser than ^ (-3^2 = -9, as on paper and in other calculators).
     fn unary(&mut self) -> Option<f64> {
         if self.peek() == Some(b'-') {
             self.i += 1;
             return Some(-self.unary()?);
         }
+        self.power()
+    }
+    /// Right-associative; the exponent may carry its own sign (2^-2).
+    fn power(&mut self) -> Option<f64> {
+        let base = self.percent()?;
+        if self.peek() == Some(b'^') {
+            self.i += 1;
+            return Some(base.powf(self.unary()?));
+        }
+        Some(base)
+    }
+    fn percent(&mut self) -> Option<f64> {
         let mut v = self.atom()?;
         // « 15% » = 0.15.
         while self.peek() == Some(b'%') {
@@ -578,6 +583,10 @@ mod tests {
     #[test]
     fn maths_and_conversions() {
         assert_eq!(calc("12*8.5"), Some(102.0));
+        assert_eq!(calc("-3^2"), Some(-9.0));
+        assert_eq!(calc("2^-2"), Some(0.25));
+        assert_eq!(calc("2^3^2"), Some(512.0));
+        assert_eq!(calc("(-3)^2"), Some(9.0));
         assert_eq!(calc("2^3^2"), Some(512.0));
         assert_eq!(calc("(1+2)*-3"), Some(-9.0));
         assert_eq!(calc("200*15%"), Some(30.0));

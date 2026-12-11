@@ -33,12 +33,11 @@ use crate::widgets::{Act, Data, Item, Need};
 
 const W: f32 = 1000.0;
 const H: f32 = 680.0;
-const RADIUS: f32 = 26.0;
+const RADIUS: f32 = 20.0;
 const EDGE: f32 = 18.0;
 const SIDE: f32 = 232.0;
-/// Padding inside a section card.
-const INSET: f32 = 16.0;
-const CARD_R: f32 = 16.0;
+/// A row's inset from its section's edge (no card around the rows: they line up with the section title).
+const INSET: f32 = 4.0;
 const PILL_H: f32 = 28.0;
 /// A slider's dial: arc, value, − / +.
 const DIAL_H: f32 = 170.0;
@@ -85,52 +84,27 @@ const NAV: [(&str, &[Tab]); 5] = [
     ("settings.group.system", &[Tab::Automations, Tab::Advanced, Tab::About]),
 ];
 
-/// The tab's icon (`assets/settings/<tab>.png`, cut from the user's render by scripts/gen_settings_icons.py), by
-/// its icon-array key.
-const NAV_ICONS: [(Tab, &str, &[u8]); 12] = [
-    (Tab::General, "settings:general", include_bytes!("../assets/settings/general.png")),
-    (Tab::Appearance, "settings:appearance", include_bytes!("../assets/settings/appearance.png")),
-    (Tab::Music, "settings:music", include_bytes!("../assets/settings/music.png")),
-    (Tab::Gaming, "settings:gaming", include_bytes!("../assets/settings/gaming.png")),
-    (Tab::Widgets, "settings:widgets", include_bytes!("../assets/settings/widgets.png")),
-    (Tab::Modules, "settings:modules", include_bytes!("../assets/settings/modules.png")),
-    (Tab::Calendar, "settings:calendar", include_bytes!("../assets/settings/calendar.png")),
-    (Tab::Accounts, "settings:accounts", include_bytes!("../assets/settings/accounts.png")),
-    (Tab::Integrations, "settings:integrations", include_bytes!("../assets/settings/integrations.png")),
-    (Tab::Automations, "settings:automations", include_bytes!("../assets/settings/automations.png")),
-    (Tab::Advanced, "settings:advanced", include_bytes!("../assets/settings/advanced.png")),
-    (Tab::About, "settings:about", include_bytes!("../assets/settings/about.png")),
-];
-
-fn nav_key(tab: Tab) -> &'static str {
-    NAV_ICONS.iter().find(|i| i.0 == tab).map_or("", |i| i.1)
-}
-
-/// The PNG behind a `settings:<tab>` icon key (decoded on the icon thread).
-pub fn nav_png(key: &str) -> Option<&'static [u8]> {
-    if key == DISCORD_ICON {
-        return Some(include_bytes!("../assets/settings/discord.png"));
+/// The tab's plain Lucide icon (SettingsModal `NAV`), by `ui::lucide` name.
+fn nav_icon(tab: Tab) -> &'static str {
+    match tab {
+        Tab::General => "settings-2",
+        Tab::Appearance => "palette",
+        Tab::Music => "music",
+        Tab::Gaming => "gamepad-2",
+        Tab::Widgets => "layout-grid",
+        Tab::Modules => "puzzle",
+        Tab::Calendar => "calendar-days",
+        Tab::Accounts => "key-round",
+        Tab::Integrations => "plug",
+        Tab::Automations => "zap",
+        Tab::Advanced => "sliders-horizontal",
+        Tab::About => "info",
     }
-    NAV_ICONS.iter().find(|i| i.1 == key).map(|i| i.2)
 }
 
-/// The colour of the tab's icon tile, drawn for the frame its picture takes to load.
-fn nav_tint(tab: Tab) -> [f32; 4] {
-    let (r, g, b) = match tab {
-        Tab::General => (0x8E, 0x8E, 0x93),
-        Tab::Appearance => (0x2C, 0x2C, 0x2E),
-        Tab::Music => (0xFA, 0x2D, 0x48),
-        Tab::Gaming => (0x30, 0xB4, 0x50),
-        Tab::Widgets => (0x0A, 0x84, 0xFF),
-        Tab::Modules => (0xAF, 0x52, 0xDE),
-        Tab::Calendar => (0xFF, 0x45, 0x3A),
-        Tab::Accounts => (0xFF, 0x9F, 0x0A),
-        Tab::Integrations => (0x30, 0xB0, 0x50),
-        Tab::Automations => (0xFF, 0x6B, 0x22),
-        Tab::Advanced => (0x63, 0x66, 0x70),
-        Tab::About => (0x5E, 0x9C, 0xF0),
-    };
-    [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, 1.0]
+/// The PNG behind a `settings:<name>` icon key (decoded on the icon thread): only Discord's app icon now.
+pub fn nav_png(key: &str) -> Option<&'static [u8]> {
+    (key == DISCORD_ICON).then_some(include_bytes!("../assets/settings/discord.png").as_slice())
 }
 
 impl Tab {
@@ -1720,12 +1694,12 @@ impl State {
 
     fn sidebar(&mut self, ui: &mut Ui, r: [f32; 4], s: &mut Settings, p: &mut Pending, lang: Lang) {
         let t = ui.t().clone();
-        // Matte see-through column: the window's frosted glass shows, only a faint veil on it; the pane beside it
-        // carries the solid surface (System Settings: tinted sidebar, opaque content).
+        // WinGlass's matte surfaces (index.css `.lgs-side` / `.lgs-main`): a dark 82 % sidebar over the window's frost,
+        // a nearly opaque flat canvas beside it.
         let col = [ui.at(r, 0.0, SIDE), r[1], SIDE, r[3]];
         let pane_col = [ui.at(r, SIDE, r[2] - SIDE), r[1], r[2] - SIDE, r[3]];
-        ui.clipped(col, |ui| ui.quad(Quad::new(r[0], r[1], r[2], r[3], [1.0, 1.0, 1.0, 0.05]).radius(RADIUS)));
-        ui.clipped(pane_col, |ui| ui.quad(Quad::new(r[0], r[1], r[2], r[3], [t.card[0], t.card[1], t.card[2], t.card[3].max(0.82)]).radius(RADIUS)));
+        ui.clipped(col, |ui| ui.quad(Quad::new(r[0], r[1], r[2], r[3], theme::rgba(20, 23, 31, 0.82)).radius(RADIUS)));
+        ui.clipped(pane_col, |ui| ui.quad(Quad::new(r[0], r[1], r[2], r[3], theme::rgba(14, 16, 22, 0.96)).radius(RADIUS)));
         ui.quad(Quad::new(ui.at(r, SIDE - 1.0, 1.0), r[1], 1.0, r[3], t.track));
         let sb = [ui.at(r, 8.0, SIDE - 16.0), r[1] + 8.0, SIDE - 16.0, r[3] - 16.0];
         let pad = 14.0;
@@ -1777,24 +1751,23 @@ impl State {
             ui.clipped(area, |ui| {
                 let mut y = top;
                 for (group, items) in NAV {
-                    ui.label(tr(lang, group), 10.5, 600, ui.at(sb, pad, iw), iw, y + 8.0, Align::Start, t.faint);
+                    ui.label(tr(lang, group), 12.0, 500, ui.at(sb, pad, iw), iw, y + 8.0, Align::Start, t.faint);
                     y += 20.0;
                     for &tab in items.iter() {
                         let row = [area[0], y, area[2], 32.0];
                         self.hot.push(row);
                         let on = tab == self.tab;
+                        // The current page: a quiet fill with an ink bar at the start edge (`.lgs-nav-item`).
                         if on {
-                            ui.quad(Quad::new(row[0], row[1], row[2], row[3], t.accent).radius(8.0));
+                            ui.quad(Quad::new(row[0], row[1], row[2], row[3], with_alpha(t.text, 0.09)).radius(8.0));
+                            ui.quad(Quad::new(ui.at(row, 0.0, 2.0), y + 8.0, 2.0, row[3] - 16.0, t.text).radius(1.0));
                         } else if ui.hovered(row) {
-                            ui.quad(Quad::new(row[0], row[1], row[2], row[3], t.card_hover).radius(8.0));
+                            ui.quad(Quad::new(row[0], row[1], row[2], row[3], with_alpha(t.text, 0.05)).radius(8.0));
                         }
-                        // Icon tile: 22 px, its corners rounded in the picture (≈ radius 6: row 8 - padding 5, concentric).
-                        let tile = [ui.at(row, 6.0, 22.0), y + 5.0, 22.0, 22.0];
-                        if !ui.loaded_icon(nav_key(tab), tile) {
-                            ui.quad(Quad::new(tile[0], tile[1], tile[2], tile[3], nav_tint(tab)).radius(6.0));
-                        }
-                        let lw = row[2] - 44.0;
-                        ui.label(tab_label(lang, tab), 12.5, if on { 600 } else { 500 }, ui.at(row, 36.0, lw), lw, y + 16.0, Align::Start, if on { theme::ink_on(t.accent) } else { t.text });
+                        let ink = if on { t.text } else { t.faint };
+                        ui.loaded_mask(&crate::ui::icons::lucide_key(nav_icon(tab)), [ui.at(row, 12.0, 16.0), y + 8.0, 16.0, 16.0], ink);
+                        let lw = row[2] - 46.0;
+                        ui.label(tab_label(lang, tab), 13.0, if on { 600 } else { 500 }, ui.at(row, 38.0, lw), lw, y + 16.0, Align::Start, if on { t.text } else { t.muted });
                         if ui.clicked(row) {
                             pick = Some(tab);
                         }
@@ -2003,7 +1976,7 @@ impl State {
         let pane = [ui.at(r, off0, pw), r[1], pw, r[3]];
         let hy = r[1] + 36.0;
         let title = tab_label(lang, self.tab);
-        ui.label(title, 20.0, 600, ui.at(pane, 0.0, pw - 48.0), pw - 48.0, hy, Align::Start, t.text);
+        ui.label(title, 24.0, 600, ui.at(pane, 0.0, pw - 48.0), pw - 48.0, hy, Align::Start, t.text);
         let close = [ui.at(pane, pw - 32.0, 32.0), hy - 16.0, 32.0, 32.0];
         self.hot.push(close);
         if ui.icon_button(close, glyph::CLOSE, 13.0, t.muted, None) {
@@ -2073,28 +2046,28 @@ impl State {
             let mut y = area[1] - off;
             for (title, desc, rows) in &blocks {
                 let tx = ui.at(area, 4.0, cw - 8.0);
-                ui.label(title, 14.0, 600, tx, cw - 8.0, y + 16.0, Align::Start, t.text);
+                ui.label(title, 15.0, 600, tx, cw - 8.0, y + 16.0, Align::Start, t.text);
                 for (n, l) in desc.iter().enumerate() {
                     ui.label(l, 12.0, 400, tx, cw - 4.0, y + 36.0 + n as f32 * 16.0, Align::Start, t.muted);
                 }
                 y += head_h(desc);
                 let card_h: f32 = rows.iter().filter(|(_, g)| g.pair != 2).map(|(_, g)| g.h).sum();
                 if card_h > 0.0 {
-                    ui.quad(Quad::new(card_x, y, cw, card_h, t.card).radius(CARD_R));
-                    // Clipped to the visible pane: a card scrolled up must not cover the title bar.
+                    // No card behind the rows (WinGlass draws them on the flat canvas); still their hit area, clipped to the visible pane: a card scrolled up must not cover the title bar.
                     let (top, bottom) = (y.max(area[1]), (y + card_h).min(area[1] + area[3]));
                     if bottom > top {
                         cards.push([card_x, top, cw, bottom - top]);
                     }
                 }
-                for (k, &(i, g)) in rows.iter().enumerate() {
+                for &(i, g) in rows {
                     let half = cw / 2.0;
                     let rect = match g.pair {
                         1 => [ui.at([card_x, y, cw, g.h], 0.0, half), y, half, g.h],
                         2 => [ui.at([card_x, y, cw, g.h], half, half), y, half, g.h],
                         _ => [card_x, y, cw, g.h],
                     };
-                    if k > 0 && g.pair != 2 {
+                    // Every row on a hairline, the first one included (SettingsModal `Row`'s top border).
+                    if g.pair != 2 {
                         ui.hairline(card_x + INSET, y, cw - 2.0 * INSET);
                     }
                     if g.pair == 2 {
@@ -2107,7 +2080,7 @@ impl State {
                         ui.moving = true;
                     }
                     if self.flash.is_some_and(|(f, at)| f == i && at.elapsed() < FLASH) {
-                        ui.quad(Quad::new(rect[0] + 3.0, rect[1] + 3.0, rect[2] - 6.0, rect[3] - 6.0, [0.0; 4]).radius(CARD_R - 3.0).border(1.5, t.accent));
+                        ui.quad(Quad::new(rect[0] + 3.0, rect[1] + 3.0, rect[2] - 6.0, rect[3] - 6.0, [0.0; 4]).radius(8.0).border(1.5, t.accent));
                     }
                     // Rows out of view are still laid out (their sizes), not drawn.
                     if y + g.h >= area[1] && y <= area[1] + area[3] {

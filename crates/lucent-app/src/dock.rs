@@ -1108,23 +1108,15 @@ impl Dock {
         keys.into_iter().filter(|k| self.icons.should_load(k)).collect()
     }
 
-    /// The Start menu's Â« Pinned Â» grid: Lucent's own Start pins once the user chose any (`kv.start_pins`), else the
-    /// dock pins in dock order (as before the choice existed).
+    /// The Start menu's Pinned grid: Lucent's own Start pins (`kv.start_pins`), never the dock's (those are on the
+    /// bar already), as in WinGlass.
     fn publish_start_pins(&mut self) {
-        let pins: Vec<serde_json::Value> = match &self.start_list {
-            Some(list) => list.clone(),
-            None => self.apps.iter().filter_map(|a| a.pinned_path.as_ref().map(|p| serde_json::json!({ "name": a.name, "path": p, "iconKey": a.icon_key }))).collect(),
-        };
+        let pins = self.start_list.clone().unwrap_or_default();
         self.start_pins = pins.iter().filter_map(|p| p.get("path").and_then(|v| v.as_str()).map(str::to_string)).collect();
         self.widgets.data.apply("dock:pins", serde_json::Value::Array(pins));
     }
 
-    /// The Start grid as it is now (to start Lucent's own list from it).
-    pub fn start_pin_values(&self) -> Vec<serde_json::Value> {
-        self.widgets.data.get("dock:pins").as_array().cloned().unwrap_or_default()
-    }
-
-    /// Lucent's own Start pins changed (None: follow the dock pins).
+    /// Lucent's own Start pins changed (None: none chosen yet).
     pub fn set_start_list(&mut self, list: Option<Vec<serde_json::Value>>) {
         self.start_list = list;
         self.publish_start_pins();

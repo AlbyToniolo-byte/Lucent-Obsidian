@@ -37,6 +37,7 @@ mod revenue;
 mod search;
 mod social;
 mod start;
+mod steam;
 mod strip;
 pub mod system;
 mod tray;
@@ -202,7 +203,7 @@ pub const KNOWN: &[(&str, &str)] = &[
     ("apps", "auto"), ("claude", "2x1"), ("chatgpt", "2x1"), ("gemini", "2x1"), ("grok", "2x1"), ("deepseek", "2x1"), ("glm", "2x1"),
     ("media-frame", "auto"), ("media", "2x1"), ("screen-time", "2x1"), ("calendar", "2x1"), ("pomodoro", "2x1"), ("todos", "2x1"),
     ("day-timeline", "3x1"), ("clipboard", "2x1"), ("notes", "1x1"), ("stripe", "3x1"), ("polar", "2x1"), ("dodo", "2x1"),
-    ("datafast", "2x1"), ("gmail", "2x1"), ("x", "1x1"), ("youtube", "1x1"), ("instagram", "1x1"), ("tiktok", "1x1"),
+    ("datafast", "2x1"), ("gmail", "2x1"), ("x", "1x1"), ("youtube", "1x1"), ("instagram", "1x1"), ("tiktok", "1x1"), ("steam", "2x1"),
     ("github", "3x1"), ("leetcode", "2x1"), ("api-counter", "1x1"), ("quick-toggles", "2x1"), ("cpu", "1x1"), ("ram", "1x1"),
     ("mic", "2x1"), ("top-cpu", "2x1"), ("top-ram", "2x1"), ("gpu", "1x1"), ("cpu-temp", "1x1"), ("network", "2x1"),
     ("battery", "1x1"), ("device-battery", "2x1"), ("tapo-strip", "1x1"), ("storage", "1x1"), ("hidden-tray", "auto"), ("usb", "auto"), ("brightness", "1x1"), ("volume", "1x1"),
@@ -362,6 +363,7 @@ pub fn make(id: &str) -> Option<Box<dyn DockWidget>> {
         .or_else(|| workspace::make(id))
         .or_else(|| ai::make(id))
         .or_else(|| social::make(id))
+        .or_else(|| steam::make(id))
         .or_else(|| revenue::make(id))
         .or_else(|| dev::make(id))
         .or_else(|| folder::make(id))
@@ -807,7 +809,7 @@ mod tests {
         // "apps" is the dock's own icon strip (dock.rs), not a widget instance.
         let missing: Vec<&str> = KNOWN.iter().map(|&(id, _)| id).filter(|&id| id != "apps" && make(id).is_none()).collect();
         assert!(missing.is_empty(), "no native widget for {missing:?}");
-        assert_eq!(KNOWN.len(), 60, "the WebView registry has 55 widgets, plus the native folder, device batteries, Gaming Hub, Games and the Tapo strip");
+        assert_eq!(KNOWN.len(), 61, "the WebView registry has 55 widgets, plus the native folder, device batteries, Gaming Hub, Games, Steam friends and the Tapo strip");
     }
 
     #[test]

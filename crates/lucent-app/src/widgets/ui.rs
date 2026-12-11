@@ -87,6 +87,8 @@ pub mod glyph {
     pub const FILTER: char = '\u{E71C}';
     pub const COPY: char = '\u{E8C8}';
     pub const WARNING: char = '\u{E7BA}';
+    pub const STAR: char = '\u{E734}';
+    pub const STAR_FILL: char = '\u{E735}';
 }
 
 /// One key or typed text for the focused widget (search).

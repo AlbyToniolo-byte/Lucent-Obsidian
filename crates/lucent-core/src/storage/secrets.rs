@@ -24,6 +24,8 @@ pub const KNOWN_SECRETS: &[&str] = &[
     "dodo_api_key",
     "datafast_api_key",
     "github_token",
+    "steam_api_key",
+    "steam_id",
     "gmail_oauth_token",
     "gmail_app_password",
     "x_bearer_token",

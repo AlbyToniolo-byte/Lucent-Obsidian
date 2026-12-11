@@ -526,7 +526,7 @@ const AI_ACCOUNTS: [Account; 6] = [
     ("DeepSeek", &[("deepseek_api_key", "account.apiKey")], None),
     ("GLM (Z.ai)", &[("glm_api_key", "account.glm.key")], None),
 ];
-const OTHER_ACCOUNTS: [Account; 10] = [
+const OTHER_ACCOUNTS: [Account; 11] = [
     ("Stripe", &[("stripe_api_key", "account.stripe.key")], None),
     ("Polar", &[("polar_access_token", "account.polar.token")], None),
     ("Dodo Payments", &[("dodo_api_key", "account.apiKey")], None),
@@ -536,6 +536,7 @@ const OTHER_ACCOUNTS: [Account; 10] = [
     ("YouTube", &[("youtube_api_key", "account.youtube.key")], None),
     ("Instagram", &[("instagram_access_token", "account.instagram.token")], None),
     ("GitHub", &[("github_token", "account.github.token")], None),
+    ("Steam", &[("steam_api_key", "account.steam.key"), ("steam_id", "account.steam.id")], None),
     // The LED strip widget (local network): the Tapo account and the strip's address.
     ("Tapo", &[("tapo_email", "account.tapo.email"), ("tapo_password", "account.tapo.password"), ("tapo_ip", "account.tapo.ip")], None),
 ];

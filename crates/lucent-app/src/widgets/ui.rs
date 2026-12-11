@@ -9,7 +9,6 @@ use lucent_render::{Quad, Rgba};
 use super::caret::{self, Caret};
 use super::{Act, Cx};
 use crate::dock::{Button, Measure};
-use crate::ui::menu;
 use crate::ui::paint::{Align, Painter};
 use crate::ui::theme::{Theme, rgba, with_alpha};
 
@@ -237,15 +236,25 @@ pub fn inside(r: [f32; 4], p: (f32, f32)) -> bool {
     p.0 >= r[0] && p.0 < r[0] + r[2] && p.1 >= r[1] && p.1 < r[1] + r[3]
 }
 
-/// Quads `flyout_card` draws (shadow, body, sheen).
-pub fn flyout_card(p: &mut Painter, t: &Theme, r: [f32; 4], a: f32) {
+/// A popup card (WinGlass `.lb-menu`: menus, flyouts, the preview card, toasts): a 0 10px 36px shadow, the menu fill
+/// frosted over the desktop (`Quad::frost`: blurred and saturated behind live glass, opaque elsewhere) with its
+/// hairline, the top sheen, and a 1 px inner top lip of white at 20 %.
+pub fn popup_quads(t: &Theme, r: [f32; 4], radius: f32) -> [Quad; 4] {
     let [x, y, w, h] = r;
-    p.quad(Quad::new(x, y + 6.0, w, h, [0.0, 0.0, 0.0, t.shadow.max(0.12)]).radius(menu::RADIUS).soft(12.0).opacity(a));
-    let fill = [t.menu[0], t.menu[1], t.menu[2], t.menu[3].max(0.94)];
-    p.quad(Quad::new(x, y, w, h, fill).radius(menu::RADIUS).border(1.0, t.border).opacity(a));
-    if t.sheen[0] > 0.0 {
-        let white = |v: f32| [1.0, 1.0, 1.0, v];
-        p.quad(Quad::new(x, y, w, h, [1.0; 4]).radius(menu::RADIUS).ramp(0.0, [0.0, t.sheen[2], 1.0], [white(t.sheen[0]), white(t.sheen[1]), white(0.0)]).opacity(a));
+    let white = |v: f32| [1.0, 1.0, 1.0, v];
+    let lip_to = (radius / h.max(1.0)).clamp(0.02, 0.5);
+    [
+        Quad::new(x, y + 10.0, w, h, [0.0, 0.0, 0.0, t.shadow.max(0.12)]).radius(radius).soft(18.0),
+        Quad::new(x, y, w, h, t.menu).radius(radius).frost().border(1.0, t.border),
+        Quad::new(x, y, w, h, [1.0; 4]).radius(radius).ramp(0.0, [0.0, t.sheen[2], 1.0], [white(t.sheen[0]), white(t.sheen[1]), white(0.0)]),
+        // Inside the hairline, fading out where the corners turn down.
+        Quad::new(x + 1.0, y + 1.0, w - 2.0, h - 2.0, white(0.0)).radius(radius - 1.0).ramp(0.0, [0.0, lip_to, 1.0], [white(0.0); 3]).border_ramp(1.0, [white(0.2), white(0.0), white(0.0)]),
+    ]
+}
+
+pub fn flyout_card(p: &mut Painter, t: &Theme, r: [f32; 4], radius: f32, a: f32) {
+    for q in popup_quads(t, r, radius) {
+        p.quad(q.opacity(a));
     }
 }
 

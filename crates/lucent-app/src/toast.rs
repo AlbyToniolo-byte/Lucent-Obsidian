@@ -26,9 +26,13 @@ use crate::widgets::ui::{AMBER, glyph, inside};
 const MAX_VISIBLE: usize = 3;
 const DEFAULT_MS: u64 = 8000;
 const W: f32 = 360.0;
-const RADIUS: f32 = 20.0;
-/// Card padding; inner radii are `RADIUS - INSET` (concentric).
+const RADIUS: f32 = 18.0;
+/// Card padding.
 const INSET: f32 = 12.0;
+/// The kind icon's tile corners (ToastOverlay.tsx `rounded-[11px]`).
+const ICON_RADIUS: f32 = 11.0;
+/// Capture labels of the toasts' live glass start with this.
+pub const LIVE: &str = "toast-";
 const GAP: f32 = 8.0;
 /// Between the dock's capsule and the nearest card.
 const ABOVE_DOCK: f32 = 12.0;
@@ -279,9 +283,17 @@ impl Toasts {
         self.live.iter().filter_map(|l| l.since.map(|t| t + l.remaining)).min()
     }
 
-    /// Draw the toast whose window asked for it.
-    pub fn draw(&mut self, id: WindowId, style: &Style) -> Frame {
+    /// A new desktop frame behind the toast holding capture `label`.
+    pub fn on_frame(&mut self, label: &str) {
+        if let Some(l) = self.live.iter_mut().find(|l| l.panel.live.as_deref() == Some(label)) {
+            l.panel.on_frame();
+        }
+    }
+
+    /// Draw the toast whose window asked for it; `live`: frosted over a capture of the desktop behind it.
+    pub fn draw(&mut self, id: WindowId, style: &Style, live: bool) -> Frame {
         let Some(l) = self.live.iter_mut().find(|l| l.panel.window.id() == id) else { return Frame::default() };
+        l.panel.set_live(live.then(|| format!("{LIVE}{id:?}")));
         let now = Instant::now();
         let dt = (now - l.last).as_secs_f32().min(0.05);
         l.last = now;
@@ -300,6 +312,9 @@ impl Toasts {
         let spec = l.spec.clone();
         let mut dismiss = false;
         let mut frame = l.panel.draw(style, &self.data, |ui, r| {
+            // The frosted menu card (WinGlass `.lb-menu`) over the whole glass; its shadow would fall outside the window region.
+            let [_, card @ ..] = crate::widgets::ui::popup_quads(ui.t(), r, RADIUS);
+            card.into_iter().for_each(|q| ui.quad(q));
             let (text_c, muted, accent) = (ui.t().text, ui.t().muted, ui.t().accent);
             let rtl = ui.rtl();
             let row = if spec.secondary_label.is_some() { 34.0 } else { 0.0 };
@@ -308,7 +323,7 @@ impl Toasts {
             let (g, color) = kind_mark(spec.kind.as_deref(), accent);
             let icon = [ui.at(r, 14.0, 36.0), r[1] + (body_h - 36.0) / 2.0, 36.0, 36.0];
             let card_c = ui.t().card;
-            ui.quad(Quad::new(icon[0], icon[1], 36.0, 36.0, card_c).radius(RADIUS - INSET));
+            ui.quad(Quad::new(icon[0], icon[1], 36.0, 36.0, card_c).radius(ICON_RADIUS));
             ui.glyph(g, 18.0, icon[0] + 18.0, icon[1] + 18.0, color);
             // Close at the top end.
             let close = [ui.at(r, r[2] - 30.0, 22.0), r[1] + 8.0, 22.0, 22.0];

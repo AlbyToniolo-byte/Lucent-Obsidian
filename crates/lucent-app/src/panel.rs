@@ -410,7 +410,9 @@ impl Panel {
         look.radius *= self.zoom;
         let (vw, vh) = (win.0 * s * self.zoom, win.1 * s * self.zoom);
         let viewport = [(win.0 * s - vw) / 2.0, (win.1 * s - vh) / 2.0, vw, vh];
-        let glass = GlassDraw { look, hover: Hover::default(), viewport, inner: self.inner };
+        let pad = (PAD as f64 * self.scale).round() as f32;
+        let frost = self.is_live().then(|| [self.inner[0] - pad, self.inner[1] - pad]);
+        let glass = GlassDraw { look, hover: Hover::default(), viewport, inner: self.inner, frost };
         let scene = crate::scene_hash(&glass, &p.quads, &p.texts);
         if self.shown && (self.dirty || scene != self.last_scene) {
             self.dirty = false;

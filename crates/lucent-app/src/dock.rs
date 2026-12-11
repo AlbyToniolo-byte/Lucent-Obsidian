@@ -2053,10 +2053,10 @@ impl Dock {
             let color = if e.enabled { t.text } else { t.faint };
             let cy = r[1] + r[3] / 2.0;
             // Row: 8 px, a 16 px icon box, 8 px, the label; mirrored in right-to-left languages.
-            let tint = if e.enabled { t.muted } else { t.faint };
             if let Some(layer) = e.action.lucide().and_then(|n| self.icons.peek(&crate::ui::icons::lucide_key(n))) {
-                let gx = if rtl { r[0] + r[2] - 24.0 } else { r[0] + 8.0 };
-                p.quad(Quad::new(gx, cy - 8.0, 16.0, 16.0, tint).mask(layer));
+                // ContextMenu.tsx: a 14 px icon at 80 % of the label colour, centred in the 16 px box.
+                let gx = if rtl { r[0] + r[2] - 23.0 } else { r[0] + 9.0 };
+                p.quad(Quad::new(gx, cy - 7.0, 14.0, 14.0, with_alpha(color, 0.8)).mask(layer));
             } else if icons {
                 let glyph = e.icon.to_string();
                 let gw = m.measure(&glyph, TextStyle { size: MENU_ICON * p.s, weight: 400, icons: true })[0] / p.s;

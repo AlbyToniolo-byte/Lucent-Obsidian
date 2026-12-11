@@ -438,7 +438,7 @@ impl DockWidget for Search {
 
     fn tile(&mut self, ui: &mut Ui, r: [f32; 4], span: Span) {
         let cx = ui.cx;
-        let (muted, faint, text_c, accent) = (cx.theme.muted, cx.theme.faint, cx.theme.text, cx.theme.accent);
+        let (muted, text_c, accent) = (cx.theme.muted, cx.theme.text, cx.theme.accent);
         if ui.card(r, true) {
             ui.toggle_flyout = true;
         }
@@ -453,7 +453,8 @@ impl DockWidget for Search {
         let w = r[2] - x - 10.0;
         let font = cx.size.font;
         if self.query.is_empty() {
-            ui.label(cx.t("search.placeholder"), font, 400, ui.at(r, x, w), w, cy, Align::Start, faint);
+            // SearchWidget.tsx: the placeholder in --lb-muted.
+            ui.label(cx.t("search.placeholder"), font, 400, ui.at(r, x, w), w, cy, Align::Start, muted);
             if ui.open {
                 let cx0 = ui.at(r, x, 1.5);
                 ui.quad(lucent_render::Quad::new(cx0, cy - font * 0.6, 1.5, font * 1.2, accent));

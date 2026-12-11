@@ -88,6 +88,94 @@ pub mod glyph {
     pub const WARNING: char = '\u{E7BA}';
     pub const STAR: char = '\u{E734}';
     pub const STAR_FILL: char = '\u{E735}';
+
+    /// The Lucide line icon WinGlass draws where Obsidian names a Segoe glyph (`ui::lucide::ICONS`). None: the
+    /// glyph stays (filled media / star glyphs, which WinGlass fills too, and glyphs with no Lucide match).
+    pub fn lucide(g: char) -> Option<&'static str> {
+        Some(match g as u32 {
+            0xE950 => "cpu",
+            0xE964 => "memory-stick",
+            // TVMonitor: the GPU tile and the « keep awake » row.
+            0xE7F4 => "monitor",
+            0xE9CA => "thermometer",
+            0xE701 => "wifi",
+            0xE839 => "ethernet-port",
+            0xE702 => "bluetooth",
+            0xE704 => "radio-tower",
+            0xE708 => "moon",
+            0xE706 => "sun",
+            0xEC8A => "sun-dim",
+            0xE753 => "cloud",
+            0xE945 => "zap",
+            0xED39 => "sunrise",
+            0xE774 => "globe",
+            0xE765 => "keyboard",
+            0xE720 => "mic",
+            0xEC54 => "mic-off",
+            0xE992 | 0xE993 => "volume",
+            0xE994 => "volume-1",
+            0xE995 => "volume-2",
+            0xE74F => "volume-x",
+            0xE7F5 => "speaker",
+            0xE7FC => "gamepad-2",
+            0xEC4F => "music",
+            0xE787 => "calendar-days",
+            0xE70B => "sticky-note",
+            0xE7C4 | 0xE81E => "layers",
+            0xE943 => "code",
+            0xE77F => "clipboard-paste",
+            0xE8C8 => "clipboard-copy",
+            0xE74D => "trash-2",
+            0xE718 => "pin",
+            0xE77A => "pin-off",
+            0xE7E8 => "power",
+            0xE710 => "plus",
+            0xE711 | 0xE8BB => "x",
+            0xE72C => "refresh-cw",
+            0xE713 => "settings",
+            0xE9E9 => "sliders-horizontal",
+            0xE70E => "chevron-up",
+            0xE70D => "chevron-down",
+            0xE76B => "chevron-left",
+            0xE76C => "chevron-right",
+            0xE721 => "search",
+            // Battery0..9 (E850..E859) and Battery10 (E83F), in WinGlass's three steps (SystemWidgets.tsx batteryIcon).
+            0xE850..=0xE852 => "battery-low",
+            0xE853..=0xE856 => "battery-medium",
+            0xE857..=0xE859 | 0xE83F => "battery-full",
+            0xEA93 => "battery-charging",
+            0xE8A5 => "file",
+            0xE8B7 => "folder",
+            0xEDA2 => "hard-drive",
+            0xE88E => "usb",
+            0xE81C => "history",
+            0xE7C1 => "flag",
+            0xE73E => "check",
+            0xE762 => "list",
+            0xE91B => "image",
+            0xE9D9 => "activity",
+            0xE8D1 => "inbox",
+            0xE8A7 => "external-link",
+            0xE916 => "timer",
+            0xE896 => "download",
+            0xECAD => "flame",
+            0xEA8F => "bell",
+            0xE7ED => "bell-off",
+            0xE71C => "filter",
+            0xE7BA => "triangle-alert",
+            0xE734 => "star",
+            0xE712 => "ellipsis",
+            0xE72E => "lock",
+            0xE756 => "square-terminal",
+            0xE77B => "user-round",
+            0xE790 => "palette",
+            0xE8EF => "calculator",
+            0xE8AC => "pencil",
+            0xE71B => "link",
+            0xEA80 => "lightbulb",
+            _ => return None,
+        })
+    }
 }
 
 /// One key or typed text for the focused widget (search).
@@ -552,6 +640,13 @@ impl<'a> Ui<'a> {
     }
 
     pub fn glyph(&mut self, g: char, size: f32, cx: f32, cy: f32, color: Rgba) {
+        // WinGlass's Lucide line icon in a `size` px box (lucide-react's `size`); the Segoe glyph until it is loaded.
+        if let Some(name) = glyph::lucide(g) {
+            let h = size / 2.0;
+            if self.loaded_mask(&crate::ui::icons::lucide_key(name), [cx - h, cy - h, size, size], color) {
+                return;
+            }
+        }
         let c = self.fade(color);
         self.p.glyph(self.m, g, size, cx, cy, c);
     }
@@ -919,5 +1014,15 @@ impl<'a> Ui<'a> {
             let x = x_of(ui, l, caret.at).clamp(r[0], r[0] + r[2] - 1.5);
             ui.quad(Quad::new(x, cy - size * 0.6, 1.5, size * 1.2, accent));
         });
+    }
+}
+
+#[cfg(test)]
+mod lucide_glyphs {
+    #[test]
+    fn every_mapped_glyph_has_its_lucide_icon() {
+        for g in ('\u{E000}'..='\u{F8FF}').filter_map(super::glyph::lucide) {
+            assert!(crate::ui::lucide::ICONS.iter().any(|(n, _)| *n == g), "{g} missing from ui/lucide.rs");
+        }
     }
 }

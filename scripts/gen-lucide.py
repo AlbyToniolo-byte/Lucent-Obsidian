@@ -1,19 +1,28 @@
 """Lucide icons (the ones SettingsModal.tsx and the dock menus use) as SVG strings for the native renderer.
 
-Reads node_modules/lucide-react (ISC license) and writes crates/lucent-app/src/ui/lucide.rs. Run from lucent-optimized/:
-    python -I scripts/gen-lucide.py
+Reads node_modules/lucide-react (ISC license) and writes crates/lucent-app/src/ui/lucide.rs. Run from lucent-optimized/ (or pass the node_modules folder that holds lucide-react):
+    python -I scripts/gen-lucide.py [node_modules]
 """
 import pathlib
 import re
+import sys
 
 ICONS = [
     "settings-2", "palette", "layout-grid", "puzzle", "calendar-days", "key-round", "plug", "zap", "sliders-horizontal",
     "bug", "trash-2", "ruler", "layers", "languages", "settings", "power", "image-plus", "image", "pin", "pin-off",
     "wifi", "wifi-off", "bluetooth", "lock", "check", "x", "external-link", "app-window", "picture-in-picture-2",
-    "monitor", "move", "music", "info",
+    "monitor", "move", "music", "info", "activity", "undo-2",
+    # Bar and flyout glyphs (widgets/ui.rs `glyph::lucide`), as WinGlass's widgets draw them.
+    "cpu", "memory-stick", "gpu", "thermometer", "ethernet-port", "radio-tower", "moon", "sun", "cloud", "sunrise",
+    "globe", "keyboard", "mic", "mic-off", "volume", "volume-1", "volume-2", "volume-x", "gamepad-2", "sticky-note",
+    "code", "clipboard-paste", "clipboard-copy", "plus", "refresh-cw", "chevron-up", "chevron-down", "chevron-left",
+    "chevron-right", "search", "battery-low", "battery-medium", "battery-full", "battery-charging", "file", "folder",
+    "hard-drive", "usb", "history", "flag", "list", "inbox", "timer", "download", "flame", "bell", "bell-off",
+    "filter", "triangle-alert", "star", "ellipsis", "square-terminal", "user-round", "speaker", "sun-dim",
+    "lightbulb", "calculator", "pencil", "link", "coffee",
 ]
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-SRC = ROOT.parent / "node_modules" / "lucide-react" / "dist" / "esm" / "icons"
+SRC = (pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT.parent / "node_modules") / "lucide-react" / "dist" / "esm" / "icons"
 OUT = ROOT / "crates" / "lucent-app" / "src" / "ui" / "lucide.rs"
 
 ELEM = re.compile(r'\[\s*"(\w+)",\s*\{(.*?)\}\s*\]', re.S)

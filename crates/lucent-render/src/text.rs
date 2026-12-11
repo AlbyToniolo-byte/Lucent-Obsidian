@@ -2,19 +2,20 @@
 //!
 //! Whole strings are shaped as one run with no letter spacing, so Arabic / Persian letters join; the paragraph
 //! direction comes from the text itself (bidi), and the caller mirrors the layout. Only a curated set of Windows
-//! fonts is loaded (memory-mapped): Segoe UI for Latin, Cyrillic, Greek, Arabic and Persian, Yu Gothic, Microsoft
+//! fonts is loaded (memory-mapped): Segoe UI Variable (else the embedded Inter) for the UI, Segoe UI for Latin, Cyrillic, Greek, Arabic and Persian, Yu Gothic, Microsoft
 //! YaHei and Malgun Gothic for CJK (cosmic-text's Windows fallback names), and Segoe Fluent Icons / MDL2 Assets
 //! for menu glyphs. Sizes are physical px: the caller multiplies by the DPI scale.
 
 use std::collections::HashMap;
 use std::path::PathBuf;
 
+use glyphon::cosmic_text::{CacheKeyFlags, FeatureTag, FontFeatures};
 use glyphon::{Attrs, Buffer, Cache, Color, ColorMode, Family, FontSystem, Metrics, Resolution, Shaping, SwashCache, TextArea, TextAtlas, TextBounds, TextRenderer, Viewport, Weight, fontdb};
 
 /// Font files read from `%WINDIR%\Fonts` when present.
 const FONT_FILES: [&str; 15] = [
     "segoeui.ttf",
-    // Display face for the lyrics line (variable weight), close to Liner's SF Pro / Inter.
+    // Segoe UI Variable (Windows 11): the UI face, as WinGlass sets it (« Segoe UI Variable Text »).
     "SegUIVar.ttf",
     "seguisb.ttf",
     "segoeuib.ttf",
@@ -42,7 +43,7 @@ pub struct TextStyle {
     pub icons: bool,
 }
 
-/// Leading marker for the display face (both are Inter now; kept so callers need not change).
+/// Leading marker for the display face (the embedded Inter, for the lyrics line).
 /// shortcut: a marker char instead of a `TextStyle` field (11 call sites), move to a field if more faces come.
 pub const DISPLAY: char = '';
 
@@ -85,6 +86,8 @@ pub struct Text {
     /// A frame's strings are being shaped: the cache must not be cleared under them.
     preparing: bool,
     icon_family: Option<String>,
+    /// Segoe UI Variable when installed, else the embedded Inter.
+    ui_family: String,
     /// `han_family` of the UI language.
     han: &'static str,
     prepared: [bool; 2],
@@ -93,40 +96,48 @@ pub struct Text {
 /// The curated font database (missing files are skipped: Windows N editions, older builds).
 /// Read once per process: every dock's `Text` clones it, and a clone shares the font data (`Arc` sources), so a
 /// second monitor's dock does not load the CJK fonts (tens of MB) again.
-fn font_db() -> (fontdb::Database, Option<String>) {
-    static DB: std::sync::OnceLock<(fontdb::Database, Option<String>)> = std::sync::OnceLock::new();
+fn font_db() -> (fontdb::Database, Option<String>, String) {
+    static DB: std::sync::OnceLock<(fontdb::Database, Option<String>, String)> = std::sync::OnceLock::new();
     DB.get_or_init(load_font_db).clone()
 }
 
 /// Family name of the embedded Inter variable font.
 pub const INTER: &str = "Inter Variable";
 
-fn load_font_db() -> (fontdb::Database, Option<String>) {
+/// Text set at most this size (physical px) is hinted: body text at 100-125 %, where unhinted stems blur to grey.
+/// shortcut: a size threshold instead of the monitor scale (`Text` does not know it), pass the scale if it misjudges.
+const HINT_MAX_PX: f32 = 17.0;
+
+fn load_font_db() -> (fontdb::Database, Option<String>, String) {
     let mut db = fontdb::Database::new();
     let dir = std::env::var_os("WINDIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows")).join("Fonts");
     for file in FONT_FILES {
         let _ = db.load_font_file(dir.join(file));
     }
-    // Inter (SIL OFL 1.1, fonts/Inter-LICENSE.txt), built into the exe: the UI face everywhere, the closest free
-    // match to Apple's SF Pro. Scripts it lacks (Arabic, Thai, CJK…) fall back to the Windows fonts above.
+    // Inter (SIL OFL 1.1, fonts/Inter-LICENSE.txt), built into the exe: the UI face where Segoe UI Variable is
+    // missing (Windows 10) and the lyrics' display face. Scripts it lacks (Arabic, Thai, CJK…) fall back to the
+    // Windows fonts above.
     db.load_font_data(include_bytes!("../fonts/InterVariable.ttf").to_vec());
-    db.set_sans_serif_family(INTER);
     let has = |name: &str| db.faces().any(|f| f.families.iter().any(|(n, _)| n == name));
     let icons = ["Segoe Fluent Icons", "Segoe MDL2 Assets"].into_iter().find(|n| has(n)).map(str::to_string);
-    (db, icons)
+    // SegUIVar.ttf names its family « Segoe UI Variable » or after a named instance (« … Text / Small / Display »).
+    let segoe = db.faces().flat_map(|f| f.families.iter().map(|(n, _)| n.clone())).filter(|n| n.starts_with("Segoe UI Variable")).min_by_key(|n| (n != "Segoe UI Variable Text", n.len()));
+    let ui = segoe.unwrap_or_else(|| INTER.to_string());
+    db.set_sans_serif_family(ui.clone());
+    (db, icons, ui)
 }
 
 impl Text {
     /// `locale`: BCP 47 tag of the UI language ("ja", "ko", "zh-CN", ...): picks the CJK fallback for Han text.
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat, locale: &str) -> Text {
-        let (db, icon_family) = font_db();
+        let (db, icon_family, ui_family) = font_db();
         let fonts = FontSystem::new_with_locale_and_db(locale.to_string(), db);
         let cache = Cache::new(device);
         // Web: blend in gamma space like the WebView did (the swapchain is a non-sRGB UNORM format).
         let mut atlas = TextAtlas::with_color_mode(device, queue, &cache, format, ColorMode::Web);
         let renderers = std::array::from_fn(|_| TextRenderer::new(&mut atlas, device, wgpu::MultisampleState::default(), None));
         let viewport = Viewport::new(device, &cache);
-        Text { fonts, swash: SwashCache::new(), atlas, renderers, viewport, buffers: HashMap::new(), preparing: false, icon_family, han: han_family(locale), prepared: [false; 2] }
+        Text { fonts, swash: SwashCache::new(), atlas, renderers, viewport, buffers: HashMap::new(), preparing: false, icon_family, ui_family, han: han_family(locale), prepared: [false; 2] }
     }
 
     /// Whether menu glyphs can be drawn (an icon font is installed).
@@ -152,11 +163,15 @@ impl Text {
                 (Some(name), true) => Family::Name(name),
                 _ if display => Family::Name(INTER),
                 _ if has_han(text) => Family::Name(self.han),
-                _ => Family::Name(INTER),
+                _ => Family::Name(&self.ui_family),
             };
-            // No hinting: outlines keep their shape instead of snapping to the pixel grid (the jagged, « pixelated »
-            // look); with the subpixel positions glyphon already uses this is the smooth macOS-style rendering.
-            let attrs = Attrs::new().family(family).weight(Weight(style.weight)).cache_key_flags(glyphon::cosmic_text::CacheKeyFlags::DISABLE_HINTING);
+            // Small text is hinted (crisp stems, like WinGlass's DirectWrite text); larger text keeps its outlines
+            // unsnapped, the smooth look hinting would make jagged there.
+            let flags = if style.size <= HINT_MAX_PX { CacheKeyFlags::empty() } else { CacheKeyFlags::DISABLE_HINTING };
+            // Tabular digits (WinGlass: `font-feature-settings: "tnum"`): counters and clocks never jitter.
+            let mut features = FontFeatures::new();
+            features.enable(FeatureTag::new(b"tnum"));
+            let attrs = Attrs::new().family(family).weight(Weight(style.weight)).cache_key_flags(flags).font_features(features);
             buffer.set_size(None, None);
             buffer.set_text(text, &attrs, Shaping::Advanced, None);
             buffer.shape_until_scroll(&mut self.fonts, false);
@@ -233,7 +248,7 @@ mod tests {
 
     #[test]
     fn han_text_is_set_in_one_face() {
-        let (db, _) = load_font_db();
+        let (db, ..) = load_font_db();
         if !db.faces().any(|f| f.families.iter().any(|(n, _)| n == "Microsoft YaHei")) {
             return; // No CJK fonts on this machine.
         }
@@ -257,7 +272,7 @@ mod tests {
 mod inter_face {
     #[test]
     fn the_embedded_inter_is_found_by_its_family_name() {
-        let (db, _) = super::load_font_db();
+        let (db, ..) = super::load_font_db();
         assert!(db.faces().any(|f| f.families.iter().any(|(n, _)| n == super::INTER)));
     }
 }

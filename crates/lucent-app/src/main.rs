@@ -1356,6 +1356,14 @@ impl App {
     }
 
     /// The layout edits apply to right now (`edit_bar`).
+    /// The stored layout (modules turned off included) of the bar being edited.
+    fn edit_stored_layout(&self) -> Vec<widgets::Item> {
+        match self.edit_bar.checked_sub(1).and_then(|n| self.bars.get(n)) {
+            Some(b) => self.stored_layout_of(&b.monitor),
+            None => widgets::layout(self.host.db().kv_get("layout").as_deref(), &[]),
+        }
+    }
+
     fn edit_layout(&self) -> Vec<widgets::Item> {
         match self.edit_bar.checked_sub(1).and_then(|n| self.bars.get(n)) {
             Some(b) => self.layout_of(&b.monitor),
@@ -2092,10 +2100,7 @@ impl App {
         let Some((work, _)) = overlay::areas(hmonitor(&bar.monitor)) else { return };
         // The stored layout, modules turned off included: the picker writes it back whole.
         self.picker_bar = self.edit_bar;
-        let items = match self.edit_bar.checked_sub(1).and_then(|n| self.bars.get(n)) {
-            Some(b) => self.stored_layout_of(&b.monitor),
-            None => widgets::layout(self.host.db().kv_get("layout").as_deref(), &[]),
-        };
+        let items = self.edit_stored_layout();
         let (scale, exclude) = (bar.scale, self.panels_excluded());
         match picker::Picker::new(event_loop, &mut self.gpus, work, scale, items, self.lang, exclude) {
             Ok(p) => self.picker = Some(p),
@@ -2899,6 +2904,13 @@ impl App {
                 let _ = self.host.db().kv_set(&k, &widgets::layout_json(&own));
             }
             self.layout = widgets::layout(Some(&json), &self.settings.disabled_modules);
+        }
+        // An open picker follows changes made on the dock (a widget removed there), or its next add brought them back.
+        if self.picker.is_some() && self.picker_bar == self.edit_bar {
+            let stored = self.edit_stored_layout();
+            if let Some(p) = &mut self.picker {
+                p.set_items(stored);
+            }
         }
         let layouts: Vec<Vec<widgets::Item>> = self.bars.iter().map(|b| self.layout_of(&b.monitor)).collect();
         for (bar, l) in self.bars.iter_mut().zip(layouts) {

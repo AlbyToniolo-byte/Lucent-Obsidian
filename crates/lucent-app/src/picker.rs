@@ -230,6 +230,11 @@ impl Picker {
         if d.id == "apps" { self.items.insert(0, item) } else { self.items.push(item) }
     }
 
+    /// The layout changed outside the picker (on the dock).
+    pub fn set_items(&mut self, items: Vec<Item>) {
+        self.items = items;
+    }
+
     fn remove_last(&mut self, id: &str) {
         if let Some(i) = self.items.iter().rposition(|it| it.widget == id) {
             self.items.remove(i);

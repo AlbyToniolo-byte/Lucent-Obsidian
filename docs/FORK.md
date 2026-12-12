@@ -45,6 +45,9 @@ The UI follows the **WinGlass** fork's look. Upstream restyles of these areas ar
 - Past 4 rows the options scroll, so the menu stays on screen (PR #24).
 - Settings > « Menu Lucent » is its own page under General, a grid of tiles (glyph + name, lit = shown) rather
   than one switch per option (PR #24).
+- Right-click on an app opens the dock's glass context menu (pin / unpin, pin to dock, run as administrator,
+  open location, uninstall) instead of upstream's bar of pill buttons in the header; a pinned app's tile
+  colours stay in the header meanwhile.
 
 ## Dock and bar
 - One dock at a time, following the cursor (no « dock on every screen »), 75cec24. Upstream's multi-screen

@@ -70,6 +70,9 @@ pub enum Act {
     /// Right click on a search result's app: the dock opens its glass context menu for this path (dock.rs takes
     /// it out of the frame's acts, it never runs here).
     PathMenu(String),
+    /// Right click on a Start menu app: the same glass context menu, with its pin / uninstall choices. `local`: a
+    /// path on disk (run as administrator, open its location).
+    StartAppMenu { target: String, name: String, pinned: bool, local: bool },
     /// A URI or folder through the shell.
     Open(String),
     /// A typed local path (folder -> Explorer, file -> revealed).
@@ -166,15 +169,8 @@ pub enum Act {
     LoadNote(String),
     /// Every indexed app, A to Z (`apps:all`, the Start menu list).
     AllApps,
-    /// Pin (target, name) an app on the dock. main.rs runs it: the app list refreshes after.
-    Pin(String, String),
-    /// Pin (target, name) / unpin on the Start menu's « Pinned » grid only (any app, file or folder). main.rs runs these.
-    PinStart(String, String),
-    UnpinStart(String),
     /// A Start pin's tile colour (target, `#rrggbb`, or "" for none). main.rs saves it in the pin list.
     StartPinColor(String, String),
-    /// Run an app's uninstaller (launch target, name); a Store app is removed.
-    Uninstall(String, String),
     /// Profiles: an operation (main.rs), or a read into the data key `profiles` ({ active, names }).
     Profile(ProfileOp),
     LoadProfiles,
@@ -852,7 +848,7 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
         Act::Launch(t) if t == GAMES_APP => emit("open:games", Value::Null),
         Act::Launch(t) if t == ACCOUNTS => emit("open:accounts", Value::Null),
         Act::Launch(t) => slow("launch", move || report("launch", apps_enum::launch(&t))),
-        Act::PathMenu(_) => {}
+        Act::PathMenu(_) | Act::StartAppMenu { .. } => {}
         Act::LaunchAdmin(t) => slow("launch", move || report("launch as admin", apps_enum::launch_admin(&t))),
         Act::BatterySaver(on) => slow("saver", move || report("battery saver", lucent_core::win32::power::set_battery_saver(on))),
         Act::Open(t) => slow("open", move || report("open", apps_enum::shell_open(&t, None))),
@@ -881,13 +877,12 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
             let host = host.clone();
             slow("apps", move || host.emit("apps:all", value(&all_apps(&host))))
         }
-        Act::Uninstall(target, name) => uninstall(target, name),
         Act::LoadProfiles => {
             let ps = lucent_core::storage::profiles::Profiles::load(host.db());
             emit("profiles", serde_json::json!({ "active": ps.active, "names": ps.names() }));
         }
         Act::Profile(_) => {}
-        Act::Pin(..) | Act::PinStart(..) | Act::UnpinStart(_) | Act::StartPinColor(..) | Act::LucentSettings | Act::Toast(_) => {}
+        Act::StartPinColor(..) | Act::LucentSettings | Act::Toast(_) => {}
         Act::Secret(name, v) => {
             report("secret", secrets::set(host.db(), name, &v));
             emit("secrets", value(&secrets::names(host.db())));

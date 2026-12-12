@@ -1653,6 +1653,13 @@ impl Dock {
                 self.place_menu(Target::Path(path), menu::path_entries(self.lang), at, m, s);
             }
         }
+        // A Start menu app right-clicked: the same menu, with its pins (the old Pin / Unpin bar of buttons).
+        if let Some(i) = acts.iter().position(|a| matches!(a, Act::StartAppMenu { .. })) {
+            if let Act::StartAppMenu { target, name, pinned, local } = acts.remove(i) {
+                let (at, games) = (self.cursor, target == widgets::act::GAMES_APP);
+                self.place_menu(Target::StartApp { target, name }, menu::start_app_entries(self.lang, pinned, games, local), at, m, s);
+            }
+        }
         moving |= wmoving;
         if let Some(w) = wwake {
             wake = Some(wake.map_or(w, |o: f32| o.min(w)));
@@ -2542,6 +2549,7 @@ impl Dock {
                 if action == menu::Action::Uninstall {
                     let name = match &target {
                         Target::App(id) => self.apps.iter().find(|a| &a.id == id).map(|a| a.name.clone()).unwrap_or_default(),
+                        Target::StartApp { name, .. } => name.clone(),
                         _ => String::new(),
                     };
                     // shortcut: the confirm label is leaked (a few bytes per confirmation); give Entry an owned label if menus grow dynamic text.
@@ -2818,6 +2826,18 @@ impl Dock {
     }
 
     fn act(&mut self, target: Target, action: Action) -> Option<Command> {
+        if let Target::StartApp { target, name } = target {
+            let icon_key = target.clone();
+            return match action {
+                Action::PinStart => Some(Command::PinStart { target, name, icon_key }),
+                Action::UnpinStart => Some(Command::UnpinStart(target)),
+                Action::Pin => Some(Command::Pin { target, name, icon_key }),
+                Action::RunAsAdmin => Some(Command::LaunchAdmin(target)),
+                Action::OpenLocation => Some(Command::Reveal(target)),
+                Action::UninstallConfirm => Some(Command::Uninstall(target, name)),
+                _ => None,
+            };
+        }
         if let Target::Path(path) = target {
             return match action {
                 Action::RunAsAdmin => Some(Command::LaunchAdmin(path)),

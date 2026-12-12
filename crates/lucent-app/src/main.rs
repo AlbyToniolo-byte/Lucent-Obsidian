@@ -3633,11 +3633,6 @@ impl ApplicationHandler<UserEvent> for App {
                 for a in acts {
                     // These change the dock's own app list: they run like its context-menu commands.
                     let cmd = match a {
-                        // « Jeux » lives in the Start menu: the dock has its widget.
-                        Act::Pin(target, name) if target == widgets::act::GAMES_APP => Command::PinStart { icon_key: target.clone(), target, name },
-                        Act::Pin(target, name) => Command::Pin { icon_key: target.clone(), target, name },
-                        Act::PinStart(target, name) => Command::PinStart { icon_key: target.clone(), target, name },
-                        Act::UnpinStart(target) => Command::UnpinStart(target),
                         Act::LucentSettings => Command::Settings,
                         Act::Profile(op) => {
                             self.profile(op, event_loop);

@@ -72,6 +72,8 @@ pub enum Target {
     Dock,
     /// A search result's app, by its launch path.
     Path(String),
+    /// A Start menu app: its launch target and name.
+    StartApp { target: String, name: String },
 }
 
 pub const ROW_H: f32 = 28.0;
@@ -202,6 +204,27 @@ pub fn path_entries(lang: Lang) -> Vec<Entry> {
     vec![e(Action::RunAsAdmin, "apps.runAsAdmin", '\u{E7EF}'), e(Action::OpenLocation, "apps.openLocation", '\u{E838}')]
 }
 
+/// A Start menu app: pin / unpin there, pin to the dock, run as administrator, open its location, uninstall.
+/// `games`: Lucent's own Jeux (Start only, nothing to uninstall); `local`: a path on disk (not a Store app id).
+pub fn start_app_entries(lang: Lang, pinned: bool, games: bool, local: bool) -> Vec<Entry> {
+    let mut e = vec![if pinned {
+        entry(Action::UnpinStart, i18n::ui(lang, "menu.unpinStart"), '\u{E77A}', true, false)
+    } else {
+        entry(Action::PinStart, i18n::ui(lang, "menu.pinStart"), '\u{E840}', true, false)
+    }];
+    if !games {
+        e.push(entry(Action::Pin, i18n::dock(lang, Dock::Pin), '\u{E718}', true, false));
+    }
+    if local {
+        e.push(entry(Action::RunAsAdmin, i18n::ui(lang, "apps.runAsAdmin"), '\u{E7EF}', true, true));
+        e.push(entry(Action::OpenLocation, i18n::ui(lang, "apps.openLocation"), '\u{E838}', true, false));
+    }
+    if !games {
+        e.push(entry(Action::Uninstall, i18n::ui(lang, "apps.uninstall"), '\u{E74D}', true, true));
+    }
+    e
+}
+
 pub fn dock_entries(lang: Lang) -> Vec<Entry> {
     vec![
         entry(Action::Undo, i18n::bi(lang, "Annuler la dernière action", "Undo last change"), '\u{E7A7}', true, false),
@@ -285,6 +308,8 @@ mod tests {
         let actions = |e: Vec<Entry>| e.iter().map(|e| e.action).collect::<Vec<_>>();
         assert_eq!(actions(app_entries(Lang::En, 0, true, false)), [Action::Open, Action::Pin, Action::Uninstall]);
         assert_eq!(actions(app_entries(Lang::En, 2, true, true)), [Action::NewWindow, Action::Close, Action::Unpin, Action::Uninstall]);
+        assert_eq!(actions(start_app_entries(Lang::En, false, false, true)), [Action::PinStart, Action::Pin, Action::RunAsAdmin, Action::OpenLocation, Action::Uninstall]);
+        assert_eq!(actions(start_app_entries(Lang::En, true, true, false)), [Action::UnpinStart]);
         assert_eq!(app_entries(Lang::En, 2, true, true)[1].label, "Close all windows");
         assert_eq!(app_entries(Lang::Fr, 0, true, false)[0].label, "Ouvrir");
         // Nothing can start it again (web app with no Start entry): Open and Pin are greyed out.

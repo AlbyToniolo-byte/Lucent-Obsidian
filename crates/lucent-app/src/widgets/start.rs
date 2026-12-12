@@ -4,12 +4,12 @@
 //! ask once more).
 //!
 //! The open menu takes the keyboard: typing searches, arrows move through the grid, Enter launches, Esc steps back
-//! (pin bar, power confirmation, query) and then closes. A right-click on an app puts a Pin / Unpin bar in place of
-//! the section header (the renderer draws texts after quads, so a popover over the grid would let labels through).
+//! (pin bar, power confirmation, query) and then closes. A right-click on an app opens the dock's glass context menu
+//! (drawn by the dock as the top layer); a pinned app's tile colours take the section header's place meanwhile.
 
 use std::time::Instant;
 
-use lucent_core::i18n::{self, Dock, Text, tr};
+use lucent_core::i18n::{Text, tr};
 use lucent_core::win32::power::PowerAction;
 use serde_json::Value;
 
@@ -218,10 +218,8 @@ struct StartMenu {
     selected: usize,
     picked: bool,
     all_apps: bool,
-    /// The app a right-click picked: the header becomes its Pin / Unpin bar.
+    /// The pinned app a right-click picked: the header becomes its tile colour row.
     pin_bar: Option<App>,
-    /// The pin bar's « Désinstaller » was clicked once: the next click runs it.
-    uninstall_armed: bool,
     /// A right-clicked folder (and its cell): the header becomes its Rename / Delete bar.
     folder_bar: Option<(usize, [f32; 4])>,
     power_open: bool,
@@ -447,6 +445,13 @@ impl StartMenu {
         self.dark.is_some_and(|(v, _)| v)
     }
 
+    /// Right click on an app: the dock's glass menu with its actions; a pinned one also shows its tile colours above.
+    fn app_menu(&mut self, ui: &mut Ui, app: &App) {
+        let pinned = is_pinned(ui.cx, &app.target);
+        self.pin_bar = pinned.then(|| app.clone());
+        ui.act(Act::StartAppMenu { target: app.target.clone(), name: app.name.clone(), pinned, local: has_location(&app.target) });
+    }
+
     fn launch(&mut self, ui: &mut Ui, app: &App) {
         ui.act(Act::Launch(app.target.clone()));
         self.query.clear();
@@ -606,61 +611,16 @@ impl StartMenu {
             return 28.0;
         }
         if let Some(app) = self.pin_bar.clone() {
-            // The grid shows Lucent's own Start pins (never the dock's): `is_pinned` reads it.
+            // A right-clicked pinned app: its name and tile colours. Its actions are in the glass menu (`Act::StartAppMenu`).
             let pinned = is_pinned(cx, &app.target);
-            let label = i18n::ui(cx.lang, if pinned { "menu.unpinStart" } else { "menu.pinStart" });
-            let end = if cx.rtl { r[0] + 28.0 } else { r[0] + r[2] - 28.0 };
-            let (b0, go) = ui.pill_button(end, cy, label, 12.0, !cx.rtl);
-            // « Ouvrir l'emplacement du fichier »: a shortcut, exe, file or folder on disk (not a Store app id).
-            let local = has_location(&app.target);
-            // « Épingler au dock » stays here (pinning twice is a no-op: `apps_enum::with_pin`); Jeux lives in Start only.
-            let dock_x = if cx.rtl { b0[0] + b0[2] + 8.0 } else { b0[0] - 8.0 };
-            let games = app.target == super::act::GAMES_APP;
-            let (db, to_dock) = if games { ([dock_x, cy, 0.0, 0.0], false) } else { ui.pill_button(dock_x, cy, i18n::dock(cx.lang, Dock::Pin), 12.0, !cx.rtl) };
-            if to_dock {
-                ui.act(Act::Pin(app.target.clone(), app.name.clone()));
+            if !pinned {
                 self.pin_bar = None;
                 return 28.0;
             }
-            let b0 = if games { b0 } else if cx.rtl { [b0[0], b0[1], db[0] + db[2] - b0[0], b0[3]] } else { [db[0], db[1], b0[0] + b0[2] - db[0], b0[3]] };
-            let loc_x = if cx.rtl { b0[0] + b0[2] + 8.0 } else { b0[0] - 8.0 };
-            let (lb, loc) = if local { ui.pill_button(loc_x, cy, i18n::ui(cx.lang, "apps.openLocation"), 12.0, !cx.rtl) } else { ([loc_x, cy, 0.0, 0.0], false) };
-            if loc {
-                ui.act(Act::OpenPath(app.target.clone()));
-                self.pin_bar = None;
-                ui.close_flyout = true;
-                return 28.0;
-            }
-            // The rest of the row lines up after both pills.
-            let b = if local { if cx.rtl { [b0[0], b0[1], lb[0] + lb[2] - b0[0], b0[3]] } else { [lb[0], lb[1], b0[0] + b0[2] - lb[0], b0[3]] } } else { b0 };
-            // « Désinstaller », then « Oui, désinstaller X » on a second click.
-            let un_label = if self.uninstall_armed {
-                i18n::ui_fill(cx.lang, "apps.uninstallConfirm", &[("name", &app.name)])
-            } else {
-                i18n::ui(cx.lang, "apps.uninstall").to_string()
-            };
-            let next = if cx.rtl { b[0] + b[2] + 8.0 } else { b[0] - 8.0 };
-            // « Jeux » is part of Lucent: nothing to uninstall.
-            let own = app.target == super::act::GAMES_APP;
-            let (ub, un) = if own { ([next, cy, 0.0, 0.0], false) } else { ui.pill_button(next, cy, &un_label, 12.0, !cx.rtl) };
-            if !own {
-                tint(ui, ub, with_alpha(RED, if self.uninstall_armed { 0.9 } else { 0.5 }));
-            }
-            if un {
-                if self.uninstall_armed {
-                    ui.act(Act::Uninstall(app.target.clone(), app.name.clone()));
-                    self.pin_bar = None;
-                    self.uninstall_armed = false;
-                    ui.close_flyout = true;
-                    return 28.0;
-                }
-                self.uninstall_armed = true;
-            }
-            let name_w = r[2] - b[2] - ub[2] - 48.0;
+            let name_w = r[2] - 48.0;
             ui.label(&app.name, 13.0, 600, ui.at(r, 0.0, name_w), name_w, cy, Align::Start, text_c);
             if ui.icon_button([ui.at(r, r[2] - 24.0, 24.0), cy - crate::widgets::ls(12.0), 24.0, 24.0], glyph::CLOSE, 10.0, muted, None) {
                 self.pin_bar = None;
-                self.uninstall_armed = false;
             }
             // Pinned: a second row of tile colours, then « none ».
             if pinned {
@@ -687,11 +647,7 @@ impl StartMenu {
                     }
                 }
             }
-            if go {
-                ui.act(if pinned { Act::UnpinStart(app.target.clone()) } else { Act::PinStart(app.target.clone(), app.name.clone()) });
-                self.pin_bar = None;
-            }
-            return if pinned { 56.0 } else { 28.0 };
+            return 56.0;
         }
         let title = if self.all_apps && !searching {
             tr(cx.lang, Text::AllApps)
@@ -746,8 +702,7 @@ impl StartMenu {
                 }
                 if !dragging && ui.clicked_with(b, Button::Right) {
                     self.folder_bar = None;
-                    self.uninstall_armed = false;
-                    self.pin_bar = Some(app.clone());
+                    self.app_menu(ui, app);
                 }
                 if is_source(&self.drag, app) {
                     ui.alpha *= 0.3;
@@ -1050,10 +1005,7 @@ impl StartMenu {
             }
         });
         match picked {
-            Some((app, true)) => {
-                self.uninstall_armed = false;
-                self.pin_bar = Some(app);
-            }
+            Some((app, true)) => self.app_menu(ui, &app),
             Some((app, false)) => self.launch(ui, &app),
             None => {}
         }
@@ -1609,7 +1561,7 @@ mod tests {
     #[test]
     fn enter_runs_the_command_said_but_never_steals_an_app() {
         let app = |n: &str| Item::App(App { name: n.into(), target: n.into(), icon: n.into() }, None);
-        let cmds = |q: &str| super::super::answer::answers(q, i18n::Lang::En, chrono::Utc::now(), None).into_iter().map(search::Item::Answer).collect::<Vec<_>>();
+        let cmds = |q: &str| super::super::answer::answers(q, lucent_core::i18n::Lang::En, chrono::Utc::now(), None).into_iter().map(search::Item::Answer).collect::<Vec<_>>();
         let pick = |q: &str, apps: &[Item]| default_pick(q, true, &cmds(q), apps);
         // A setting or a sum beats a loose app match.
         assert_eq!(pick("theme cobalt", &[app("Themes")]), Some(0));

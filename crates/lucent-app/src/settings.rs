@@ -166,8 +166,6 @@ enum Label {
     /// The Discord row (its own table, `discord_label`).
     Discord,
     /// The per-screen bars section and its switch (`screens_text`).
-    Screens,
-    PerScreen,
     /// The control takes the whole row.
     None,
 }
@@ -180,8 +178,6 @@ impl Label {
             Label::Raw(s) => s.to_string(),
             Label::Clock(n) => ui_fill(lang, "settings.clockN", &[("n", &(n + 1).to_string())]),
             Label::Discord => discord_label(lang).to_string(),
-            Label::Screens => screens_text(lang, 0).to_string(),
-            Label::PerScreen => screens_text(lang, 1).to_string(),
             Label::None => String::new(),
         }
     }
@@ -987,9 +983,6 @@ fn build() -> Table {
 
     // ------------------------------------------------ Appearance
     b.tab = Tab::Appearance;
-    b.sec(Label::Screens, None);
-    b.row(Label::PerScreen, None, toggle!(bars_per_screen));
-    b.row(Label::None, None, Ctl::Custom(Custom::Screens));
     b.sec(K("settings.glassCard"), None);
     b.row(K("settings.glassStyle"), Some("settings.glassStyleHint"), seg(&STYLE_IDS, |s| style_of(s).unwrap_or_default().into(), apply_style, |l, v| dk(l, &format!("style.{v}"), if v == "aura" { "Aura" } else { v })));
     b.row(K("settings.surface"), Some("settings.surfaceDesc"), Ctl::Custom(Custom::Themes(false)));

@@ -48,6 +48,8 @@ The UI follows the **WinGlass** fork's look. Upstream restyles of these areas ar
   that menu we take only the Start button shapes and « lock widgets ».
 - « Desktop only » visibility is gone: WinGlass's « Stay visible on the desktop » replaces it.
 - An always-visible bar does not follow the cursor to another screen (only with auto-hide).
+- No « a different bar on each screen » (`bars_per_screen`): the row is gone and the setting is forced off on load,
+  since one dock follows the cursor (PR #27).
 
 ## Widgets
 - Search results: right click opens the bar's glass context menu (run as admin, open location), not pills over the results (PR #27).

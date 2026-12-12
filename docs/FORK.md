@@ -32,6 +32,8 @@ The UI follows the **WinGlass** fork's look. Upstream restyles of these areas ar
 
 ## Lucent menu (Start)
 - Its own pins (`kv.start_pins`, WinGlass `startPins` imported once); no fallback to the dock pins.
+  Upstream's pin tile colours and « Pin to dock » / « Open file location » (3.0.10) are taken, but a colour is
+  saved only in `kv.start_pins` (upstream's `start_pin_values` fallback to the dock pins is not).
 - Option rows = WinGlass's set, each hideable (`sysmenuHidden`, WinGlass ids): Wi-Fi, Bluetooth, hotspot, sound,
   mic, night light, clear, ambiance, DND, bulge, capture, keep awake, dark theme, empty bin, screenshot, Windows
   settings (`MENU_OPTS` in `widgets/start.rs`, which also carries each option's glyph).
@@ -79,6 +81,9 @@ The UI follows the **WinGlass** fork's look. Upstream restyles of these areas ar
 - Menus and flyouts (search included) take the dock's glass tint and frost (`dock_theme` in dock.rs).
 - `keep_on_screen` (main.rs): every tick a dock that is slid away without being auto-hidden, or meant to be
   shown but not, is put back after 2 s; with auto-hide off at once.
+
+## Links
+- Credits and the « Thanks » row (3.0.9) point to this fork's repo (CREDITS.md, README#thanks).
 
 ## From the Tauri Lucent fork (AlbyToniolo-byte/Lucent)
 - Pins survive app updates (versioned folders, MSIX by AUMID); calendar recurrence rules; `-3^2` in the

@@ -77,6 +77,7 @@ pub const CATALOG: &[Def] = &[
     Def { id: "leetcode", name: "LeetCode", desc: "Problems solved and daily streak", category: "Developer", sizes: &["1x1", "2x1"], keywords: "algorithms streak" },
     Def { id: "api-counter", name: "API Counter", desc: "Any JSON endpoint metric", category: "Developer", sizes: &["1x1", "2x1"], keywords: "webhook metric json" },
     Def { id: "quick-toggles", name: "Quick Toggles", desc: "Wi-Fi, Bluetooth, Hotspot and Focus", category: "System", sizes: &["2x1", "3x1"], keywords: "wifi bluetooth hotspot dnd radio" },
+    Def { id: "wifi", name: "Wi-Fi", desc: "The network in use, its signal, and the network list", category: "System", sizes: &["1x1", "2x1"], keywords: "wifi wi-fi wlan réseau network internet signal" },
     Def { id: "cpu", name: "CPU", desc: "Processor load sparkline", category: "System", sizes: &["1x1", "2x1", "3x1"], keywords: "processor load" },
     Def { id: "ram", name: "Memory", desc: "RAM in use", category: "System", sizes: &["1x1", "2x1", "3x1"], keywords: "ram memory" },
     Def { id: "mic", name: "Microphone", desc: "Mute switch, live level and which app is listening", category: "System", sizes: &["1x1", "2x1"], keywords: "microphone micro mute sourdine couper call appel" },
@@ -577,7 +578,7 @@ mod tests {
 
     #[test]
     fn the_catalog_matches_the_dock() {
-        assert_eq!(CATALOG.len(), 63);
+        assert_eq!(CATALOG.len(), 64);
         for d in CATALOG {
             assert!(CATEGORIES.contains(&d.category));
             assert!(crate::widgets::KNOWN.iter().any(|(id, _)| *id == d.id), "{} unknown to the dock", d.id);
@@ -605,7 +606,7 @@ mod tests {
         assert!(search("MÉTÉO", None, Lang::Fr, &none).iter().any(|d| d.id == "weather"));
         assert!(search("usage opus", None, Lang::En, &none).iter().all(|d| d.id == "claude"));
         assert!(search("", Some("AI"), Lang::En, &none).iter().all(|d| d.category == "AI"));
-        assert_eq!(search("", None, Lang::En, &none).len(), 63);
+        assert_eq!(search("", None, Lang::En, &none).len(), 64);
         assert!(!search("", None, Lang::En, &["weather".to_string()]).iter().any(|d| d.id == "weather"));
         // smartFilter: typos and synonyms, best first.
         assert_eq!(search("wether", None, Lang::En, &none).first().map(|d| d.id), Some("weather"));

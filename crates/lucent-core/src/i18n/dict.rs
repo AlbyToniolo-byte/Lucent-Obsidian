@@ -95,6 +95,13 @@ type Dict = HashMap<&'static str, &'static str>;
 /// that has the key wins; the other languages are in `i18n/native.txt`.
 pub const NATIVE: &[(&str, &str, &str)] = &[
     ("menu.pinStart", "Pin to Start menu", "Épingler au menu Démarrer"),
+    ("prayer.jakimZone", "JAKIM zone", "Zone JAKIM"),
+    ("prayer.jakimZoneHint", "Official times from JAKIM e-Solat for your zone", "Horaires officiels JAKIM e-Solat de votre zone"),
+    ("widget.wifi.name", "Wi-Fi", "Wi-Fi"),
+    ("widget.wifi.desc", "The network in use, its signal, and the network list", "Le réseau utilisé, son signal et la liste des réseaux"),
+    ("net.notConnected", "Not connected", "Non connecté"),
+    ("net.connectedShort", "Connected", "Connecté"),
+    ("settings.thanks", "Thanks to everyone who reported bugs", "Merci à tous ceux qui ont signalé des bugs"),
     ("menu.unpinStart", "Unpin from Start menu", "Détacher du menu Démarrer"),
     ("menu.pinBoth", "Pin to dock and Start menu", "Épingler au dock et au menu Démarrer"),
     ("menu.startPicture", "Image or GIF…", "Image ou GIF…"),

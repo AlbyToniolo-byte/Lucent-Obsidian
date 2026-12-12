@@ -45,6 +45,7 @@ const FIELD_H: f32 = 32.0;
 /// `Ui::scroll` ids: the pane, the search results.
 const PANE: u64 = 10;
 const RESULTS: u64 = 11;
+const NAV_SCROLL: u64 = 12;
 /// A search jump outlines its row this long.
 const FLASH: Duration = Duration::from_millis(1400);
 /// City / mosque search starts this long after the last key.
@@ -799,6 +800,11 @@ impl Recipe {
 
 fn data_dir() -> String {
     std::env::var("APPDATA").map(|a| format!("{a}\\lucent")).unwrap_or_default()
+}
+
+/// False for « forget a secret » when that secret is not stored: nothing to remove.
+fn stored(cmd: Cmd, c: &Ctx) -> bool {
+    !matches!(cmd, Cmd::Forget(name) if !c.secrets.iter().any(|s| s == name))
 }
 
 fn calendar_status(c: &Ctx) -> String {
@@ -1833,8 +1839,11 @@ impl State {
             }
         } else {
             let mut pick = None;
-            ui.clipped(area, |ui| {
-                let mut y = top;
+            // Every tab, scrolled when the window is too short for them all (« Informazioni » went under the version).
+            let nav_h: f32 = NAV.iter().map(|(_, items)| 26.0 + 34.0 * items.len() as f32).sum();
+            self.hot.push(area);
+            ui.scroll(NAV_SCROLL, area, nav_h, |ui, off| {
+                let mut y = top - off;
                 for (group, items) in NAV {
                     ui.label(tr(lang, group), 12.0, 500, ui.at(sb, pad, iw), iw, y + 8.0, Align::Start, t.faint);
                     y += 20.0;
@@ -1853,7 +1862,8 @@ impl State {
                         ui.loaded_mask(&crate::ui::icons::lucide_key(nav_icon(tab)), [ui.at(row, 12.0, 16.0), y + 8.0, 16.0, 16.0], ink);
                         let lw = row[2] - 46.0;
                         ui.label(tab_label(lang, tab), 13.0, if on { 600 } else { 500 }, ui.at(row, 38.0, lw), lw, y + 16.0, Align::Start, if on { t.text } else { t.muted });
-                        if ui.clicked(row) {
+                        // A row cut by the scroll answers only inside the list.
+                        if ui.clicked(row) && inside(area, ui.input.cursor) {
                             pick = Some(tab);
                         }
                         y += 34.0;
@@ -1973,6 +1983,7 @@ impl State {
                 (w + 6.0 * list.len().saturating_sub(1) as f32, PILL_H)
             }
             Ctl::Info(f, btn) => {
+                let btn = btn.filter(|b| stored(b.1, c));
                 let tw = ui.measure(&f(c), 12.0, 400).min(320.0);
                 let bw = btn.map_or(0.0, |(l, _)| pill_w(ui, &l.text(lang), false) + 8.0);
                 (tw + bw, PILL_H)
@@ -2095,7 +2106,9 @@ impl State {
         for (si, sec) in tb.secs.iter().enumerate().filter(|(_, x)| x.tab == tab && (tab != Tab::Gaming || is_launcher(x) == self.launcher)).collect::<Vec<_>>() {
             let desc = self.sec_desc(sec, s, lang).map(|d| self.wrap_text(ui, &d, 12.0, cw - 4.0)).unwrap_or_default();
             let mut rows = Vec::new();
-            let shown: Vec<usize> = tb.rows.iter().enumerate().filter(|(_, x)| x.sec == si && (x.show)(s)).map(|(i, _)| i).collect();
+            // The screen picker is empty (one bar for every screen): no blank row with its divider.
+            let screens = s.bars_per_screen && self.screens > 1;
+            let shown: Vec<usize> = tb.rows.iter().enumerate().filter(|(_, x)| x.sec == si && (x.show)(s) && (screens || !matches!(x.ctl, Ctl::Custom(Custom::Screens)))).map(|(i, _)| i).collect();
             let is_dial = |me: &mut Self, ui: &mut Ui, i: usize| matches!(tb.rows[i].ctl, Ctl::Slider { .. }) && me.natural(ui, &tb.rows[i], s, c).0 == f32::MAX;
             let mut k = 0;
             while k < shown.len() {
@@ -2342,6 +2355,7 @@ impl State {
                 }
             }
             Ctl::Info(f, btn) => {
+                let btn = btn.filter(|b| stored(b.1, c));
                 let bw = btn.map_or(0.0, |(l, _)| pill_w(ui, &l.text(lang), false) + 8.0);
                 let tw = r[2] - bw;
                 let line = f(c);

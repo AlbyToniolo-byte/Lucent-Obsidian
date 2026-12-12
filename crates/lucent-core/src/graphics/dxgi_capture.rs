@@ -403,6 +403,11 @@ fn extra_loop(label: String, slot: Arc<ExtraSlot>) {
                     capture = Some(c);
                     slot.force.store(true, Ordering::SeqCst);
                 }
+                Err(err) if err == NO_OUTPUT => {
+                    capture = None;
+                    std::thread::sleep(OFF_SCREEN_RETRY);
+                    continue;
+                }
                 Err(_) => {
                     capture = None;
                     failures += 1;
@@ -620,6 +625,12 @@ pub fn adapter_ids_for(rect: &RECT) -> Option<(u32, u32)> {
     Some((desc.VendorId, desc.DeviceId))
 }
 
+/// The dock's rect is on no screen: slid off the edge by auto-hide. Not a failure: retried shortly, with no backoff.
+/// Counted as one, the backoff reached 5 s over a few hides and a dock revealed over a window kept its old picture
+/// (flat, not glass) for seconds; on the desktop, where it never hides, it stayed glass.
+const NO_OUTPUT: &str = "no DXGI output under the dock";
+const OFF_SCREEN_RETRY: Duration = Duration::from_millis(100);
+
 fn find_output(target: &RECT) -> Option<(IDXGIAdapter1, IDXGIOutput1, DXGI_OUTPUT_DESC)> {
     let cx = (target.left + target.right) / 2;
     let cy = (target.top + target.bottom) / 2;
@@ -662,7 +673,7 @@ fn overlap(a: &RECT, b: &RECT) -> i64 {
 
 impl Capture {
     fn create(target: &RECT) -> Result<Capture, String> {
-        let (adapter, output, desc) = find_output(target).ok_or("no DXGI output under the dock")?;
+        let (adapter, output, desc) = find_output(target).ok_or(NO_OUTPUT)?;
         if desc.Rotation != DXGI_MODE_ROTATION_IDENTITY && desc.Rotation != DXGI_MODE_ROTATION_UNSPECIFIED {
             return Err("rotated displays are not supported by liquid glass".into());
         }
@@ -940,6 +951,11 @@ pub fn start(sink: Sink) {
                             FORCE_FULL.store(true, Ordering::SeqCst);
                             PANEL_FORCE.store(true, Ordering::SeqCst);
                             set_status("running");
+                        }
+                        Err(err) if err == NO_OUTPUT => {
+                            capture = None;
+                            std::thread::sleep(OFF_SCREEN_RETRY);
+                            continue;
                         }
                         Err(err) => {
                             set_status(&format!("error: {err}"));

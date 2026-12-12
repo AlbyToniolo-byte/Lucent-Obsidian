@@ -105,6 +105,18 @@ impl Caret {
         self.at = i;
     }
 
+    /// Types `with` at the caret (over the selection), newlines kept: the multi-line Quick Notes editor.
+    pub(crate) fn insert(&mut self, text: &mut String, with: &str) {
+        self.sync(text);
+        self.replace(text, with);
+    }
+
+    /// Moves the caret to char `to` (`select`: the selection follows).
+    pub(crate) fn move_to(&mut self, text: &str, to: usize, select: bool) {
+        self.sync(text);
+        self.go(to.min(self.len), select);
+    }
+
     fn go(&mut self, to: usize, select: bool) {
         if select {
             self.anchor.get_or_insert(self.at);
@@ -120,6 +132,34 @@ impl Caret {
         self.at = a + with.chars().count();
         self.anchor = None;
         self.len = text.chars().count();
+    }
+}
+
+/// Chars where the line holding char `at` starts and ends (its `\n` excluded).
+pub(crate) fn line_bounds(text: &str, at: usize) -> (usize, usize) {
+    let chars: Vec<char> = text.chars().collect();
+    let at = at.min(chars.len());
+    let start = chars[..at].iter().rposition(|&c| c == '\n').map_or(0, |i| i + 1);
+    let end = chars[at..].iter().position(|&c| c == '\n').map_or(chars.len(), |i| at + i);
+    (start, end)
+}
+
+/// Char `at` moved one line up (`down` false) or down, at the same column or the end of a shorter line.
+pub(crate) fn vertical(text: &str, at: usize, down: bool) -> usize {
+    let (start, end) = line_bounds(text, at);
+    let col = at.min(end) - start;
+    if down {
+        if end >= text.chars().count() {
+            return end;
+        }
+        let (s, e) = line_bounds(text, end + 1);
+        (s + col).min(e)
+    } else {
+        if start == 0 {
+            return 0;
+        }
+        let (s, e) = line_bounds(text, start - 1);
+        (s + col).min(e)
     }
 }
 
@@ -150,6 +190,23 @@ mod tests {
 
     fn t(s: &str) -> KeyIn {
         KeyIn::Text(s.into())
+    }
+
+    #[test]
+    fn lines_move_up_and_down_by_column() {
+        let s = "abc\nd\nefgh";
+        assert_eq!(line_bounds(s, 0), (0, 3));
+        assert_eq!(line_bounds(s, 4), (4, 5));
+        assert_eq!(line_bounds(s, 9), (6, 10));
+        assert_eq!(vertical(s, 2, true), 5, "a shorter line: its end");
+        assert_eq!(vertical(s, 5, true), 7);
+        assert_eq!(vertical(s, 8, false), 5);
+        assert_eq!(vertical(s, 1, false), 0);
+        assert_eq!(vertical(s, 7, true), 10);
+        let (mut t, mut c) = (s.to_string(), Caret::default());
+        c.move_to(&t, 3, false);
+        c.insert(&mut t, "\nX");
+        assert_eq!((t.as_str(), c.at), ("abc\nX\nd\nefgh", 5));
     }
 
     #[test]

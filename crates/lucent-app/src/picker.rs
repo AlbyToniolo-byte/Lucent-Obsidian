@@ -60,6 +60,7 @@ pub const CATALOG: &[Def] = &[
     Def { id: "pomodoro", name: "Pomodoro", desc: "25-minute focus rounds with breaks", category: "Productivity", sizes: &["1x1", "2x1"], keywords: "focus timer" },
     Def { id: "todos", name: "Todos", desc: "Checkable tasks saved locally", category: "Productivity", sizes: &["1x1", "2x1", "3x1"], keywords: "tasks checklist" },
     Def { id: "day-timeline", name: "Day Timeline", desc: "Today's events on a line, with a marker for now", category: "Productivity", sizes: &["2x1", "3x1"], keywords: "agenda schedule today journée fil planning" },
+    Def { id: "notifications", name: "Notifications", desc: "Windows' notification center: read, open or clear what apps sent you", category: "Productivity", sizes: &["1x1", "2x1"], keywords: "notification center centre action alerts messages cloche bell toast" },
     Def { id: "clipboard", name: "Clipboard", desc: "Recent texts and images; click one to paste it again", category: "Productivity", sizes: &["1x1", "2x1"], keywords: "copy paste history presse-papiers copier coller historique" },
     Def { id: "notes", name: "Quick Notes", desc: "Popover scratchpad saved as you type", category: "Productivity", sizes: &["1x1", "2x1"], keywords: "scratchpad memo" },
     Def { id: "stripe", name: "Stripe", desc: "30-day revenue, goal ring and sparkline", category: "Revenue", sizes: &["1x1", "2x1", "3x1"], keywords: "payments mrr sales" },
@@ -84,7 +85,7 @@ pub const CATALOG: &[Def] = &[
     Def { id: "gpu", name: "GPU", desc: "Graphics load and video memory", category: "System", sizes: &["1x1", "2x1", "3x1"], keywords: "graphics vram video carte graphique" },
     Def { id: "cpu-temp", name: "CPU Temp", desc: "Needs LibreHardwareMonitor open on most PCs", category: "System", sizes: &["1x1", "2x1", "3x1"], keywords: "temperature thermal" },
     Def { id: "network", name: "Network", desc: "Upload and download throughput", category: "System", sizes: &["1x1", "2x1", "3x1"], keywords: "bandwidth speed internet" },
-    Def { id: "device-battery", name: "Device batteries", desc: "Mouse, keyboard and headset charge (Bluetooth, Logitech)", category: "System", sizes: &["1x1", "2x1", "3x1"], keywords: "battery mouse keyboard headset controller bluetooth logitech souris clavier casque manette" },
+    Def { id: "device-battery", name: "Device batteries", desc: "Mouse, keyboard, headset and controller charge", category: "System", sizes: &["1x1", "2x1", "3x1"], keywords: "battery mouse keyboard headset controller bluetooth logitech souris clavier casque manette" },
     Def { id: "tapo-strip", name: "Tapo LED Strip", desc: "Power, colour and brightness of a Tapo L900 strip", category: "System", sizes: &["1x1", "2x1"], keywords: "tapo led strip ruban light luce l900 rgb" },
     Def { id: "battery", name: "Battery", desc: "Charge level and charging state", category: "System", sizes: &["1x1", "2x1"], keywords: "power charge" },
     Def { id: "storage", name: "Free Storage", desc: "Free space on the system drive", category: "System", sizes: &["1x1", "2x1"], keywords: "disk space drive" },
@@ -106,6 +107,7 @@ pub const CATALOG: &[Def] = &[
     Def { id: "stopwatch", name: "Stopwatch", desc: "Start, pause and reset", category: "Utilities", sizes: &["1x1", "2x1"], keywords: "timer lap" },
     Def { id: "desktops", name: "Virtual Desktops", desc: "Task View desktops: click a dot to switch, wheel to move, add one", category: "System", sizes: &["1x1", "2x1", "3x1"], keywords: "bureaux virtuels task view workspaces espaces desktop" },
     Def { id: "folder", name: "App Folder", desc: "Group apps in one tile, with your own picture or GIF", category: "Productivity", sizes: &["auto"], keywords: "dossier folder apps group gif image" },
+    Def { id: "links", name: "Lucent links", desc: "The Lucent Discord server and GitHub page, one click away", category: "Utilities", sizes: &["1x1", "2x1"], keywords: "discord github website site lien links lucent support community communauté" },
     Def { id: "shelf", name: "File Shelf", desc: "Drop files on it to keep them at hand, copy them out to paste anywhere", category: "Productivity", sizes: &["1x1", "2x1"], keywords: "étagère drop glisser files fichiers yoink dropover" },
 ];
 
@@ -226,6 +228,11 @@ impl Picker {
         let item = Item { instance: format!("{}-{:x}{:x}", d.id, chrono::Utc::now().timestamp_millis(), self.seq), widget: d.id.into(), span: span_of(span) };
         // The app strip leads the dock (`newInstance` + `[item, ...current]`).
         if d.id == "apps" { self.items.insert(0, item) } else { self.items.push(item) }
+    }
+
+    /// The layout changed outside the picker (on the dock).
+    pub fn set_items(&mut self, items: Vec<Item>) {
+        self.items = items;
     }
 
     fn remove_last(&mut self, id: &str) {
@@ -570,7 +577,7 @@ mod tests {
 
     #[test]
     fn the_catalog_matches_the_dock() {
-        assert_eq!(CATALOG.len(), 61);
+        assert_eq!(CATALOG.len(), 63);
         for d in CATALOG {
             assert!(CATEGORIES.contains(&d.category));
             assert!(crate::widgets::KNOWN.iter().any(|(id, _)| *id == d.id), "{} unknown to the dock", d.id);
@@ -598,7 +605,7 @@ mod tests {
         assert!(search("MÉTÉO", None, Lang::Fr, &none).iter().any(|d| d.id == "weather"));
         assert!(search("usage opus", None, Lang::En, &none).iter().all(|d| d.id == "claude"));
         assert!(search("", Some("AI"), Lang::En, &none).iter().all(|d| d.category == "AI"));
-        assert_eq!(search("", None, Lang::En, &none).len(), 61);
+        assert_eq!(search("", None, Lang::En, &none).len(), 63);
         assert!(!search("", None, Lang::En, &["weather".to_string()]).iter().any(|d| d.id == "weather"));
         // smartFilter: typos and synonyms, best first.
         assert_eq!(search("wether", None, Lang::En, &none).first().map(|d| d.id), Some("weather"));

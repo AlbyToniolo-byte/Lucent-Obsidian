@@ -5,8 +5,8 @@
 //! and executes transport commands sent over a channel.
 //!
 //! Session choice: Windows' "current" session is frequently a background browser tab, so Liner
-//! (tryliner.fun) wins whenever it has a session (playing first, then paused) before any other
-//! player is considered (see `session_rank`).
+//! (tryliner.fun) wins over it when both play, or when neither does. A paused Liner never hides a
+//! player that is playing (see `session_rank`).
 //!
 //! Liner is Electron/Chromium, which needs three kinds of resilience (see `win32/liner.rs`):
 //! * metadata goes transiently empty during crossfades -> fall back to the player's window title,
@@ -136,12 +136,12 @@ pub fn send(command: MediaCommand) -> Result<(), String> {
 // Pure decision logic (unit tested)
 // ---------------------------------------------------------------------------------------------
 
-/// Lower is better. Liner playing, Liner paused, then every other player.
+/// Lower is better. What plays comes before what is paused; Liner first within each.
 pub fn session_rank(aumid: &str, status: Status) -> u8 {
     match (liner::is_liner_aumid(aumid), status) {
         (true, Status::Playing) => 0,
-        (true, Status::Paused) => 1,
-        (false, Status::Playing) => 2,
+        (false, Status::Playing) => 1,
+        (true, Status::Paused) => 2,
         (false, Status::Paused) => 3,
         (true, _) => 4,
         (false, _) => 5,
@@ -154,6 +154,8 @@ pub struct Candidate {
     pub status: Status,
     /// This is the session Windows itself reports as current (tie-breaker within a rank).
     pub is_current: bool,
+    /// It names a track. A player without one would leave the widget empty, so it comes after those that do.
+    pub titled: bool,
 }
 
 /// Index of the session to present, or `None` when there are no sessions.
@@ -161,7 +163,7 @@ pub fn pick_session(candidates: &[Candidate]) -> Option<usize> {
     candidates
         .iter()
         .enumerate()
-        .min_by_key(|(index, c)| (session_rank(&c.aumid, c.status), !c.is_current, *index))
+        .min_by_key(|(index, c)| (!c.titled, session_rank(&c.aumid, c.status), !c.is_current, *index))
         .map(|(index, _)| index)
 }
 
@@ -270,6 +272,36 @@ fn observe(session: &GlobalSystemMediaTransportControlsSession) -> Observed {
     }
 }
 
+fn session_title(session: &GlobalSystemMediaTransportControlsSession) -> windows::core::Result<String> {
+    Ok(session.TryGetMediaPropertiesAsync()?.join()?.Title()?.to_string())
+}
+
+/// What Windows lists, for the diagnostic file: the app, its state and whether it names a track (never the title).
+pub fn players() -> serde_json::Value {
+    let read = || -> windows::core::Result<Vec<serde_json::Value>> {
+        unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        }
+        let list = GlobalSystemMediaTransportControlsSessionManager::RequestAsync()?.join()?.GetSessions()?;
+        (0..list.Size()?)
+            .map(|i| {
+                let s = list.GetAt(i)?;
+                let title = match session_title(&s) {
+                    Ok(t) if t.trim().is_empty() => "empty".to_string(),
+                    Ok(_) => "yes".to_string(),
+                    Err(e) => format!("error {:#X}", e.code().0),
+                };
+                Ok(serde_json::json!({ "app": session_aumid(&s), "status": session_status(&s).name(), "title": title }))
+            })
+            .collect()
+    };
+    match std::thread::spawn(move || read().map_err(|e| e.code().0)).join() {
+        Ok(Ok(list)) => list.into(),
+        Ok(Err(code)) => format!("error {code:#X}").into(),
+        Err(_) => "error".into(),
+    }
+}
+
 /// Every session plus the index of the one to present.
 fn choose_session(manager: &GlobalSystemMediaTransportControlsSessionManager) -> Option<(GlobalSystemMediaTransportControlsSession, String)> {
     let current = manager.GetCurrentSession().ok().map(|s| session_aumid(&s));
@@ -286,12 +318,15 @@ fn choose_session(manager: &GlobalSystemMediaTransportControlsSessionManager) ->
     if sessions.is_empty() {
         sessions.extend(manager.GetCurrentSession().ok());
     }
+    let several = sessions.len() > 1;
     let candidates: Vec<Candidate> = sessions
         .iter()
         .map(|s| {
             let aumid = session_aumid(s);
             let is_current = current.as_deref() == Some(aumid.as_str());
-            Candidate { status: session_status(s), is_current, aumid }
+            // Liner's title goes empty during crossfades and has its own fallback; a lone player has no rival.
+            let titled = !several || liner::is_liner_aumid(&aumid) || session_title(s).is_ok_and(|t| !t.trim().is_empty());
+            Candidate { status: session_status(s), is_current, titled, aumid }
         })
         .collect();
     let index = pick_session(&candidates)?;
@@ -589,6 +624,10 @@ fn run(app: Sink, rx: Receiver<Request>) {
     // After a command, look again every 100 ms for 2 s: an app slower than ACK_TIMEOUT still shows its new state at once.
     let mut fast_until = Instant::now();
     loop {
+        // Windows' media service restarted: the old manager only answers with errors.
+        if manager.as_ref().is_some_and(|m| m.GetSessions().is_err()) {
+            manager = None;
+        }
         if manager.is_none() {
             manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().and_then(|op| op.join()).ok();
         }
@@ -668,7 +707,7 @@ mod tests {
     }
 
     fn cand(aumid: &str, status: Status, is_current: bool) -> Candidate {
-        Candidate { aumid: aumid.into(), status, is_current }
+        Candidate { aumid: aumid.into(), status, is_current, titled: true }
     }
 
     #[test]
@@ -678,9 +717,11 @@ mod tests {
     }
 
     #[test]
-    fn paused_liner_beats_other_playing_players() {
-        let sessions = [cand("MSEdge", Status::Playing, true), cand("com.liner.desktop", Status::Paused, false)];
+    fn paused_liner_yields_to_a_playing_player() {
+        let sessions = [cand("com.liner.desktop", Status::Paused, true), cand("soundcloud-desktop.exe", Status::Playing, false)];
         assert_eq!(pick_session(&sessions), Some(1));
+        let both_paused = [cand("soundcloud-desktop.exe", Status::Paused, true), cand("com.liner.desktop", Status::Paused, false)];
+        assert_eq!(pick_session(&both_paused), Some(1));
     }
 
     #[test]
@@ -712,16 +753,33 @@ mod tests {
     }
 
     #[test]
+    fn a_player_without_a_title_never_hides_one_with_a_title() {
+        let blank = Candidate { titled: false, ..cand("game.exe", Status::Playing, true) };
+        assert_eq!(pick_session(&[blank.clone(), cand("soundcloud-desktop.exe", Status::Playing, false)]), Some(1));
+        assert_eq!(pick_session(&[blank.clone(), cand("soundcloud-desktop.exe", Status::Paused, false)]), Some(1));
+        assert_eq!(pick_session(&[blank]), Some(0));
+    }
+
+    /// `cargo test -p lucent-core live_players -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn live_players() {
+        let list = players();
+        println!("{list}");
+        assert!(list.is_array());
+    }
+
+    #[test]
     fn no_sessions_picks_nothing() {
         assert_eq!(pick_session(&[]), None);
     }
 
     #[test]
-    fn rank_order_is_liner_playing_liner_paused_then_others() {
+    fn rank_order_is_playing_then_paused_liner_first() {
         let ranks = [
             session_rank("Liner.exe", Status::Playing),
-            session_rank("Liner.exe", Status::Paused),
             session_rank("Spotify.exe", Status::Playing),
+            session_rank("Liner.exe", Status::Paused),
             session_rank("Spotify.exe", Status::Paused),
             session_rank("Liner.exe", Status::Changing),
             session_rank("Spotify.exe", Status::Closed),

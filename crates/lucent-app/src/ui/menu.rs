@@ -17,9 +17,15 @@ pub enum Action {
     Quit,
     /// « Retirer <widget> » (Lucent's widget menu): the widget melts out of the bar.
     RemoveWidget,
+    /// « Verrouiller les widgets » / « Déverrouiller »: no dragging, resizing or removing.
+    LockWidgets,
     /// Start button: pick a picture or GIF for it, or go back to the Lucent mark.
     StartPicture,
     StartPictureReset,
+    /// Start button: its shape.
+    StartSquare,
+    StartCircle,
+    StartOval,
     /// Pin choices: the dock, Lucent's Start menu, or both.
     PinStart,
     UnpinStart,
@@ -85,6 +91,7 @@ impl Action {
             Action::Settings => "settings",
             Action::Quit => "power",
             Action::RemoveWidget => "trash-2",
+            Action::LockWidgets => "lock",
             Action::StartPicture => "image-plus",
             Action::StartPictureReset => "image",
             Action::FramePicture => "image-plus",
@@ -94,6 +101,7 @@ impl Action {
             Action::AppIconReset => "image",
             Action::TaskManager => "activity",
             Action::Undo => "undo-2",
+            Action::StartSquare | Action::StartCircle | Action::StartOval => return None,
         })
     }
 }
@@ -142,7 +150,7 @@ pub fn app_entries_with(lang: Lang, windows: usize, can_launch: bool, pinned: bo
 
 /// On a widget (Lucent's « Retirer Cadre image » menu): remove it, then the bar's own entries.
 /// `frame`: an Image widget (Some), with a picture file it can float (true).
-pub fn widget_entries(lang: Lang, name: &'static str, frame: Option<bool>) -> Vec<Entry> {
+pub fn widget_entries(lang: Lang, name: &'static str, frame: Option<bool>, locked: bool) -> Vec<Entry> {
     let mut e = Vec::new();
     if let Some(has_file) = frame {
         e.push(entry(Action::FramePicture, i18n::ui(lang, "menu.framePicture"), '\u{EB9F}', true, false));
@@ -150,11 +158,22 @@ pub fn widget_entries(lang: Lang, name: &'static str, frame: Option<bool>) -> Ve
             e.push(entry(Action::FloatPicture, i18n::ui(lang, "menu.floatPicture"), '\u{E8A7}', true, false));
         }
     }
-    e.push(entry(Action::RemoveWidget, name, '\u{E74D}', true, frame.is_some()));
+    if !locked {
+        e.push(entry(Action::RemoveWidget, name, '\u{E74D}', true, frame.is_some()));
+    }
+    e.push(entry(Action::LockWidgets, i18n::ui(lang, if locked { "settings.unlockWidgets" } else { "settings.lockWidgets" }), '\u{E72E}', true, false));
     let mut rest = dock_entries(lang);
     rest[0].separator_before = true;
     e.extend(rest);
     e
+}
+
+/// The Start button's shapes, the current one checked. A side bar has no room for the oval.
+pub fn shape_entries(lang: Lang, round: bool, width: f64, side: bool) -> Vec<Entry> {
+    let now = if !round { Action::StartSquare } else if width > 1.0 && !side { Action::StartOval } else { Action::StartCircle };
+    let rows = [(Action::StartSquare, "Bouton carré", "Square button"), (Action::StartCircle, "Bouton rond", "Circle button"), (Action::StartOval, "Bouton ovale", "Oval button")];
+    let shown = if side { 2 } else { 3 };
+    rows[..shown].iter().enumerate().map(|(i, &(a, fr, en))| entry(a, i18n::bi(lang, fr, en), if a == now { '\u{E73E}' } else { ' ' }, true, i == 0)).collect()
 }
 
 /// On the Start button: its picture, then the bar's own entries.

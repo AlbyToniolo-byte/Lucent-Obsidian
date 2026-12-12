@@ -49,7 +49,7 @@ pub fn note(source: &str, level: &str, message: &str) {
     ring.push_back(json!({ "at": chrono::Local::now().format("%H:%M:%S").to_string(), "source": source, "level": level, "message": message }));
 }
 
-/// One of Lucent's own actions, for the report's « what happened before » trail (memory only, the last 50; a repeat of
+/// One of Lucent's own actions, for the report's Â« what happened before Â» trail (memory only, the last 50; a repeat of
 /// the last one counts up). Only code names: never keystrokes, window titles or other apps' content.
 /// `source`: a window label for clicks / menus, "settings", "winkey", "hotkey", or "system" for state changes.
 pub fn action(source: &str, what: &str) {
@@ -67,7 +67,7 @@ pub fn action(source: &str, what: &str) {
     ring.push_back(json!({ "at": at, "source": source, "what": what, "times": 1 }));
 }
 
-/// « settings changed: theme "rose" -> "white", accounts »: whitelisted settings with their values, the rest by name. Pure.
+/// Â« settings changed: theme "rose" -> "white", accounts Â»: whitelisted settings with their values, the rest by name. Pure.
 pub fn settings_changes(before: &Value, after: &Value) -> Option<String> {
     let (Some(before), Some(after)) = (before.as_object(), after.as_object()) else { return None };
     // Sorted: the map's order depends on serde_json's `preserve_order` feature.
@@ -148,7 +148,7 @@ fn mask_secrets(text: &str) -> String {
                 k += 1;
             }
             let value: String = lower[start..k].iter().collect();
-            // « Authorization: Bearer x »: the value is « Bearer », whose own value is the secret (next turn).
+            // Â« Authorization: Bearer x Â»: the value is Â« Bearer Â», whose own value is the secret (next turn).
             if start > end && WORDS.contains(&value.as_str()) {
                 out.extend(&chars[i..start]);
                 i = start;
@@ -192,11 +192,11 @@ fn sanitize_value(value: &mut Value, profile: Option<&str>, user: Option<&str>) 
 }
 
 /// Appearance and behaviour settings only: no location, accounts, providers, paths or custom CSS.
-const SETTINGS_KEYS: [&str; 38] = [
+const SETTINGS_KEYS: [&str; 42] = [
     "theme", "size", "position", "monitorPinned", "taskbarMode", "hideOnFullscreen", "fullscreenDwellReveal", "autoHideDock",
     "glassAllMonitors", "macosWindowAnimation", "windowAnimationStyle", "windowAnimationSpeed", "glassTint",
     "simulation", "doNotDisturb", "launchAtLogin", "ecoMode", "language", "glassFrostLevel", "clearMode", "musicAmbiance",
-    "glassBulge", "captureVisible", "disabledModules", "appsScope", "winKeySearch", "winKeyMenu", "altTab", "searchHotkey", "windowOverlap",
+    "glassBulge", "soundWave", "musicBulge", "captureVisible", "disabledModules", "appsScope", "winKeySearch", "winKeyMenu", "altTab", "altTabHover", "adminKeys", "searchHotkey", "windowOverlap",
     "dockOffset", "fullWidth", "barOutline", "startButtonWidth", "startButtonFit", "dockRadius", "glassRefraction", "schema",
 ];
 

@@ -33,6 +33,32 @@ const FONT_FILES: [&str; 15] = [
     "meiryo.ttc",
 ];
 
+/// The interface fonts Settings offers, by family name (Inter is built in, the others come with Windows).
+/// The first is the default: Segoe UI Variable when installed, else Inter (this fork's choice, docs/FORK.md).
+pub const FONTS: [&str; 10] = ["Segoe UI Variable", "Inter", "Segoe UI", "Bahnschrift", "Calibri", "Verdana", "Trebuchet MS", "Georgia", "Consolas", "Comic Sans MS"];
+
+/// Files of a font of `FONTS` not already in `FONT_FILES`.
+fn font_files(family: &str) -> &'static [&'static str] {
+    match family {
+        "Bahnschrift" => &["bahnschrift.ttf"],
+        "Calibri" => &["calibri.ttf", "calibrib.ttf"],
+        "Verdana" => &["verdana.ttf", "verdanab.ttf"],
+        "Trebuchet MS" => &["trebuc.ttf", "trebucbd.ttf"],
+        "Georgia" => &["georgia.ttf", "georgiab.ttf"],
+        "Consolas" => &["consola.ttf", "consolab.ttf"],
+        "Comic Sans MS" => &["comic.ttf", "comicbd.ttf"],
+        _ => &[],
+    }
+}
+
+static FONT: std::sync::Mutex<&str> = std::sync::Mutex::new(FONTS[0]);
+
+/// The interface font of every `Text` made from now on (`set_locale` remakes one); an unknown name is the default.
+pub fn set_font(family: &str) {
+    let f = FONTS.into_iter().find(|f| *f == family).unwrap_or(FONTS[0]);
+    *FONT.lock().unwrap_or_else(|e| e.into_inner()) = f;
+}
+
 /// Which face a string is set in.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct TextStyle {
@@ -86,8 +112,8 @@ pub struct Text {
     /// A frame's strings are being shaped: the cache must not be cleared under them.
     preparing: bool,
     icon_family: Option<String>,
-    /// Segoe UI Variable when installed, else the embedded Inter.
-    ui_family: String,
+    /// The interface font (`set_font`): Segoe UI Variable (else Inter) by default.
+    family: String,
     /// `han_family` of the UI language.
     han: &'static str,
     prepared: [bool; 2],
@@ -108,9 +134,27 @@ pub const INTER: &str = "Inter Variable";
 /// shortcut: a size threshold instead of the monitor scale (`Text` does not know it), pass the scale if it misjudges.
 const HINT_MAX_PX: f32 = 17.0;
 
+fn fonts_dir() -> PathBuf {
+    std::env::var_os("WINDIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows")).join("Fonts")
+}
+
+/// Load `family` into `db`; the family to use: Inter when Windows does not have it.
+fn load_family(db: &mut fontdb::Database, family: &'static str) -> &'static str {
+    for file in font_files(family) {
+        let _ = db.load_font_file(fonts_dir().join(file));
+    }
+    if db.faces().any(|f| f.families.iter().any(|(n, _)| n == family)) { family } else { INTER }
+}
+
+/// Most Windows fonts come in regular and bold only, and cosmic-text leaves a family for another font rather than
+/// take its nearest weight: ask for one the family has.
+fn family_weight(family: &str, weight: u16) -> Weight {
+    Weight(if font_files(family).len() == 2 { if weight >= 600 { 700 } else { 400 } } else { weight })
+}
+
 fn load_font_db() -> (fontdb::Database, Option<String>, String) {
     let mut db = fontdb::Database::new();
-    let dir = std::env::var_os("WINDIR").map(PathBuf::from).unwrap_or_else(|| PathBuf::from(r"C:\Windows")).join("Fonts");
+    let dir = fonts_dir();
     for file in FONT_FILES {
         let _ = db.load_font_file(dir.join(file));
     }
@@ -130,14 +174,17 @@ fn load_font_db() -> (fontdb::Database, Option<String>, String) {
 impl Text {
     /// `locale`: BCP 47 tag of the UI language ("ja", "ko", "zh-CN", ...): picks the CJK fallback for Han text.
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat, locale: &str) -> Text {
-        let (db, icon_family, ui_family) = font_db();
+        let (mut db, icon_family, ui_family) = font_db();
+        // The first of `FONTS` is this fork's default: Segoe UI Variable when installed, else Inter.
+        let pick = *FONT.lock().unwrap_or_else(|e| e.into_inner());
+        let family = if pick == FONTS[0] { ui_family } else { load_family(&mut db, pick).to_string() };
         let fonts = FontSystem::new_with_locale_and_db(locale.to_string(), db);
         let cache = Cache::new(device);
         // Web: blend in gamma space like the WebView did (the swapchain is a non-sRGB UNORM format).
         let mut atlas = TextAtlas::with_color_mode(device, queue, &cache, format, ColorMode::Web);
         let renderers = std::array::from_fn(|_| TextRenderer::new(&mut atlas, device, wgpu::MultisampleState::default(), None));
         let viewport = Viewport::new(device, &cache);
-        Text { fonts, swash: SwashCache::new(), atlas, renderers, viewport, buffers: HashMap::new(), preparing: false, icon_family, ui_family, han: han_family(locale), prepared: [false; 2] }
+        Text { fonts, swash: SwashCache::new(), atlas, renderers, viewport, buffers: HashMap::new(), preparing: false, icon_family, family, han: han_family(locale), prepared: [false; 2] }
     }
 
     /// Whether menu glyphs can be drawn (an icon font is installed).
@@ -161,9 +208,9 @@ impl Text {
             };
             let family = match (&self.icon_family, style.icons) {
                 (Some(name), true) => Family::Name(name),
-                _ if display => Family::Name(INTER),
+                _ if display => Family::Name(&self.family),
                 _ if has_han(text) => Family::Name(self.han),
-                _ => Family::Name(&self.ui_family),
+                _ => Family::Name(&self.family),
             };
             // Small text is hinted (crisp stems, like WinGlass's DirectWrite text); larger text keeps its outlines
             // unsnapped, the smooth look hinting would make jagged there.
@@ -171,7 +218,8 @@ impl Text {
             // Tabular digits (WinGlass: `font-feature-settings: "tnum"`): counters and clocks never jitter.
             let mut features = FontFeatures::new();
             features.enable(FeatureTag::new(b"tnum"));
-            let attrs = Attrs::new().family(family).weight(Weight(style.weight)).cache_key_flags(flags).font_features(features);
+            let weight = if family == Family::Name(&self.family) { family_weight(&self.family, style.weight) } else { Weight(style.weight) };
+            let attrs = Attrs::new().family(family).weight(weight).cache_key_flags(flags).font_features(features);
             buffer.set_size(None, None);
             buffer.set_text(text, &attrs, Shaping::Advanced, None);
             buffer.shape_until_scroll(&mut self.fonts, false);
@@ -270,6 +318,26 @@ mod tests {
 
 #[cfg(test)]
 mod inter_face {
+    #[test]
+    fn every_font_offered_is_the_one_drawn() {
+        use super::*;
+        for family in FONTS.into_iter().skip(1) {
+            let (mut db, _, _) = load_font_db();
+            if load_family(&mut db, family) != family {
+                continue; // Not on this machine.
+            }
+            let mut fonts = FontSystem::new_with_locale_and_db("en".to_string(), db);
+            for weight in [400, 500, 600, 700] {
+                let mut b = Buffer::new(&mut fonts, Metrics::new(14.0, 18.0));
+                b.set_text("Music 12:30", &Attrs::new().family(Family::Name(family)).weight(family_weight(family, weight)), Shaping::Advanced, None);
+                b.shape_until_scroll(&mut fonts, false);
+                for g in b.layout_runs().flat_map(|r| r.glyphs.iter()) {
+                    assert_eq!(fonts.db().face(g.font_id).expect("face").families[0].0, family, "{family} {weight}");
+                }
+            }
+        }
+    }
+
     #[test]
     fn the_embedded_inter_is_found_by_its_family_name() {
         let (db, ..) = super::load_font_db();

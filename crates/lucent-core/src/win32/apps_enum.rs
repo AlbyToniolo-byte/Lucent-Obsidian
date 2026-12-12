@@ -245,19 +245,28 @@ pub fn window_title(hwnd: HWND) -> String {
     }
 }
 
-fn is_cloaked(hwnd: HWND) -> bool {
+/// DWM_CLOAKED_* bits of a window (0 = drawn).
+fn cloak(hwnd: HWND) -> u32 {
     let mut cloaked: u32 = 0;
     unsafe {
-        DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &mut cloaked as *mut u32 as *mut _, std::mem::size_of::<u32>() as u32)
-            .is_ok()
-            && cloaked != 0
+        let _ = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &mut cloaked as *mut u32 as *mut _, std::mem::size_of::<u32>() as u32);
     }
+    cloaked
+}
+
+/// DWM_CLOAKED_APP: the app cloaked the window itself.
+const CLOAKED_APP: u32 = 0x1;
+
+/// Hidden like Windows' taskbar hides it: cloaked by the shell (another virtual desktop) or through its owner. A window
+/// its own app cloaked stays listed, as on the taskbar: a browser window restored in the background, never opened yet.
+fn hidden_by_cloak(cloak: u32) -> bool {
+    cloak & !CLOAKED_APP != 0
 }
 
 /// Taskbar-eligible: visible, unowned (or WS_EX_APPWINDOW), not a tool window, not cloaked, titled.
 fn is_taskbar_window(hwnd: HWND) -> bool {
     unsafe {
-        if !IsWindowVisible(hwnd).as_bool() || is_cloaked(hwnd) {
+        if !IsWindowVisible(hwnd).as_bool() || hidden_by_cloak(cloak(hwnd)) {
             return false;
         }
         let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
@@ -357,6 +366,10 @@ unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> BOOL 
     let mut pid = pid;
     let mut exe = process_image_path(pid).unwrap_or_default();
     if exe.to_ascii_lowercase().ends_with("applicationframehost.exe") {
+        // A cloaked UWP frame is a suspended or closed app (Settings, Calculator): the taskbar does not list it.
+        if cloak(hwnd) != 0 {
+            return BOOL(1);
+        }
         if let Some(real_pid) = resolve_uwp_pid(hwnd, pid) {
             if let Some(real) = process_image_path(real_pid) {
                 exe = real;
@@ -846,7 +859,7 @@ fn is_explorer_aumid(aumid: &str) -> bool {
 
 #[cfg(test)]
 mod claim_tests {
-    use super::{Pin, exe_matches, is_explorer_aumid, pin_exe};
+    use super::{Pin, exe_matches, hidden_by_cloak, is_explorer_aumid, pin_exe};
 
     #[test]
     fn file_explorer_pins_claim_explorer_windows() {
@@ -857,6 +870,14 @@ mod claim_tests {
             assert!(pin_exe(&pin(target)).is_some_and(|e| e.to_ascii_lowercase().ends_with(r"\explorer.exe")), "{target}");
         }
         assert_eq!(pin_exe(&pin(r"shell:AppsFolder\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App")), None);
+    }
+
+    #[test]
+    fn only_shell_or_inherited_cloaking_hides_a_window() {
+        assert!(!hidden_by_cloak(0));
+        assert!(!hidden_by_cloak(0x1), "a window its app cloaked is still on the taskbar");
+        assert!(hidden_by_cloak(0x2), "another virtual desktop");
+        assert!(hidden_by_cloak(0x4) && hidden_by_cloak(0x3));
     }
 
     #[test]
@@ -1649,6 +1670,36 @@ fn activate_packaged(aumid: &str) -> windows::core::Result<u32> {
 /// Restore + focus a visible top-level window whose process is `exe`. False when there is none, or
 /// when Windows refused to restore it (an elevated window): the caller then relaunches, and the
 /// app's own single-instance logic surfaces it.
+/// The media tile's « open the player ». SMTC names a desktop player by its bare exe (`Spotify.exe`), never a path, so
+/// the shell could not run it (« The system cannot find the file ») or started a second copy. Its own window by exe
+/// name, a packaged player by AUMID, else its running executable again (single-instance players show their window
+/// from the tray). A player that is not running is never started.
+pub fn show_player(source: &str) -> Result<(), String> {
+    use super::meter::{exe_key, same_app};
+    let source = source.to_string();
+    on_launch_thread(move || {
+        unsafe {
+            let _ = AllowSetForegroundWindow(ASFW_ANY);
+        }
+        if source.contains('!') {
+            return activate_packaged(&source).map(drop).map_err(|e| e.to_string());
+        }
+        let key = exe_key(&source);
+        if key.is_empty() {
+            return Ok(());
+        }
+        if let Some(w) = enumerate_windows().into_iter().find(|w| w.app_id.is_none() && same_app(&key, &exe_key(&w.exe))) {
+            if surface_existing(&w.exe) {
+                return Ok(());
+            }
+        }
+        match super::tray_icons::processes().into_iter().find(|(_, path)| same_app(&key, &exe_key(path))) {
+            Some((_, path)) => shell_open(&path, None),
+            None => Ok(()),
+        }
+    })
+}
+
 fn surface_existing(exe: &str) -> bool {
     // Every folder window is explorer.exe: "open File Explorer" must not just focus one of them.
     if Path::new(exe).file_name().is_some_and(|n| n.eq_ignore_ascii_case("explorer.exe")) {

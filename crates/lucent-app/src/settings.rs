@@ -273,6 +273,8 @@ enum Custom {
     Screens,
     /// The theme list as small bars (true: the old colours).
     Themes(bool),
+    /// The window animation styles, each a small desktop whose window plays its motion when picked.
+    Motions,
 }
 
 #[derive(Clone, Copy)]
@@ -545,6 +547,84 @@ fn theme_tile(ui: &mut Ui, cell: [f32; 4], id: &str, name: &str, s: &Settings) -
     ui.clicked([x - 3.0, y - 3.0, w + 6.0, THEME_TILE_H + 3.0])
 }
 
+/// The window animation styles (`window_animation_style`), « none » last.
+const MOTIONS: [&str; 5] = ["genie", "pop", "glide", "windows", "none"];
+
+/// The window of a motion preview at `k` (0 open, 1 in the dock): its slices (one for every style but the genie,
+/// whose lower rows reach the dock first) and its opacity. `win` the open window, `slot` its icon in the dock.
+fn motion_frame(id: &str, k: f32, win: [f32; 4], slot: [f32; 4]) -> (Vec<[f32; 4]>, f32) {
+    let ease = |t: f32| t * t * (3.0 - 2.0 * t);
+    let mix = |a: [f32; 4], b: [f32; 4], t: f32| [0, 1, 2, 3].map(|i| a[i] + (b[i] - a[i]) * t);
+    let k = k.clamp(0.0, 1.0);
+    match id {
+        "genie" => {
+            const SLICES: usize = 8;
+            let h = win[3] / SLICES as f32;
+            let slices = (0..SLICES)
+                .map(|i| {
+                    // The bottom slice leads, the top one follows.
+                    let lag = (SLICES - 1 - i) as f32 / SLICES as f32 * 0.45;
+                    let t = ease(((k - lag * (1.0 - k)) / (1.0 - lag * 0.5)).clamp(0.0, 1.0));
+                    let row = [win[0], win[1] + i as f32 * h, win[2], h];
+                    let end = [slot[0], slot[1] + i as f32 * slot[3] / SLICES as f32, slot[2], slot[3] / SLICES as f32];
+                    mix(row, end, t)
+                })
+                .collect();
+            (slices, 1.0 - ease(((k - 0.8) / 0.2).clamp(0.0, 1.0)))
+        }
+        // Shrinks straight into its icon.
+        "pop" => (vec![mix(win, slot, ease(k))], 1.0 - ease(((k - 0.7) / 0.3).clamp(0.0, 1.0))),
+        // Slides down to the dock as it fades, keeping its size.
+        "glide" => {
+            let to = [win[0], slot[1] + slot[3] - win[3] * 0.4, win[2], win[3]];
+            (vec![mix(win, to, ease(k))], 1.0 - ease(k))
+        }
+        // Windows' own: a small shrink and fade in place.
+        "windows" => {
+            let s = 1.0 - 0.15 * ease(k);
+            let (w, h) = (win[2] * s, win[3] * s);
+            (vec![[win[0] + (win[2] - w) / 2.0, win[1] + (win[3] - h) / 2.0 + 4.0 * ease(k), w, h]], 1.0 - ease(k))
+        }
+        // None: gone at once.
+        _ => (vec![win], if k < 0.5 { 1.0 } else { 0.0 }),
+    }
+}
+
+/// One window animation style: a sample desktop, the bar and a window that closes into it then opens back out while
+/// `play` runs (its progress over the cycle). True when clicked.
+fn motion_tile(ui: &mut Ui, cell: [f32; 4], id: &str, name: &str, on: bool, play: Option<f32>) -> bool {
+    let t = ui.t().clone();
+    let [x, y, w, _] = cell;
+    let th = THEME_THUMB_H;
+    let hover = ui.hovered([x, y, w, th]);
+    if on || hover {
+        ui.quad(Quad::new(x - 3.0, y - 3.0, w + 6.0, th + 6.0, [0.0; 4]).radius(14.0).border(2.0, if on { t.accent } else { t.track }));
+    }
+    let (d0, d1, d2) = (theme::rgba(120, 160, 255, 1.0), theme::rgba(170, 120, 230, 1.0), theme::rgba(255, 140, 190, 1.0));
+    ui.quad(Quad::new(x, y, w, th, d0).radius(11.0).ramp(2.0, [0.0, 0.5, 1.0], [d0, d1, d2]));
+    let bar = [x + w * 0.25, y + th - 16.0, w * 0.5, 11.0];
+    ui.quad(Quad::new(bar[0], bar[1], bar[2], bar[3], [1.0, 1.0, 1.0, 0.55]).radius(5.5));
+    let slot = [x + w / 2.0 - 4.0, bar[1] + 2.0, 8.0, 7.0];
+    ui.quad(Quad::new(slot[0], slot[1], slot[2], slot[3], theme::rgba(0x2D, 0x8C, 0xFF, 1.0)).radius(2.0));
+    let win = [x + w * 0.22, y + 9.0, w * 0.56, th - 36.0];
+    // Closing over the first half, opening back over the second.
+    let k = play.map_or(0.0, |p| if p < 0.5 { p * 2.0 } else { 2.0 - p * 2.0 });
+    let (slices, alpha) = motion_frame(id, k, win, slot);
+    let one = slices.len() == 1;
+    for r in slices {
+        let q = Quad::new(r[0], r[1], r[2], r[3], [0.97, 0.97, 0.99, 0.95 * alpha]);
+        ui.quad(if one { q.radius((r[3] * 0.12).min(6.0)) } else { q });
+    }
+    if k < 0.05 {
+        // The title bar's three dots, while the window is whole.
+        for (i, c) in [theme::rgba(255, 95, 87, 1.0), theme::rgba(254, 188, 46, 1.0), theme::rgba(40, 200, 64, 1.0)].iter().enumerate() {
+            ui.quad(Quad::new(win[0] + 6.0 + i as f32 * 7.0, win[1] + 5.0, 4.0, 4.0, *c).radius(2.0));
+        }
+    }
+    ui.label(name, 12.0, if on { 650 } else { 450 }, x, w, y + th + 14.0, Align::Center, if on { t.text } else { t.muted });
+    ui.clicked([x - 3.0, y - 3.0, w + 6.0, THEME_TILE_H + 3.0])
+}
+
 fn tint_dot(v: &str) -> Rgba {
     theme::tint_palette(v).map_or([0.92, 0.94, 0.97, 1.0], |p| [p[0][0], p[0][1], p[0][2], 1.0])
 }
@@ -771,8 +851,7 @@ fn build() -> Table {
             .into()
         }),
     )
-    .show = |s| s.auto_hide_dock || s.desktop_only;
-    b.row(K("settings.desktopOnly"), Some("settings.desktopOnlyHint"), toggle!(desktop_only));
+    .show = |s| s.auto_hide_dock;
     b.row(K("settings.dwellReveal"), None, toggle!(fullscreen_dwell_reveal)).show = |s| s.hide_on_fullscreen;
     b.row(
         K("settings.windowOverlap"),
@@ -803,7 +882,7 @@ fn build() -> Table {
     b.row(
         K("settings.windowAnimationStyle"),
         None,
-        seg(&["genie", "pop", "glide", "windows", "none"], |s| s.window_animation_style.clone(), |s, v| s.window_animation_style = v.into(), |l, v| dk(l, &format!("anim.{v}"), v)),
+        Ctl::Custom(Custom::Motions),
     )
     .show = |s| s.macos_window_animation;
     b.row(
@@ -1296,6 +1375,8 @@ struct State {
     hot: Vec<[f32; 4]>,
     jump: Option<usize>,
     flash: Option<(usize, Instant)>,
+    /// The window animation tile playing its motion, since then.
+    motion: Option<(usize, Instant)>,
     place: String,
     place_due: Option<Instant>,
     modules: String,
@@ -1349,6 +1430,7 @@ impl SettingsPanel {
             hot: Vec::new(),
             jump: None,
             flash: None,
+            motion: None,
             place: String::new(),
             place_due: None,
             modules: String::new(),
@@ -1510,7 +1592,7 @@ fn pill_w(ui: &mut Ui, label: &str, dot: bool) -> f32 {
     if label.is_empty() {
         return PILL_H;
     }
-    ui.measure(label, 12.0, 500) + 24.0 + if dot { 16.0 } else { 0.0 }
+    ui.measure(label, 12.0, 600) + 24.0 + if dot { 16.0 } else { 0.0 }
 }
 
 fn pills_h(lines: usize) -> f32 {
@@ -1529,10 +1611,14 @@ fn pills(ui: &mut Ui, area: [f32; 4], items: &[(String, Option<Rgba>, bool)], en
     for (k, ((label, dot, on), (off, line))) in items.iter().zip(pos).enumerate() {
         let w = widths[k];
         let b = [ui.at(area, shift + off, w), area[1] + line as f32 * (PILL_H + 6.0), w, PILL_H];
-        // The chosen one a step lighter (contrast, not colour), like WinGlass's `.lgs-seg`.
-        let fill = if *on { with_alpha(t.text, 0.16) } else if ui.hovered(b) { t.card_hover } else { t.track };
-        ui.quad(Quad::new(b[0], b[1], w, PILL_H, fill).radius(PILL_H / 2.0));
-        let ink = t.text;
+        // Like WinGlass's `.lgs-seg`: the chosen one lighter, ringed, in bold text ink; the others faint with muted text.
+        let fill = if *on { with_alpha(t.text, 0.18) } else if ui.hovered(b) { with_alpha(t.text, 0.1) } else { with_alpha(t.text, 0.05) };
+        let mut q = Quad::new(b[0], b[1], w, PILL_H, fill).radius(PILL_H / 2.0);
+        if *on {
+            q = q.border(1.0, with_alpha(t.text, 0.28));
+        }
+        ui.quad(q);
+        let ink = if *on { t.text } else { t.muted };
         let mut start = 0.0;
         if let Some(c) = dot {
             let d = 12.0;
@@ -1542,7 +1628,7 @@ fn pills(ui: &mut Ui, area: [f32; 4], items: &[(String, Option<Rgba>, bool)], en
             start = dx + d - 6.0;
         }
         if !label.is_empty() {
-            ui.label(label, 12.0, 500, ui.at(b, start, w - start), w - start, b[1] + PILL_H / 2.0, Align::Center, ink);
+            ui.label(label, 12.0, if *on { 600 } else { 450 }, ui.at(b, start, w - start), w - start, b[1] + PILL_H / 2.0, Align::Center, ink);
         }
         if ui.clicked(b) {
             hit = Some(k);
@@ -1916,6 +2002,7 @@ impl State {
                 pills_h(wrap(&widths, w).1)
             }
             Ctl::Custom(Custom::Themes(old)) => theme_grid(theme_ids(old).len(), w).2,
+            Ctl::Custom(Custom::Motions) => theme_grid(MOTIONS.len(), w).2,
             Ctl::Custom(k) => self.custom_h(k, s, c),
             _ => self.natural(ui, row, s, c).1,
         }
@@ -1943,6 +2030,7 @@ impl State {
             Custom::Screens => if s.bars_per_screen && self.screens > 1 { PILL_H } else { 0.0 },
             // Always laid out below its label at the full width (`below_h`).
             Custom::Themes(old) => theme_grid(theme_ids(old).len(), 480.0).2,
+            Custom::Motions => theme_grid(MOTIONS.len(), 480.0).2,
             Custom::Weather | Custom::Prayer => {
                 let mut h = 22.0 + FIELD_H;
                 if self.focus == Some(Focus::Place(k)) {
@@ -2511,6 +2599,32 @@ impl State {
                     }
                 }
             }
+            Custom::Motions => {
+                let (cols, tw, _) = theme_grid(MOTIONS.len(), r[2]);
+                // One full cycle (close into the dock, open back out) at the chosen speed.
+                let cycle = match s.window_animation_speed.as_str() {
+                    "fast" => 1.0,
+                    "smooth" => 2.0,
+                    _ => 1.4,
+                };
+                let playing = self.motion.and_then(|(n, at)| Some((n, at.elapsed().as_secs_f32() / cycle)).filter(|(_, k)| *k < 1.0));
+                if playing.is_some() {
+                    ui.moving = true;
+                }
+                for (n, id) in MOTIONS.iter().enumerate() {
+                    let cell = [ui.at(r, (n % cols) as f32 * (tw + THEME_GAP), tw), r[1] + (n / cols) as f32 * (THEME_TILE_H + THEME_GAP), tw, THEME_TILE_H];
+                    let on = s.window_animation_style == *id;
+                    let k = playing.filter(|(m, _)| *m == n).map(|(_, k)| k);
+                    if motion_tile(ui, cell, id, &dk(lang, &format!("anim.{id}"), id), on, k) {
+                        // Picked again: it plays again.
+                        self.motion = Some((n, Instant::now()));
+                        if !on {
+                            s.window_animation_style = (*id).into();
+                            p.changed = true;
+                        }
+                    }
+                }
+            }
             Custom::Launcher => self.launcher_block(ui, r, s, c, p),
             Custom::Screens => {
                 if !s.bars_per_screen || self.screens < 2 {
@@ -2751,6 +2865,21 @@ mod tests {
         apply_style(&mut s, "smoked");
         assert_eq!((s.theme.as_str(), style_of(&s)), ("matte-glass", Some("smoked")));
         assert!(THEMES.iter().filter(|id| glass_theme(&Settings { theme: (**id).into(), ..Settings::default() })).eq(["liquid-glass", "matte-glass"].iter()));
+    }
+
+    #[test]
+    fn every_motion_closes_into_the_dock_and_opens_whole() {
+        let (win, slot) = ([10.0, 10.0, 100.0, 50.0], [55.0, 80.0, 8.0, 7.0]);
+        for id in MOTIONS {
+            let (open, a) = motion_frame(id, 0.0, win, slot);
+            assert_eq!(a, 1.0, "{id}");
+            let top = open.iter().map(|r| r[1]).fold(f32::MAX, f32::min);
+            let bottom = open.iter().map(|r| r[1] + r[3]).fold(0.0, f32::max);
+            assert!((top - 10.0).abs() < 0.01 && (bottom - 60.0).abs() < 0.01, "{id} starts as the window");
+            assert_eq!(motion_frame(id, 1.0, win, slot).1, 0.0, "{id} ends hidden");
+        }
+        let (gone, _) = motion_frame("genie", 1.0, win, slot);
+        assert!(gone.iter().all(|r| (r[0] - 55.0).abs() < 0.01 && r[2] <= 8.01), "the genie ends in its icon");
     }
 
     #[test]

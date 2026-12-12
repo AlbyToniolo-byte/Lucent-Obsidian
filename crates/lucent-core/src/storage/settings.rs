@@ -522,6 +522,12 @@ impl Settings {
         if settings.theme == "white" {
             settings.theme = "frost".into();
         }
+        // « Seulement sur le bureau » and WinGlass's « Resta visibile sul desktop » did the same: only the latter is
+        // offered, so the former becomes it (auto-hide over app windows, shown on the desktop).
+        if std::mem::take(&mut settings.desktop_only) {
+            settings.auto_hide_dock = true;
+            settings.dock_visible_on_desktop = true;
+        }
         settings.schema = SCHEMA;
         (settings, migrated)
     }
@@ -748,5 +754,13 @@ mod tests {
         assert_eq!((s.window_animation_style.as_str(), s.glass_tint.as_str()), ("genie", "clear"));
         let (s, _) = Settings::parse(r#"{"schema":7,"hasCompletedSetup":false}"#);
         assert!(!s.has_completed_setup, "a wizard left unfinished comes back");
+    }
+
+    #[test]
+    fn desktop_only_becomes_visible_on_desktop() {
+        let (s, _) = Settings::parse(r#"{"schema":8,"desktopOnly":true,"autoHideDock":false}"#);
+        assert!(!s.desktop_only && s.auto_hide_dock && s.dock_visible_on_desktop);
+        let (s, _) = Settings::parse(r#"{"schema":8,"autoHideDock":false}"#);
+        assert!(!s.auto_hide_dock && !s.dock_visible_on_desktop);
     }
 }

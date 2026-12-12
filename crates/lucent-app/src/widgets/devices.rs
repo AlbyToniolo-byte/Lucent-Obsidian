@@ -63,19 +63,22 @@ const GAP: f32 = 6.0;
 const GLYPH: f32 = 16.0;
 
 impl Devices {
-    /// One device in the slot `r` (`dev` None = the empty state): its glyph and its percentage in the charge's colour,
-    /// nothing else, so the tile is no wider than that (as WinGlass's 1x1 icon + percent capsule).
-    fn slot(ui: &mut Ui, r: [f32; 4], dev: Option<&Value>) {
+    /// One device in the slot `r` (`dev` None = the empty state): its glyph (unless `icon` is false: the 1x1 tile
+    /// shows the number alone) and its percentage in the charge's colour, so the tile is no wider than that.
+    fn slot(ui: &mut Ui, r: [f32; 4], dev: Option<&Value>, icon: bool) {
         let cx = ui.cx;
         let cy = r[1] + r[3] / 2.0;
         let pct = dev.and_then(|v| num(v, "battery")).unwrap_or(0.0).clamp(0.0, 100.0);
         let charging = dev.is_some_and(|v| flag(v, "charging"));
         let color = if dev.is_some() { battery_color(pct, charging) } else { cx.theme.muted };
         let value = dev.map_or_else(|| "–".to_string(), |_| format::percent(cx.lang, pct));
-        let key = glyph_key(dev.map_or("mouse", |v| text(v, "kind")));
-        ui.loaded_mask(key, [ui.at(r, PAD, GLYPH), cy - GLYPH / 2.0, GLYPH, GLYPH], color);
-        let w = r[2] - 2.0 * PAD - GLYPH - GAP;
-        ui.label_ltr(&value, cx.size.font, 600, ui.at(r, PAD + GLYPH + GAP, w), w, cy, Align::Center, color);
+        let lead = if icon { GLYPH + GAP } else { 0.0 };
+        if icon {
+            let key = glyph_key(dev.map_or("mouse", |v| text(v, "kind")));
+            ui.loaded_mask(key, [ui.at(r, PAD, GLYPH), cy - GLYPH / 2.0, GLYPH, GLYPH], color);
+        }
+        let w = r[2] - 2.0 * PAD - lead;
+        ui.label_ltr(&value, cx.size.font, 600, ui.at(r, PAD + lead, w), w, cy, Align::Center, color);
     }
 
     /// Devices shown: one per slot of the span, no more than there are.
@@ -91,7 +94,8 @@ impl Devices {
 
 impl DockWidget for Devices {
     fn width(&mut self, cx: &Cx, m: &mut dyn Measure, span: Span, size: &Size) -> f32 {
-        let slot = 2.0 * PAD + GLYPH + GAP + text_w(m, WIDEST, size.font, 600);
+        let lead = if span == Span::One { 0.0 } else { GLYPH + GAP };
+        let slot = 2.0 * PAD + lead + text_w(m, WIDEST, size.font, 600);
         slot * Self::shown(cx, span) as f32
     }
 
@@ -105,7 +109,7 @@ impl DockWidget for Devices {
         for i in 0..shown {
             // Reading order: the first device at the reading start.
             let k = if ui.rtl() { shown - 1 - i } else { i };
-            Self::slot(ui, [r[0] + step * k as f32, r[1], step, r[3]], list.get(i));
+            Self::slot(ui, [r[0] + step * k as f32, r[1], step, r[3]], list.get(i), span != Span::One);
         }
     }
 

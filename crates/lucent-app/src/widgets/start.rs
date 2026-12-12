@@ -1049,92 +1049,104 @@ impl StartMenu {
         let dark = self.dark();
         let opts: Vec<(char, &str, Opt)> = MENU_OPTS
             .iter()
-            .filter(|(id, _)| !st.sysmenu_hidden.iter().any(|h| h == id))
-            .map(|&(id, key)| match id {
+            .filter(|(id, ..)| !st.sysmenu_hidden.iter().any(|h| h == id))
+            .map(|&(id, key, g)| match id {
                 "wifi" if ethernet => (glyph::ETHERNET, "sysmenu.ethernet", Opt::Link("ms-settings:network-ethernet")),
-                "wifi" => (glyph::WIFI, key, Opt::Radio(0)),
-                "bluetooth" => (glyph::BLUETOOTH, key, Opt::Radio(1)),
-                "hotspot" => (glyph::HOTSPOT, key, Opt::Flag("hotspot", cx.data.sample().and_then(|s| s.get("radios")).and_then(|r| r.get("hotspot")).and_then(Value::as_bool).unwrap_or(false))),
+                "wifi" => (g, key, Opt::Radio(0)),
+                "bluetooth" => (g, key, Opt::Radio(1)),
+                "hotspot" => (g, key, Opt::Flag("hotspot", cx.data.sample().and_then(|s| s.get("radios")).and_then(|r| r.get("hotspot")).and_then(Value::as_bool).unwrap_or(false))),
                 // On = the sound plays / the mic listens (WinGlass's switches), off = muted.
-                "sound" => (glyph::VOLUME[3], key, Opt::Flag("sound", !flag(cx.data.get("audio:state"), "muted"))),
-                "mic" => (glyph::MIC, key, Opt::Flag("mic", cx.data.get("mic").get("muted").and_then(Value::as_bool) == Some(false))),
-                "nightlight" => (glyph::SUNRISE, key, Opt::Link("ms-settings:nightlight")),
-                "clear" => (glyph::SUN, key, Opt::Flag("clear", st.clear_mode)),
-                "ambiance" => (glyph::MUSIC, key, Opt::Flag("ambiance", st.music_ambiance)),
-                "dnd" => (glyph::BELL_OFF, key, Opt::Flag("dnd", st.do_not_disturb)),
-                "bulge" => ('', key, Opt::Flag("bulge", st.glass_bulge)),
-                "capture" => ('', key, Opt::Flag("capture", st.capture_visible)),
+                "sound" => (g, key, Opt::Flag("sound", !flag(cx.data.get("audio:state"), "muted"))),
+                "mic" => (g, key, Opt::Flag("mic", cx.data.get("mic").get("muted").and_then(Value::as_bool) == Some(false))),
+                "nightlight" => (g, key, Opt::Link("ms-settings:nightlight")),
+                "clear" => (g, key, Opt::Flag("clear", st.clear_mode)),
+                "ambiance" => (g, key, Opt::Flag("ambiance", st.music_ambiance)),
+                "dnd" => (g, key, Opt::Flag("dnd", st.do_not_disturb)),
+                "bulge" => (g, key, Opt::Flag("bulge", st.glass_bulge)),
+                "capture" => (g, key, Opt::Flag("capture", st.capture_visible)),
                 // TVMonitor: the screen stays on.
-                "awake" => ('\u{E7F4}', key, Opt::Flag("awake", lucent_core::win32::power::keep_awake())),
-                "dark" => (glyph::MOON, key, Opt::Flag("dark", dark)),
-                "recycle" => (glyph::DELETE, key, Opt::Bin),
-                "screenshot" => (glyph::PHOTO, key, Opt::Link("ms-screenclip:")),
-                _ => (glyph::SETTINGS, key, Opt::Link("ms-settings:")),
+                "awake" => (g, key, Opt::Flag("awake", lucent_core::win32::power::keep_awake())),
+                "dark" => (g, key, Opt::Flag("dark", dark)),
+                "recycle" => (g, key, Opt::Bin),
+                "screenshot" => (g, key, Opt::Link("ms-screenclip:")),
+                _ => (g, key, Opt::Link("ms-settings:")),
             })
             .collect();
         let rows = opts.len().div_ceil(2) as f32;
         let w = (r[2] - 6.0) / 2.0;
-        for (k, (g, key, opt)) in opts.into_iter().enumerate() {
-            let b = [ui.at(r, (k % 2) as f32 * (w + 6.0), w), y + (k / 2) as f32 * (OPT_H + 6.0), w, OPT_H];
-            let cy = b[1] + OPT_H / 2.0;
-            let on = match opt {
-                Opt::Radio(i) => self.radio(cx, i) == Some(true),
-                Opt::Flag(_, v) => v,
-                Opt::Link(_) | Opt::Bin => false,
-            };
-            // No box around the row (minimal): only the hover shows it. On: the text colour, not the accent (dark with
-            // some accents, it stood out among the light icons); the switch already shows the state.
-            if ui.hovered(b) {
-                ui.quad(lucent_render::Quad::new(b[0], b[1], b[2], b[3], [1.0, 1.0, 1.0, 0.06]).radius(12.0));
-            }
-            ui.glyph(g, 14.0, ui.at(b, 12.0, 16.0) + 8.0, cy, if on { cx.theme.text } else { cx.theme.muted });
-            let more = matches!(opt, Opt::Radio(_));
-            let tw = w - 40.0 - 48.0 - if more { 26.0 } else { 0.0 };
-            ui.label(cx.t(key), 12.0, 500, ui.at(b, 36.0, tw), tw, cy, Align::Start, cx.theme.text);
-            let end = ui.at(b, w - 48.0, 36.0);
-            let mut hit = false;
-            match opt {
-                Opt::Link(_) | Opt::Bin => ui.glyph(if cx.rtl { glyph::CHEVRON_LEFT } else { glyph::CHEVRON_RIGHT }, 11.0, end + 26.0, cy, cx.theme.muted),
-                _ => hit = ui.glass_toggle(end, cy, on),
-            }
-            if let Opt::Radio(i) = opt {
-                let m = [ui.at(b, w - 48.0 - 28.0, 24.0), cy - crate::widgets::ls(12.0), 24.0, 24.0];
-                if ui.icon_button(m, '', 12.0, cx.theme.muted, None) || ui.clicked_with(b, Button::Right) {
-                    self.radio_list = if self.radio_list == Some(i) { None } else { Some(i) };
+        // Past OPT_ROWS rows the options scroll, so the menu never grows past the screen.
+        let area = [r[0], y, r[2], rows.min(OPT_ROWS) * (OPT_H + 6.0) - 6.0];
+        let enabled = ui.enabled;
+        ui.scroll(3, area, rows * (OPT_H + 6.0) - 6.0, |ui, off| {
+            for (k, (g, key, opt)) in opts.into_iter().enumerate() {
+                let b = [ui.at(r, (k % 2) as f32 * (w + 6.0), w), y + (k / 2) as f32 * (OPT_H + 6.0) - off, w, OPT_H];
+                if b[1] + OPT_H < area[1] || b[1] > area[1] + area[3] {
                     continue;
                 }
-            }
-            if hit || ui.clicked(b) {
+                // A row half out of view only answers inside the visible area (its cut part lies over the grid or the footer).
+                let whole = b[1] >= area[1] && b[1] + OPT_H <= area[1] + area[3];
+                ui.enabled = enabled && (whole || inside(area, ui.input.cursor));
+                let cy = b[1] + OPT_H / 2.0;
+                let on = match opt {
+                    Opt::Radio(i) => self.radio(cx, i) == Some(true),
+                    Opt::Flag(_, v) => v,
+                    Opt::Link(_) | Opt::Bin => false,
+                };
+                // No box around the row (minimal): only the hover shows it. On: the text colour, not the accent (dark with
+                // some accents, it stood out among the light icons); the switch already shows the state.
+                if ui.hovered(b) {
+                    ui.quad(lucent_render::Quad::new(b[0], b[1], b[2], b[3], [1.0, 1.0, 1.0, 0.06]).radius(12.0));
+                }
+                ui.glyph(g, 14.0, ui.at(b, 12.0, 16.0) + 8.0, cy, if on { cx.theme.text } else { cx.theme.muted });
+                let more = matches!(opt, Opt::Radio(_));
+                let tw = w - 40.0 - 48.0 - if more { 26.0 } else { 0.0 };
+                ui.label(cx.t(key), 12.0, 500, ui.at(b, 36.0, tw), tw, cy, Align::Start, cx.theme.text);
+                let end = ui.at(b, w - 48.0, 36.0);
+                let mut hit = false;
                 match opt {
-                    Opt::Radio(i) => {
-                        if let Some(v) = self.radio(cx, i) {
-                            self.held[i] = Some((!v, Instant::now()));
-                            ui.act(Act::Radio(RADIOS[i], !v));
+                    Opt::Link(_) | Opt::Bin => ui.glyph(if cx.rtl { glyph::CHEVRON_LEFT } else { glyph::CHEVRON_RIGHT }, 11.0, end + 26.0, cy, cx.theme.muted),
+                    _ => hit = ui.glass_toggle(end, cy, on),
+                }
+                if let Opt::Radio(i) = opt {
+                    let m = [ui.at(b, w - 48.0 - 28.0, 24.0), cy - crate::widgets::ls(12.0), 24.0, 24.0];
+                    if ui.icon_button(m, '', 12.0, cx.theme.muted, None) || ui.clicked_with(b, Button::Right) {
+                        self.radio_list = if self.radio_list == Some(i) { None } else { Some(i) };
+                        continue;
+                    }
+                }
+                if hit || ui.clicked(b) {
+                    match opt {
+                        Opt::Radio(i) => {
+                            if let Some(v) = self.radio(cx, i) {
+                                self.held[i] = Some((!v, Instant::now()));
+                                ui.act(Act::Radio(RADIOS[i], !v));
+                            }
                         }
-                    }
-                    Opt::Flag("dnd", v) => ui.act(Act::Dnd(!v)),
-                    Opt::Flag("hotspot", v) => ui.act(Act::Hotspot(!v)),
-                    Opt::Flag("sound", v) => ui.act(Act::Mute(v)),
-                    Opt::Flag("mic", v) => ui.act(Act::MicMute(v)),
-                    Opt::Flag("awake", v) => ui.act(Act::KeepAwake(!v)),
-                    Opt::Flag("dark", v) => {
-                        self.dark = Some((!v, Instant::now()));
-                        ui.act(Act::DarkMode(!v));
-                    }
-                    Opt::Flag(n, v) => ui.act(Act::Flag(n, !v)),
-                    Opt::Link(t) => {
-                        ui.act(Act::Open(t.into()));
-                        ui.close_flyout = true;
-                    }
-                    // Windows' own confirmation comes up: the menu makes way for it.
-                    Opt::Bin => {
-                        ui.act(Act::EmptyBin);
-                        ui.close_flyout = true;
+                        Opt::Flag("dnd", v) => ui.act(Act::Dnd(!v)),
+                        Opt::Flag("hotspot", v) => ui.act(Act::Hotspot(!v)),
+                        Opt::Flag("sound", v) => ui.act(Act::Mute(v)),
+                        Opt::Flag("mic", v) => ui.act(Act::MicMute(v)),
+                        Opt::Flag("awake", v) => ui.act(Act::KeepAwake(!v)),
+                        Opt::Flag("dark", v) => {
+                            self.dark = Some((!v, Instant::now()));
+                            ui.act(Act::DarkMode(!v));
+                        }
+                        Opt::Flag(n, v) => ui.act(Act::Flag(n, !v)),
+                        Opt::Link(t) => {
+                            ui.act(Act::Open(t.into()));
+                            ui.close_flyout = true;
+                        }
+                        // Windows' own confirmation comes up: the menu makes way for it.
+                        Opt::Bin => {
+                            ui.act(Act::EmptyBin);
+                            ui.close_flyout = true;
+                        }
                     }
                 }
             }
-        }
-        y += rows * (OPT_H + 6.0) + 8.0;
+            ui.enabled = enabled;
+        });
+        y += area[3] + 14.0;
         // The footer band: the account at the start, Lucent settings and power at the end.
         let h = 52.0;
         let band = [r[0] - 12.0, y, r[2] + 24.0, h];
@@ -1256,28 +1268,30 @@ enum Opt {
     Bin,
 }
 
-/// The option rows, in order (id, label): each can be hidden in Settings (`sysmenu_hidden`).
-pub const MENU_OPTS: [(&str, &str); 16] = [
-    ("wifi", "sysmenu.wifi"),
-    ("bluetooth", "sysmenu.bluetooth"),
-    ("hotspot", "toggle.hotspot"),
-    ("sound", "volume.title"),
-    ("mic", "widget.mic.name"),
-    ("nightlight", "sysmenu.nightLight"),
-    ("clear", "sysmenu.clear"),
-    ("ambiance", "sysmenu.ambiance"),
-    ("dnd", "sysmenu.dnd"),
-    ("bulge", "sysmenu.bulge"),
-    ("capture", "sysmenu.captureVisible"),
-    ("awake", "sysmenu.keepAwake"),
-    ("dark", "sysmenu.darkTheme"),
-    ("recycle", "sysmenu.emptyBin"),
-    ("screenshot", "sysmenu.screenshot"),
-    ("windows-settings", "sysmenu.windowsSettings"),
+/// The option rows, in order (id, label, glyph): each can be hidden in Settings (`sysmenu_hidden`).
+pub const MENU_OPTS: [(&str, &str, char); 16] = [
+    ("wifi", "sysmenu.wifi", glyph::WIFI),
+    ("bluetooth", "sysmenu.bluetooth", glyph::BLUETOOTH),
+    ("hotspot", "toggle.hotspot", glyph::HOTSPOT),
+    ("sound", "volume.title", glyph::VOLUME[3]),
+    ("mic", "widget.mic.name", glyph::MIC),
+    ("nightlight", "sysmenu.nightLight", glyph::SUNRISE),
+    ("clear", "sysmenu.clear", glyph::SUN),
+    ("ambiance", "sysmenu.ambiance", glyph::MUSIC),
+    ("dnd", "sysmenu.dnd", glyph::BELL_OFF),
+    ("bulge", "sysmenu.bulge", ''),
+    ("capture", "sysmenu.captureVisible", ''),
+    ("awake", "sysmenu.keepAwake", '\u{E7F4}'),
+    ("dark", "sysmenu.darkTheme", glyph::MOON),
+    ("recycle", "sysmenu.emptyBin", glyph::DELETE),
+    ("screenshot", "sysmenu.screenshot", glyph::PHOTO),
+    ("windows-settings", "sysmenu.windowsSettings", glyph::SETTINGS),
 ];
 
 /// An option row's height.
 const OPT_H: f32 = 40.0;
+/// Option rows shown at once; more scroll.
+const OPT_ROWS: f32 = 4.0;
 
 impl DockWidget for StartMenu {
     fn width(&mut self, _cx: &Cx, _m: &mut dyn crate::dock::Measure, _span: Span, _size: &crate::ui::theme::Size) -> f32 {

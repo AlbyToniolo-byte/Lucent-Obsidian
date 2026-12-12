@@ -1867,6 +1867,19 @@ impl App {
         }
     }
 
+    /// A Start pin's tile colour ("" removes it). The first change turns the grid into Lucent's own list.
+    fn set_start_pin_color(&mut self, target: &str, color: &str) {
+        let mut list = self.start_list.clone().unwrap_or_else(|| self.bars.first().map_or(Vec::new(), |b| b.dock.start_pin_values()));
+        let Some(pin) = list.iter_mut().find(|p| p.get("path").and_then(|v| v.as_str()).is_some_and(|p| p.eq_ignore_ascii_case(target))) else { return };
+        let Some(obj) = pin.as_object_mut() else { return };
+        if ui::theme::hex(color).is_some() {
+            obj.insert("color".into(), color.into());
+        } else {
+            obj.remove("color");
+        }
+        self.set_start_list(Some(list));
+    }
+
     /// Lucent's Start pins changed: saved, and every dock's Start menu shows them.
     fn set_start_list(&mut self, list: Option<Vec<serde_json::Value>>) {
         if let Some(l) = &list {
@@ -3471,6 +3484,10 @@ impl ApplicationHandler<UserEvent> for App {
                         Act::LucentSettings => Command::Settings,
                         Act::Profile(op) => {
                             self.profile(op, event_loop);
+                            continue;
+                        }
+                        Act::StartPinColor(target, color) => {
+                            self.set_start_pin_color(&target, &color);
                             continue;
                         }
                         Act::Toast(t) => {

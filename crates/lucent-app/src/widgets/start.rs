@@ -250,6 +250,17 @@ fn pins(cx: &Cx) -> Vec<App> {
         .collect()
 }
 
+/// Tile colours offered for a Start pin (#41), in the order of the swatch row.
+const PIN_COLORS: [&str; 8] = ["#4f7cff", "#2bb39a", "#3fae5a", "#e0a030", "#e5673b", "#e04d6a", "#9a63e0", "#7d8590"];
+
+/// A Start pin's saved tile colour (`color` in its pin entry), as `#rrggbb`.
+fn pin_color(cx: &Cx, target: &str) -> Option<String> {
+    let l = cx.data.get("dock:pins");
+    let pin = l.as_array()?.iter().find(|p| text(p, "path").eq_ignore_ascii_case(target))?;
+    let c = text(pin, "color");
+    crate::ui::theme::hex(c).map(|_| c.to_string())
+}
+
 fn is_pinned(cx: &Cx, target: &str) -> bool {
     cx.data.get("dock:pins").as_array().is_some_and(|l| l.iter().any(|p| text(p, "path").eq_ignore_ascii_case(target)))
 }
@@ -641,11 +652,36 @@ impl StartMenu {
                 self.pin_bar = None;
                 self.uninstall_armed = false;
             }
+            // Pinned: a second row of tile colours, then « none ».
+            if pinned {
+                let current = pin_color(cx, &app.target);
+                let sy = cy + 26.0;
+                for k in 0..=PIN_COLORS.len() {
+                    let x = ui.at(r, k as f32 * 26.0, 20.0);
+                    let sw = [x, sy - 10.0, 20.0, 20.0];
+                    let chosen = PIN_COLORS.get(k).map(|c| c.to_string());
+                    let on = current == chosen;
+                    let hover = ui.hovered(sw);
+                    match chosen.as_deref().and_then(crate::ui::theme::hex) {
+                        Some(c) => ui.quad(lucent_render::Quad::new(sw[0], sw[1], 20.0, 20.0, c).radius(10.0)),
+                        None => {
+                            ui.quad(lucent_render::Quad::new(sw[0], sw[1], 20.0, 20.0, [0.0; 4]).radius(10.0).border(1.0, muted));
+                            ui.glyph(glyph::CLOSE, 8.0, sw[0] + 10.0, sy, muted);
+                        }
+                    }
+                    if on || hover {
+                        ui.quad(lucent_render::Quad::new(sw[0] - 3.0, sw[1] - 3.0, 26.0, 26.0, [0.0; 4]).radius(13.0).border(if on { 2.0 } else { 1.0 }, text_c));
+                    }
+                    if !on && ui.clicked(sw) {
+                        ui.act(Act::StartPinColor(app.target.clone(), chosen.unwrap_or_default()));
+                    }
+                }
+            }
             if go {
                 ui.act(if pinned { Act::UnpinStart(app.target.clone()) } else { Act::PinStart(app.target.clone(), app.name.clone()) });
                 self.pin_bar = None;
             }
-            return 28.0;
+            return if pinned { 56.0 } else { 28.0 };
         }
         let title = if self.all_apps && !searching {
             tr(cx.lang, Text::AllApps)
@@ -706,6 +742,10 @@ impl StartMenu {
                 }
                 if is_source(&self.drag, app) {
                     ui.alpha *= 0.3;
+                }
+                // A coloured pin sits on its own tile (#41), the concentric radius of the cell.
+                if let Some(c) = pin_color(cx, &app.target).as_deref().and_then(crate::ui::theme::hex) {
+                    ui.quad(lucent_render::Quad::new(b[0] + 4.0, b[1] + 4.0, b[2] - 8.0, b[3] - 8.0, with_alpha(c, 0.55)).radius(12.0));
                 }
                 // Pressed: the icon sinks a little.
                 let s = if ui.held(b) && !dragging { ICON - 3.0 } else { ICON };

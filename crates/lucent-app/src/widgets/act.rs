@@ -158,6 +158,8 @@ pub enum Act {
     /// Pin (target, name) / unpin on the Start menu's « Pinned » grid only (any app, file or folder). main.rs runs these.
     PinStart(String, String),
     UnpinStart(String),
+    /// A Start pin's tile colour (target, `#rrggbb`, or "" for none). main.rs saves it in the pin list.
+    StartPinColor(String, String),
     /// Run an app's uninstaller (launch target, name); a Store app is removed.
     Uninstall(String, String),
     /// Profiles: an operation (main.rs), or a read into the data key `profiles` ({ active, names }).
@@ -796,7 +798,7 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
             emit("profiles", serde_json::json!({ "active": ps.active, "names": ps.names() }));
         }
         Act::Profile(_) => {}
-        Act::Pin(..) | Act::PinStart(..) | Act::UnpinStart(_) | Act::LucentSettings | Act::Toast(_) => {}
+        Act::Pin(..) | Act::PinStart(..) | Act::UnpinStart(_) | Act::StartPinColor(..) | Act::LucentSettings | Act::Toast(_) => {}
         Act::Secret(name, v) => {
             report("secret", secrets::set(host.db(), name, &v));
             emit("secrets", value(&secrets::names(host.db())));

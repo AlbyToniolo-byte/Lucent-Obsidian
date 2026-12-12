@@ -581,7 +581,7 @@ export const it: Dictionary = {
   "toast.test.sampleMeeting": "Revisione del design",
   "toast.test.sampleRenewal": "Abbonamento Figma",
   "settings.title": "Impostazioni",
-  "settings.tab.general": "Dock e barra delle applicazioni",
+  "settings.tab.general": "Dock e barra",
   "settings.tab.accounts": "Account e chiavi",
   "settings.tab.calendar": "Calendario",
   "settings.tab.integrations": "Integrazioni",

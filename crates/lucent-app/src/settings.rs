@@ -45,6 +45,7 @@ const FIELD_H: f32 = 32.0;
 /// `Ui::scroll` ids: the pane, the search results.
 const PANE: u64 = 10;
 const RESULTS: u64 = 11;
+const NAV_SCROLL: u64 = 12;
 /// A search jump outlines its row this long.
 const FLASH: Duration = Duration::from_millis(1400);
 /// City / mosque search starts this long after the last key.
@@ -275,6 +276,8 @@ enum Custom {
     Themes(bool),
     /// The window animation styles, each a small desktop whose window plays its motion when picked.
     Motions,
+    /// The Lucent menu's options (`MENU_OPTS`), each a tile that shows or hides it.
+    MenuOpts,
 }
 
 #[derive(Clone, Copy)]
@@ -477,6 +480,17 @@ const THEME_MIN_W: f32 = 150.0;
 
 fn theme_ids(old: bool) -> &'static [&'static str] {
     if old { &OLD_THEMES } else { &THEMES }
+}
+
+const OPT_TILE_H: f32 = 40.0;
+const OPT_GAP: f32 = 8.0;
+
+/// Columns, tile width and total height of the Lucent menu's option tiles in `w` px (at least 150 px each, 4 at most).
+fn opt_grid(w: f32) -> (usize, f32, f32) {
+    let n = crate::widgets::start::MENU_OPTS.len();
+    let cols = (((w + OPT_GAP) / (150.0 + OPT_GAP)).floor() as usize).clamp(1, 4);
+    let rows = n.div_ceil(cols) as f32;
+    (cols, (w - (cols - 1) as f32 * OPT_GAP) / cols as f32, rows * OPT_TILE_H + (rows - 1.0) * OPT_GAP)
 }
 
 /// Columns, tile width and total height of `n` theme tiles in `w` px.
@@ -788,6 +802,11 @@ fn data_dir() -> String {
     std::env::var("APPDATA").map(|a| format!("{a}\\lucent")).unwrap_or_default()
 }
 
+/// False for « forget a secret » when that secret is not stored: nothing to remove.
+fn stored(cmd: Cmd, c: &Ctx) -> bool {
+    !matches!(cmd, Cmd::Forget(name) if !c.secrets.iter().any(|s| s == name))
+}
+
 fn calendar_status(c: &Ctx) -> String {
     let p = c.data.provider("calendar");
     match text(p, "status") {
@@ -948,35 +967,10 @@ fn build() -> Table {
     b.row(K("settings.altTab"), Some("settings.altTabHint"), toggle!(alt_tab));
     b.row(K("settings.appHotkeys"), Some("settings.appHotkeysHint"), toggle!(app_hotkeys));
     b.row(K("settings.searchHotkey"), Some("settings.searchHotkeyHint"), toggle!(search_hotkey));
-    // The Lucent menu's option rows: each shown unless the user hid it.
+    // The Lucent menu's options as a grid of tiles: a lit tile is shown in the menu, a click hides or shows it.
     b.tab = Tab::Sysmenu;
     b.sec(K("settings.sysmenuTools"), Some("settings.sysmenuToolsHint"));
-    macro_rules! menu_opt {
-        ($i:literal) => {
-            b.row(K(crate::widgets::start::MENU_OPTS[$i].1), None, Ctl::Toggle(|s| !s.sysmenu_hidden.iter().any(|h| h == crate::widgets::start::MENU_OPTS[$i].0), |s, v| {
-                s.sysmenu_hidden.retain(|h| h != crate::widgets::start::MENU_OPTS[$i].0);
-                if !v {
-                    s.sysmenu_hidden.push(crate::widgets::start::MENU_OPTS[$i].0.into());
-                }
-            }))
-        };
-    }
-    menu_opt!(0);
-    menu_opt!(1);
-    menu_opt!(2);
-    menu_opt!(3);
-    menu_opt!(4);
-    menu_opt!(5);
-    menu_opt!(6);
-    menu_opt!(7);
-    menu_opt!(8);
-    menu_opt!(9);
-    menu_opt!(10);
-    menu_opt!(11);
-    menu_opt!(12);
-    menu_opt!(13);
-    menu_opt!(14);
-    menu_opt!(15);
+    b.row(Label::None, None, Ctl::Custom(Custom::MenuOpts));
 
     // ------------------------------------------------ Appearance
     b.tab = Tab::Appearance;
@@ -1845,8 +1839,11 @@ impl State {
             }
         } else {
             let mut pick = None;
-            ui.clipped(area, |ui| {
-                let mut y = top;
+            // Every tab, scrolled when the window is too short for them all (« Informazioni » went under the version).
+            let nav_h: f32 = NAV.iter().map(|(_, items)| 26.0 + 34.0 * items.len() as f32).sum();
+            self.hot.push(area);
+            ui.scroll(NAV_SCROLL, area, nav_h, |ui, off| {
+                let mut y = top - off;
                 for (group, items) in NAV {
                     ui.label(tr(lang, group), 12.0, 500, ui.at(sb, pad, iw), iw, y + 8.0, Align::Start, t.faint);
                     y += 20.0;
@@ -1865,7 +1862,8 @@ impl State {
                         ui.loaded_mask(&crate::ui::icons::lucide_key(nav_icon(tab)), [ui.at(row, 12.0, 16.0), y + 8.0, 16.0, 16.0], ink);
                         let lw = row[2] - 46.0;
                         ui.label(tab_label(lang, tab), 13.0, if on { 600 } else { 500 }, ui.at(row, 38.0, lw), lw, y + 16.0, Align::Start, if on { t.text } else { t.muted });
-                        if ui.clicked(row) {
+                        // A row cut by the scroll answers only inside the list.
+                        if ui.clicked(row) && inside(area, ui.input.cursor) {
                             pick = Some(tab);
                         }
                         y += 34.0;
@@ -1985,6 +1983,7 @@ impl State {
                 (w + 6.0 * list.len().saturating_sub(1) as f32, PILL_H)
             }
             Ctl::Info(f, btn) => {
+                let btn = btn.filter(|b| stored(b.1, c));
                 let tw = ui.measure(&f(c), 12.0, 400).min(320.0);
                 let bw = btn.map_or(0.0, |(l, _)| pill_w(ui, &l.text(lang), false) + 8.0);
                 (tw + bw, PILL_H)
@@ -2007,6 +2006,7 @@ impl State {
             }
             Ctl::Custom(Custom::Themes(old)) => theme_grid(theme_ids(old).len(), w).2,
             Ctl::Custom(Custom::Motions) => theme_grid(MOTIONS.len(), w).2,
+            Ctl::Custom(Custom::MenuOpts) => opt_grid(w).2,
             Ctl::Custom(k) => self.custom_h(k, s, c),
             _ => self.natural(ui, row, s, c).1,
         }
@@ -2035,6 +2035,7 @@ impl State {
             // Always laid out below its label at the full width (`below_h`).
             Custom::Themes(old) => theme_grid(theme_ids(old).len(), 480.0).2,
             Custom::Motions => theme_grid(MOTIONS.len(), 480.0).2,
+            Custom::MenuOpts => opt_grid(480.0).2,
             Custom::Weather | Custom::Prayer => {
                 let mut h = 22.0 + FIELD_H;
                 if self.focus == Some(Focus::Place(k)) {
@@ -2105,7 +2106,9 @@ impl State {
         for (si, sec) in tb.secs.iter().enumerate().filter(|(_, x)| x.tab == tab && (tab != Tab::Gaming || is_launcher(x) == self.launcher)).collect::<Vec<_>>() {
             let desc = self.sec_desc(sec, s, lang).map(|d| self.wrap_text(ui, &d, 12.0, cw - 4.0)).unwrap_or_default();
             let mut rows = Vec::new();
-            let shown: Vec<usize> = tb.rows.iter().enumerate().filter(|(_, x)| x.sec == si && (x.show)(s)).map(|(i, _)| i).collect();
+            // The screen picker is empty (one bar for every screen): no blank row with its divider.
+            let screens = s.bars_per_screen && self.screens > 1;
+            let shown: Vec<usize> = tb.rows.iter().enumerate().filter(|(_, x)| x.sec == si && (x.show)(s) && (screens || !matches!(x.ctl, Ctl::Custom(Custom::Screens)))).map(|(i, _)| i).collect();
             let is_dial = |me: &mut Self, ui: &mut Ui, i: usize| matches!(tb.rows[i].ctl, Ctl::Slider { .. }) && me.natural(ui, &tb.rows[i], s, c).0 == f32::MAX;
             let mut k = 0;
             while k < shown.len() {
@@ -2352,6 +2355,7 @@ impl State {
                 }
             }
             Ctl::Info(f, btn) => {
+                let btn = btn.filter(|b| stored(b.1, c));
                 let bw = btn.map_or(0.0, |(l, _)| pill_w(ui, &l.text(lang), false) + 8.0);
                 let tw = r[2] - bw;
                 let line = f(c);
@@ -2626,6 +2630,32 @@ impl State {
                             s.window_animation_style = (*id).into();
                             p.changed = true;
                         }
+                    }
+                }
+            }
+            Custom::MenuOpts => {
+                let (cols, tw, _) = opt_grid(r[2]);
+                for (n, &(id, key, g)) in crate::widgets::start::MENU_OPTS.iter().enumerate() {
+                    let b = [ui.at(r, (n % cols) as f32 * (tw + OPT_GAP), tw), r[1] + (n / cols) as f32 * (OPT_TILE_H + OPT_GAP), tw, OPT_TILE_H];
+                    let on = !s.sysmenu_hidden.iter().any(|h| h == id);
+                    // The pills' look (`pills`): shown = lighter and ringed in text ink, hidden = faint with muted ink.
+                    let fill = if on { with_alpha(t.text, 0.16) } else if ui.hovered(b) { with_alpha(t.text, 0.09) } else { with_alpha(t.text, 0.04) };
+                    let mut q = Quad::new(b[0], b[1], b[2], b[3], fill).radius(12.0);
+                    if on {
+                        q = q.border(1.0, with_alpha(t.text, 0.24));
+                    }
+                    ui.quad(q);
+                    let ink = if on { t.text } else { t.muted };
+                    let cy = b[1] + OPT_TILE_H / 2.0;
+                    ui.glyph(g, 14.0, ui.at(b, 12.0, 16.0) + 8.0, cy, ink);
+                    let lw = tw - 44.0;
+                    ui.label(tr(lang, key), 12.0, if on { 600 } else { 450 }, ui.at(b, 36.0, lw), lw, cy, Align::Start, ink);
+                    if ui.clicked(b) {
+                        s.sysmenu_hidden.retain(|h| h != id);
+                        if on {
+                            s.sysmenu_hidden.push(id.into());
+                        }
+                        p.changed = true;
                     }
                 }
             }

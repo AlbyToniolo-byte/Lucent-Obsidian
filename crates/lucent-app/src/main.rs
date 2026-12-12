@@ -3699,11 +3699,15 @@ impl ApplicationHandler<UserEvent> for App {
                     }
                 }
             }
-            WindowEvent::Resized(size) => {
+            WindowEvent::Resized(_) => {
                 let bar = &mut self.bars[i];
                 if overlay::restore_if_minimized(bar.hwnd, bar.window_rect) {
                     return;
                 }
+                // The event may be stale: a new dock window's creation size arrived after `layout` had placed it, and the
+                // dock then drew its capsule for a window ~1000 px taller than the real one, below its bottom edge
+                // (invisible after a material switch rebuilt the docks). The window's size now is the truth.
+                let size = bar.window.inner_size();
                 bar.renderer.resize(size.width, size.height);
                 // Windows (a DPI change, a size clamp, another program) gave the window another size than the one placed:
                 // draw for the real one. Drawing for the planned size stretched the bar into the window (squashed icons).

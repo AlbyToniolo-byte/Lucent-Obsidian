@@ -71,6 +71,15 @@ fn copy_dir(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()>
         if matches!(name.to_str(), Some("taskbar_state.json" | "exit.log" | "appbars.json")) {
             continue;
         }
+        // A live database is copied through SQLite (its WAL included), never as raw files: a raw -wal copied beside a
+        // later main file was replayed over it on a restart, bringing old settings back (docs/FORK.md).
+        let n = name.to_string_lossy();
+        if n.ends_with(".db-wal") || n.ends_with(".db-shm") {
+            continue;
+        }
+        if n.ends_with(".db") && snapshot_db(&entry.path(), &to.join(&name)).is_ok() {
+            continue;
+        }
         if entry.file_type()?.is_dir() {
             let _ = copy_dir(&entry.path(), &to.join(&name));
         } else {
@@ -78,6 +87,14 @@ fn copy_dir(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()>
             let _ = std::fs::copy(entry.path(), to.join(&name));
         }
     }
+    Ok(())
+}
+
+/// One consistent copy of the database at `from` (main file and WAL as SQLite sees them) at `to`.
+fn snapshot_db(from: &std::path::Path, to: &std::path::Path) -> rusqlite::Result<()> {
+    let _ = std::fs::remove_file(to);
+    let conn = Connection::open_with_flags(from, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    conn.execute("VACUUM INTO ?1", [to.to_string_lossy()])?;
     Ok(())
 }
 
@@ -454,7 +471,28 @@ impl Db {
 
 #[cfg(test)]
 mod tests {
-    use super::{Db, legacy_source, migrate_dir};
+    use super::{Connection, Db, copy_dir, legacy_source, migrate_dir};
+
+    #[test]
+    fn a_live_database_is_copied_whole_without_its_wal() {
+        let base = std::env::temp_dir().join(format!("lucent-copy-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (from, to) = (base.join("from"), base.join("to"));
+        std::fs::create_dir_all(&from).unwrap();
+        // Still open: the row lives in the WAL only, the main file does not have it yet.
+        let db = Db::open_file(&from.join("lucent.db")).unwrap();
+        db.conn.lock().execute_batch("PRAGMA wal_autocheckpoint = 0;").unwrap();
+        db.kv_set("settings", "{\"theme\":\"liquid-glass\"}").unwrap();
+        assert!(from.join("lucent.db-wal").exists());
+        copy_dir(&from, &to).unwrap();
+        assert!(!to.join("lucent.db-wal").exists() && !to.join("lucent.db-shm").exists());
+        let copy = Connection::open(to.join("lucent.db")).unwrap();
+        let v: String = copy.query_row("SELECT value FROM kv WHERE key = 'settings'", [], |r| r.get(0)).unwrap();
+        assert_eq!(v, "{\"theme\":\"liquid-glass\"}");
+        drop(copy);
+        drop(db);
+        let _ = std::fs::remove_dir_all(&base);
+    }
 
     #[test]
     fn a_damaged_db_is_rebuilt_and_keeps_its_readable_rows() {

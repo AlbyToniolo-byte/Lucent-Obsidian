@@ -47,5 +47,9 @@ jobs:
           $dir = Join-Path $meta.target_directory "dist\bundle\nsis"
           $files = @("LucentObsidian_${version}_x64-setup.exe", "LucentObsidian_${version}_x64-setup.exe.sig", "LucentObsidian_${version}_x64-setup.exe.sha256", "latest.json") | ForEach-Object { Join-Path $dir $_ }
           $draft = if ($env:PUBLISH -eq "true") { @() } else { @("--draft") }
-          gh release create "v$version" @files --title "Lucent Obsidian $version" --notes "$env:NOTES" --target $env:GITHUB_SHA @draft
+          # The tag first, on the commit built: `--target <sha>` was refused (« no matches found »).
+          git tag "v$version" $env:GITHUB_SHA
+          git push origin "v$version"
+          if ($LASTEXITCODE -ne 0) { throw "tag push failed" }
+          gh release create "v$version" @files --title "Lucent Obsidian $version" --notes "$env:NOTES" --verify-tag @draft
           if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }

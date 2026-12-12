@@ -15,6 +15,10 @@ Each new fork-specific choice gets a line here in the same PR (what, where, why)
 - Installer (`packaging/nsis/installer.nsi`) retires Lucent, WinGloss, WinGlass and the fork's Lucent .msi
   (macro RETIRE): Obsidian replaces the Tauri Lucent 2.x for good.
 - CI builds on pull requests too (`.github/workflows/build.yml`).
+- Versions: the fork releases fixes of its own as the next patch (3.0.11 after upstream 3.0.10). Merging an
+  upstream version not above ours takes the next free number instead, so installed copies still update.
+- The first-run profile copy (`set_data_folder`) copies the database through SQLite (`VACUUM INTO`), never its
+  raw -wal / -shm: a copied WAL was replayed over newer settings and brought old ones back.
 
 ## Look: WinGlass, not upstream's glass
 The UI follows the **WinGlass** fork's look. Upstream restyles of these areas are to be skipped or redone in this style:
@@ -81,6 +85,8 @@ The UI follows the **WinGlass** fork's look. Upstream restyles of these areas ar
 - Menus and flyouts (search included) take the dock's glass tint and frost (`dock_theme` in dock.rs).
 - `keep_on_screen` (main.rs): every tick a dock that is slid away without being auto-hidden, or meant to be
   shown but not, is put back after 2 s; with auto-hide off at once.
+- A dock window's `Resized` event is not trusted: its real size is read (`inner_size`). A stale creation size
+  (1920x1059) made a rebuilt dock draw its capsule below the window: it vanished on a material switch.
 
 ## Links
 - Credits and the « Thanks » row (3.0.9) point to this fork's repo (CREDITS.md, README#thanks).

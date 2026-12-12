@@ -47,7 +47,8 @@ jobs:
           $version = ($meta.packages | Where-Object name -eq "lucent-app").version
           $dir = Join-Path $meta.target_directory "dist\bundle\nsis"
           $files = @("LucentObsidian_${version}_x64-setup.exe", "LucentObsidian_${version}_x64-setup.exe.sig", "LucentObsidian_${version}_x64-setup.exe.sha256", "latest.json") | ForEach-Object { Join-Path $dir $_ }
-          $draft = if ($env:PUBLISH -eq "true") { @() } else { @("--draft") }
+          # @(...) around the if: an if returning @("--draft") yields the bare string, which @draft splats letter by letter.
+          $draft = @(if ($env:PUBLISH -ne "true") { "--draft" })
           # The tag first, on the commit built (kept when a failed run already pushed it).
           git ls-remote --exit-code --tags origin "refs/tags/v$version" | Out-Null
           if ($LASTEXITCODE -ne 0) {

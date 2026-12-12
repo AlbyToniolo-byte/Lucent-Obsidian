@@ -23,7 +23,9 @@ The UI follows the **WinGlass** fork's look. Upstream restyles of these areas ar
 - Switches and buttons flat (no glass lens, glow, accent underglow); segmented pills mark the choice by contrast,
   not accent; coloured pill outlines are a 30 % tint.
 - Popups, preview card and toasts: frosted card over the live capture (second deep blur chain), eb99245.
-- Type: Segoe UI Variable (Inter fallback), tabular digits, hinting ≤ 17 px; Lucide glyphs in widgets.
+- Type: Segoe UI Variable (Inter fallback), tabular digits, hinting ≤ 17 px; Lucide glyphs in widgets. Upstream's
+  font picker (3.0.2) is taken, but Segoe UI Variable stays the default and our hinting and tabular digits apply
+  to whatever font is picked (upstream turns hinting off everywhere: not taken).
 - Lucent menu 540 px, 24 px corners, round start picture; LiveIsland 36 px frosted pill; one-pane widget picker.
 - Theme lists are small bars over a sample desktop; glass styles apply to glass themes only (frost, refraction,
   tint inert on solid themes).
@@ -39,17 +41,18 @@ The UI follows the **WinGlass** fork's look. Upstream restyles of these areas ar
   than one switch per option (PR #24).
 
 ## Dock and bar
-- One dock at a time, following the cursor (no « dock on every screen »), 75cec24. Check upstream's
-  « All bars reaches every screen » (3.0.3) against this before taking it.
+- One dock at a time, following the cursor (no « dock on every screen »), 75cec24. Upstream's multi-screen
+  options are not taken (see « Not taken »).
 - Win+1…0 open dock apps, unread badges, attention marks (48f6e7c).
-- The bar's right-click menu does not move the bar to another edge (Settings only).
+- The bar's right-click menu does not move the bar to another edge (Settings only). From upstream's version of
+  that menu we take only the Start button shapes and « lock widgets ».
 - « Desktop only » visibility is gone: WinGlass's « Stay visible on the desktop » replaces it.
 - An always-visible bar does not follow the cursor to another screen (only with auto-hide).
 
 ## Widgets
 - Device batteries (mouse): glyph + percentage in the charge colour, tile only as wide as that; **1x1 shows the
-  percentage alone** (PR #24). Razer / standard-HID mice read (fed31d2). Upstream's « device battery list » and
-  « headset batteries » (3.0.4) must keep this tile design.
+  percentage alone** (PR #24). Razer / standard-HID mice read (fed31d2). Upstream's ring design (3.0.4) is not taken;
+  its data is: Xbox pads, known charges first, « ~70% » for rough levels.
 - Fork-only widgets: Steam friends (with avatars), Tapo LED strip.
 
 ## Search
@@ -68,4 +71,10 @@ The UI follows the **WinGlass** fork's look. Upstream restyles of these areas ar
   calculator; launched programs get a fresh environment.
 
 ## Not taken from upstream
-- (none yet: upstream 3.0.2 to 3.0.8 not merged as of 2026-12-12)
+Decided 2026-12-12 while merging 3.0.2–3.0.8:
+- « Dock on every screen » (`dock_all_monitors`), « keep the bar on the other screens during fullscreen »
+  (`keep_other_screens`) and « Desktop only » (`desktop_only` row): we keep one dock following the cursor and
+  « Stay visible on the desktop ».
+- Moving the bar to another edge from its right-click menu.
+- The device-battery rings.
+- Unhinted text.

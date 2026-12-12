@@ -241,6 +241,9 @@ pub fn set_focusable(hwnd: HWND, on: bool) {
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, if on { ex & !bit } else { ex | bit });
         if on {
             let _ = SetForegroundWindow(hwnd);
+            // Active without keyboard focus, Windows sends keys as WM_SYSKEYDOWN / WM_SYSCHAR: winit still reads
+            // them, but DefWindowProc finds no menu for the letter and plays the default beep at each one.
+            let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(hwnd));
         }
     }
 }

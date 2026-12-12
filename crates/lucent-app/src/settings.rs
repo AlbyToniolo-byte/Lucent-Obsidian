@@ -2832,13 +2832,8 @@ impl State {
                     let ink = if on { t.text } else { t.muted };
                     let cy = b[1] + OPT_TILE_H / 2.0;
                     ui.glyph(g, 14.0, ui.at(b, 12.0, 16.0) + 8.0, cy, ink);
-                    let lw = tw - 84.0;
+                    let lw = tw - 64.0;
                     ui.label(tr(lang, key), 12.0, if on { 600 } else { 450 }, ui.at(b, 36.0, lw), lw, cy, Align::Start, ink);
-                    // Its place in the menu, which skips hidden options (they show no number).
-                    if on {
-                        let place = opts[..n].iter().filter(|o| !s.sysmenu_hidden.iter().any(|h| h == o.0)).count() + 1;
-                        ui.label(&place.to_string(), 11.0, 600, ui.at(b, tw - 50.0, 20.0), 20.0, cy, Align::End, t.muted);
-                    }
                     // The grip says the tile moves (GripperBarHorizontal), brighter under the pointer.
                     let grip = if ui.hovered(b) || lifted == Some(n) { with_alpha(t.text, 0.7) } else { with_alpha(t.text, 0.3) };
                     ui.glyph('\u{E76F}', 12.0, ui.at(b, tw - 24.0, 14.0) + 7.0, cy, grip);

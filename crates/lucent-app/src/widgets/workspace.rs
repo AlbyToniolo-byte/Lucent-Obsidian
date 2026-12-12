@@ -170,6 +170,12 @@ struct Shelf {
 }
 
 impl DockWidget for Shelf {
+    /// 1x1: only as wide as the tray glyph and its count badge, not a whole grid cell.
+    fn width(&mut self, _cx: &Cx, _m: &mut dyn crate::dock::Measure, span: Span, size: &crate::ui::theme::Size) -> f32 {
+        let full = super::span_width(size, span);
+        if span == Span::One { full.min(46.0) } else { full }
+    }
+
     fn tile(&mut self, ui: &mut Ui, r: [f32; 4], span: Span) {
         let cx = ui.cx;
         if !self.asked {

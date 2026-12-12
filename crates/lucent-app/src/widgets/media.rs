@@ -166,19 +166,24 @@ impl Media {
         ui.label_ltr(&label, 30.0, 800, r[0], r[2] - 16.0, r[1] + r[3] / 2.0, Align::End, [1.0, 1.0, 1.0, 0.22 * a]);
     }
 
-    pub(crate) fn badge(&mut self, ui: &mut Ui, r: [f32; 4], m: &Value) {
-        let Some(until) = self.badge_until else { return };
+    /// « Spotify 45% » for a moment after a wheel notch, else None.
+    fn badge_label(&mut self, ui: &mut Ui, m: &Value) -> Option<String> {
+        let until = self.badge_until?;
         if Instant::now() >= until {
             self.badge_until = None;
-            return;
+            return None;
         }
         ui.wake_in(until.saturating_duration_since(Instant::now()).as_secs_f32());
-        let Some((_, p)) = self.app_volume else { return };
+        let (_, p) = self.app_volume?;
         let mixer = ui.cx.data.get("mixer");
         let key = exe_key(text(m, "sourceApp"));
         let name = mixer.as_array().into_iter().flatten().find(|a| same_app(&key, &exe_key(text(a, "exe")))).map(|a| text(a, "name").to_string()).filter(|n| !n.is_empty()).unwrap_or_else(|| source_name(text(m, "sourceApp")));
+        Some(format!("{name} {}%", p.value.round()))
+    }
+
+    pub(crate) fn badge(&mut self, ui: &mut Ui, r: [f32; 4], m: &Value) {
+        let Some(label) = self.badge_label(ui, m) else { return };
         let small = ui.cx.size.small;
-        let label = format!("{name} {}%", p.value.round());
         let w = ui.measure(&label, small, 600) + 14.0;
         let b = [r[0] + (r[2] - w) / 2.0, r[1] + 3.0, w, small + 8.0];
         ui.quad(Quad::new(b[0], b[1], b[2], b[3], [0.0, 0.0, 0.0, 0.72]).radius(b[3] / 2.0));
@@ -345,7 +350,11 @@ impl DockWidget for Media {
             "" => source_name(text(m, "sourceApp")),
             a => a.to_string(),
         };
-        ui.label(text(m, "title"), font, 600, ui.at(r, x, w), w, cy - crate::widgets::ls(7.0) - lift, Align::Start, ink);
+        self.wheel(ui, r, m);
+        // Right after a wheel notch the volume takes the title's place: texts draw over every quad, so a badge on
+        // top of the title had the title showing through it.
+        let title = self.badge_label(ui, m).unwrap_or_else(|| text(m, "title").to_string());
+        ui.label(&title, font, 600, ui.at(r, x, w), w, cy - crate::widgets::ls(7.0) - lift, Align::Start, ink);
         // A wide tile shows the sung line in place of the artist (same LRCLIB lines as the floating player).
         let mut line = None;
         if full && cx.settings.show_lyrics {
@@ -404,8 +413,6 @@ impl DockWidget for Media {
             let inset = cx.card_radius.min(14.0);
             self.seek_bar(ui, [r[0] + inset, r[1] + r[3] - 6.0, r[2] - 2.0 * inset, 3.0], m);
         }
-        self.wheel(ui, r, m);
-        self.badge(ui, r, m);
         if card_click && !hit {
             ui.toggle_flyout = true;
         }

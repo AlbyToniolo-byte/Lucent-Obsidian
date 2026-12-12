@@ -1,0 +1,71 @@
+# This fork vs upstream
+
+`origin` = AlbyToniolo-byte/Lucent-Obsidian (this fork), `upstream` = Ayoub-Yone/Lucent-Obsidian.
+
+Choices this fork made on purpose that differ from upstream. Before merging `upstream/main`, read this list:
+when an upstream change touches one of these points, **keep our choice** and take only the rest of the change.
+Upstream features that make no sense here are listed under « Not taken ».
+
+Each new fork-specific choice gets a line here in the same PR (what, where, why).
+
+## Distribution and updates
+- Updater reads **this fork's** releases and checks signatures with the key of AlbyToniolo-byte/Lucent
+  (9B30C82F41CFE8DF), every 15 min (`lucent-core/src/updater.rs`, `.github/workflows/release.yml`). Never take
+  upstream's feed URL or public key.
+- Installer (`packaging/nsis/installer.nsi`) retires Lucent, WinGloss, WinGlass and the fork's Lucent .msi
+  (macro RETIRE): Obsidian replaces the Tauri Lucent 2.x for good.
+- CI builds on pull requests too (`.github/workflows/build.yml`).
+
+## Look: WinGlass, not upstream's glass
+The UI follows the **WinGlass** fork's look. Upstream restyles of these areas are to be skipped or redone in this style:
+- Settings: quiet selected tab (9 % ink fill + 2 px ink bar), Lucide line nav icons, rows on hairlines without
+  cards, sidebar rgb(20,23,31) 82 % / canvas rgb(14,16,22) 96 %, type sizes of f7dca25.
+- Switches and buttons flat (no glass lens, glow, accent underglow); segmented pills mark the choice by contrast,
+  not accent; coloured pill outlines are a 30 % tint.
+- Popups, preview card and toasts: frosted card over the live capture (second deep blur chain), eb99245.
+- Type: Segoe UI Variable (Inter fallback), tabular digits, hinting ≤ 17 px; Lucide glyphs in widgets.
+- Lucent menu 540 px, 24 px corners, round start picture; LiveIsland 36 px frosted pill; one-pane widget picker.
+- Theme lists are small bars over a sample desktop; glass styles apply to glass themes only (frost, refraction,
+  tint inert on solid themes).
+
+## Lucent menu (Start)
+- Its own pins (`kv.start_pins`, WinGlass `startPins` imported once); no fallback to the dock pins.
+- Option rows = WinGlass's set, each hideable (`sysmenuHidden`, WinGlass ids): Wi-Fi, Bluetooth, hotspot, sound,
+  mic, night light, clear, ambiance, DND, bulge, capture, keep awake, dark theme, empty bin, screenshot, Windows
+  settings (`MENU_OPTS` in `widgets/start.rs`, which also carries each option's glyph).
+- Options have no box (hover only); an option that is on keeps the text colour, not the accent.
+- Past 4 rows the options scroll, so the menu stays on screen (PR #24).
+- Settings > « Menu Lucent » is its own page under General, a grid of tiles (glyph + name, lit = shown) rather
+  than one switch per option (PR #24).
+
+## Dock and bar
+- One dock at a time, following the cursor (no « dock on every screen »), 75cec24. Check upstream's
+  « All bars reaches every screen » (3.0.3) against this before taking it.
+- Win+1…0 open dock apps, unread badges, attention marks (48f6e7c).
+- The bar's right-click menu does not move the bar to another edge (Settings only).
+- « Desktop only » visibility is gone: WinGlass's « Stay visible on the desktop » replaces it.
+- An always-visible bar does not follow the cursor to another screen (only with auto-hide).
+
+## Widgets
+- Device batteries (mouse): glyph + percentage in the charge colour, tile only as wide as that; **1x1 shows the
+  percentage alone** (PR #24). Razer / standard-HID mice read (fed31d2). Upstream's « device battery list » and
+  « headset batteries » (3.0.4) must keep this tile design.
+- Fork-only widgets: Steam friends (with avatars), Tapo LED strip.
+
+## Search
+- WinGlass palette: `#` clipboard texts, `>` command (Ctrl+Shift+Enter elevated), `timer` / `remind`, `/` files
+  only, right-click « Run as administrator » / « Open file location », localized Windows Settings pages.
+- Alt+Space toggles Lucent search.
+
+## Settings
+- The sidebar scrolls when the window is short; the hidden screen picker leaves no blank row; « Remove feeds »
+  shows only with feeds stored (PR #24).
+- Window animation style shown as playing previews.
+- it: the General tab is « Dock e barra » (the long name was cut in the sidebar).
+
+## From the Tauri Lucent fork (AlbyToniolo-byte/Lucent)
+- Pins survive app updates (versioned folders, MSIX by AUMID); calendar recurrence rules; `-3^2` in the
+  calculator; launched programs get a fresh environment.
+
+## Not taken from upstream
+- (none yet: upstream 3.0.2 to 3.0.8 not merged as of 2026-12-12)

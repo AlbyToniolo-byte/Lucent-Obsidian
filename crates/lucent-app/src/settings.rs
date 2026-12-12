@@ -305,8 +305,6 @@ struct Row {
     hint: Option<&'static str>,
     ctl: Ctl,
     show: GetB,
-    /// Glass optics: dimmed and inert on a solid theme, where the dock ignores them (SettingsModal `glassTheme`).
-    glass: bool,
 }
 
 #[derive(Clone, Copy)]
@@ -347,7 +345,7 @@ impl B {
 
     fn row(&mut self, label: Label, hint: Option<&'static str>, ctl: Ctl) -> &mut Row {
         let sec = self.t.secs.len() - 1;
-        self.t.rows.push(Row { tab: self.tab, sec, label, hint, ctl, show: |_| true, glass: false });
+        self.t.rows.push(Row { tab: self.tab, sec, label, hint, ctl, show: |_| true });
         self.t.rows.last_mut().expect("just pushed")
     }
 }
@@ -427,9 +425,41 @@ fn lang_name(code: &str) -> &'static str {
     }
 }
 
-const THEMES: [&str; 13] = ["liquid-glass", "matte-glass", "beige", "obsidian", "cobalt", "purple", "teal", "frost", "rose", "orange", "cerulean", "black", "transparent"];
-/// The colours from before the stones, named like the new ones.
-const OLD_THEMES: [&str; 9] = ["old-beige", "old-obsidian", "old-cobalt", "old-purple", "old-teal", "old-frost", "old-rose", "old-orange", "old-cerulean"];
+/// The solid colours (« Colore pieno »): the stones, then the brighter ones from before them (Lucent 2.x, « 2.x »).
+const THEMES: [&str; 18] = [
+    "beige", "obsidian", "cobalt", "purple", "teal", "frost", "rose", "orange", "cerulean",
+    "old-beige", "old-obsidian", "old-cobalt", "old-purple", "old-teal", "old-frost", "old-rose", "old-orange", "old-cerulean",
+];
+/// The material comes first: glass (live, with optics), a solid colour, pure black, or the outline alone.
+const MATERIALS: [&str; 4] = ["glass", "solid", "black", "outline"];
+
+fn material_of(s: &Settings) -> &'static str {
+    match s.theme.as_str() {
+        "liquid-glass" | "matte-glass" => "glass",
+        "black" => "black",
+        "transparent" => "outline",
+        _ => "solid",
+    }
+}
+
+/// A new material keeps what it can: glass goes back to its style's glass, a solid colour to the first stone.
+fn set_material(s: &mut Settings, v: &str) {
+    if material_of(s) == v {
+        return;
+    }
+    s.theme = match v {
+        "glass" => style_of_glass(s),
+        "black" => "black",
+        "outline" => "transparent",
+        _ => THEMES[1],
+    }
+    .into();
+}
+
+/// The glass a material switch lands on: the matte one for the « smoked » optics, else liquid glass.
+fn style_of_glass(s: &Settings) -> &'static str {
+    if s.glass_tint == "smoke" && (s.glass_frost_level - 0.55).abs() < 0.005 { "matte-glass" } else { "liquid-glass" }
+}
 const TINTS: [&str; 8] = ["clear", "azure", "violet", "mint", "smoke", "rose", "amber", "ocean"];
 /// shortcut: a few system accent swatches instead of the WebView's free colour input; a custom colour saved by the
 /// Tauri app is kept (no swatch selected) until one is picked.
@@ -438,6 +468,8 @@ const ACCENTS: [&str; 8] = ["#0A84FF", "#5E5CE6", "#BF5AF2", "#FF375F", "#FF9F0A
 /// `GLASS_STYLES` (ThemeEngine.ts): theme, frost, refraction, tint.
 /// `aura` (Optimized only): frosted glass, the colours behind diffused, almost no lens (a frosted nav-bar look).
 const STYLE_IDS: [&str; 7] = ["calibrated", "optical", "frost", "smoked", "lagoon", "blush", "aura"];
+/// The styles as offered: the presets and « Custom », lit when the sliders match none of them.
+const STYLE_SEG: [&str; 8] = ["calibrated", "optical", "frost", "smoked", "lagoon", "blush", "aura", "custom"];
 const STYLES: [(&str, f64, f64, &str); 7] = [
     ("liquid-glass", 0.2, 1.0, "clear"),
     ("liquid-glass", 0.0, 1.4, "clear"),
@@ -457,16 +489,14 @@ pub(crate) fn glass_theme(s: &Settings) -> bool {
 /// The style whose optics the settings match (none once fine-tuned, none on a solid theme), whichever glass is chosen.
 pub(crate) fn style_of(s: &Settings) -> Option<&'static str> {
     let near = |a: f64, b: f64| (a - b).abs() < 0.005;
-    STYLE_IDS.iter().zip(STYLES).find(|(_, (_, f, r, tint))| glass_theme(s) && near(s.glass_frost_level, *f) && near(s.glass_refraction, *r) && s.glass_tint == *tint).map(|(id, _)| *id)
+    STYLE_IDS.iter().zip(STYLES).find(|(_, (t, f, r, tint))| s.theme == *t && near(s.glass_frost_level, *f) && near(s.glass_refraction, *r) && s.glass_tint == *tint).map(|(id, _)| *id)
 }
 
-/// Sets the optics and keeps the chosen glass; only a solid theme (where the optics do nothing) moves to the style's glass.
+/// Sets the style's glass and optics (« Smoked » is the matte glass); « Custom » keeps the sliders as they are.
 pub(crate) fn apply_style(s: &mut Settings, id: &str) {
     if let Some(i) = STYLE_IDS.iter().position(|x| *x == id) {
         let (t, f, r, tint) = STYLES[i];
-        if !glass_theme(s) {
-            s.theme = t.into();
-        }
+        s.theme = t.into();
         s.glass_frost_level = f;
         s.glass_refraction = r;
         s.glass_tint = tint.into();
@@ -478,8 +508,8 @@ const THEME_TILE_H: f32 = THEME_THUMB_H + 26.0;
 const THEME_GAP: f32 = 10.0;
 const THEME_MIN_W: f32 = 150.0;
 
-fn theme_ids(old: bool) -> &'static [&'static str] {
-    if old { &OLD_THEMES } else { &THEMES }
+fn theme_ids(_old: bool) -> &'static [&'static str] {
+    &THEMES
 }
 
 const OPT_TILE_H: f32 = 40.0;
@@ -1034,6 +1064,7 @@ fn build() -> Table {
 
     b.sec(K("settings.group.general"), None);
     b.row(K("settings.language"), Some("settings.languageHint"), seg(&LANG_CODES, |s| Lang::parse(&s.language).code().into(), |s, v| s.language = v.into(), |_, v| lang_name(v).into()));
+    b.row(K("settings.font"), None, seg(&lucent_render::FONTS, |s| s.font.clone(), |s, v| s.font = v.into(), |_, v| v.into()));
     b.row(
         K("settings.dateFormat"),
         Some("settings.dateFormatHint"),
@@ -1090,21 +1121,24 @@ fn build() -> Table {
 
     // ------------------------------------------------ Appearance
     b.tab = Tab::Appearance;
+    // One choice first (the material); then only what that material uses, so no row is there for nothing.
+    b.sec(K("settings.material"), Some("settings.materialHint"));
+    b.row(Label::None, None, seg(&MATERIALS, |s| material_of(s).into(), set_material, |l, v| dk(l, &format!("settings.material.{v}"), v)));
+    b.row(K("settings.surface"), None, Ctl::Custom(Custom::Themes(false))).show = |s| material_of(s) == "solid";
     b.sec(K("settings.glassCard"), None);
-    b.row(K("settings.glassStyle"), Some("settings.glassStyleHint"), seg(&STYLE_IDS, |s| style_of(s).unwrap_or_default().into(), apply_style, |l, v| dk(l, &format!("style.{v}"), if v == "aura" { "Aura" } else { v })));
-    b.row(K("settings.surface"), Some("settings.surfaceDesc"), Ctl::Custom(Custom::Themes(false)));
-    b.row(K("settings.oldThemes"), Some("settings.oldThemesHint"), Ctl::Custom(Custom::Themes(true)));
-    b.row(K("settings.font"), None, seg(&lucent_render::FONTS, |s| s.font.clone(), |s, v| s.font = v.into(), |_, v| v.into()));
-    b.row(K("settings.frost"), Some("settings.frostHint"), Ctl::Slider { get: |s| s.glass_frost_level, set: |s, v| s.glass_frost_level = v, min: 0.0, max: 1.0, step: 0.05, fmt: pct }).glass = true;
-    b.row(K("settings.dockRadius"), Some("settings.dockRadiusHint"), Ctl::Slider { get: |s| s.dock_radius, set: |s, v| s.dock_radius = v, min: 8.0, max: 34.0, step: 1.0, fmt: px });
-    // Same ranges as SettingsModal's dials and the core's load-time clamps (8..34 px, 50..200 %).
-    b.row(K("settings.refraction"), Some("settings.refractionHint"), Ctl::Slider { get: |s| s.glass_refraction, set: |s, v| s.glass_refraction = v, min: 0.5, max: 2.0, step: 0.05, fmt: pct }).glass = true;
+    b.row(K("settings.glassStyle"), Some("settings.glassStyleHint"), seg(&STYLE_SEG, |s| style_of(s).unwrap_or("custom").into(), apply_style, |l, v| dk(l, &format!("style.{v}"), if v == "aura" { "Aura" } else { v }))).show = glass_theme;
+    // Same ranges as SettingsModal's dials and the core's load-time clamps (50..200 %); moving one makes the style « Custom ».
+    b.row(K("settings.frost"), None, Ctl::Slider { get: |s| s.glass_frost_level, set: |s, v| s.glass_frost_level = v, min: 0.0, max: 1.0, step: 0.05, fmt: pct }).show = glass_theme;
+    b.row(K("settings.refraction"), Some("settings.refractionHint"), Ctl::Slider { get: |s| s.glass_refraction, set: |s, v| s.glass_refraction = v, min: 0.5, max: 2.0, step: 0.05, fmt: pct }).show = glass_theme;
     b.row(
         K("settings.glassTint"),
         Some("settings.glassTintHint"),
         Ctl::Seg { values: &TINTS, get: |s| s.glass_tint.clone(), set: |s, v| s.glass_tint = v.into(), name: |l, v| dk(l, &format!("tint.{v}"), v), dot: Some(tint_dot) },
     )
-    .glass = true;
+    .show = glass_theme;
+    b.sec(K("settings.shapeColor"), None);
+    b.row(K("settings.dockRadius"), Some("settings.dockRadiusHint"), Ctl::Slider { get: |s| s.dock_radius, set: |s, v| s.dock_radius = v, min: 8.0, max: 34.0, step: 1.0, fmt: px });
+    b.row(K("settings.dockHeight"), None, seg(&["xs", "compact", "medium", "large"], |s| s.size.clone(), |s, v| s.size = v.into(), |l, v| dk(l, &format!("size.{v}"), v)));
     b.row(
         K("settings.accent"),
         None,
@@ -1112,14 +1146,13 @@ fn build() -> Table {
     );
     // The whole spectrum under the swatches: a rainbow track, any hue.
     b.row(Label::None, None, Ctl::Slider { get: accent_hue, set: |s, v| s.accent = hue_hex(v), min: 0.0, max: 359.0, step: 1.0, fmt: deg });
-    b.row(K("settings.dockHeight"), None, seg(&["xs", "compact", "medium", "large"], |s| s.size.clone(), |s, v| s.size = v.into(), |l, v| dk(l, &format!("size.{v}"), v)));
     b.row(K("sysmenu.bulge"), Some("sysmenu.bulgeHint"), toggle!(glass_bulge));
-    b.row(K("sysmenu.clear"), Some("settings.clearHint"), toggle!(clear_mode));
-    b.row(K("settings.barOutline"), None, toggle!(bar_outline));
-    b.row(K("sysmenu.captureVisible"), Some("sysmenu.captureVisibleHint"), toggle!(capture_visible));
+    b.sec(K("settings.glassAdvanced"), None);
+    b.row(K("settings.barBackground"), Some("settings.barBackgroundHint"), seg(&["single", "separate"], |s| if s.clear_mode { "separate" } else { "single" }.into(), |s, v| s.clear_mode = v == "separate", |l, v| dk(l, &format!("settings.barBackground.{v}"), v)));
+    b.row(K("sysmenu.captureVisible"), Some("settings.captureVisibleHint"), toggle!(capture_visible)).show = glass_theme;
     b.sec(Native(Text::StartButton), None);
     b.row(Label::None, None, Ctl::Actions(&[(K("startbtn.change"), Cmd::StartImage), (K("startbtn.reset"), Cmd::ResetStartImage)]));
-    b.row(K("frame.fit"), None, seg(&["cover", "contain"], |s| s.start_button_fit.clone(), |s, v| s.start_button_fit = v.into(), |l, v| dk(l, &format!("frame.{v}"), v)));
+    b.row(K("frame.fit"), None, seg(&["cover", "contain"], |s| s.start_button_fit.clone(), |s, v| s.start_button_fit = v.into(), |l, v| dk(l, &format!("frame.{v}"), v))).show = |s| s.start_button_image_path.is_some();
     b.row(
         Native(Text::ButtonWidth),
         None,
@@ -2035,10 +2068,7 @@ impl State {
         })
     }
 
-    fn hint(&self, row: &Row, lang: Lang, s: &Settings) -> Option<(String, bool)> {
-        if row.glass && !glass_theme(s) {
-            return Some((tr(lang, "settings.frostHint").to_string(), false));
-        }
+    fn hint(&self, row: &Row, lang: Lang) -> Option<(String, bool)> {
         if let (Ctl::Rule(rule, ..), Some((tested, line))) = (row.ctl, &self.tested) {
             if rule == *tested {
                 return Some((line.clone(), true));
@@ -2187,7 +2217,7 @@ impl State {
         let natural = self.natural(ui, row, s, c);
         let below = !labelled || natural.0 > inner * 0.58;
         let label_w = if below { inner } else { inner - natural.0 - 18.0 };
-        let hint_lines = match self.hint(row, c.lang, s) {
+        let hint_lines = match self.hint(row, c.lang) {
             Some((h, _)) => self.wrap_text(ui, &h, 11.5, label_w).len(),
             None => 0,
         };
@@ -2343,15 +2373,8 @@ impl State {
         let t = ui.t().clone();
         let inner = [rect[0] + INSET, rect[1], rect[2] - 2.0 * INSET, rect[3]];
         let labelled = !matches!(row.label, Label::None);
-        // A glass optic on a solid theme: half-faded, inert, and its hint says why (SettingsModal: opacity 0.5, disabled).
-        let off = row.glass && !glass_theme(s);
-        let (alpha, enabled) = (ui.alpha, ui.enabled);
-        if off {
-            ui.alpha *= 0.5;
-            ui.enabled = false;
-        }
         if labelled {
-            let hint = self.hint(row, lang, s);
+            let hint = self.hint(row, lang);
             let lines = hint.as_ref().map(|(h, _)| self.wrap_text(ui, h, 11.5, g.label_w)).unwrap_or_default();
             let th = 18.0 + lines.len() as f32 * 15.0;
             let top = if g.below { rect[1] + 14.0 } else { rect[1] + (rect[3] - th) / 2.0 };
@@ -2368,7 +2391,6 @@ impl State {
             [ui.at(inner, inner[2] - g.ctl.0, g.ctl.0), rect[1] + (rect[3] - g.ctl.1) / 2.0, g.ctl.0, g.ctl.1]
         };
         self.control(ui, i, row, ctl, g.below, s, c, p);
-        (ui.alpha, ui.enabled) = (alpha, enabled);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2734,7 +2756,8 @@ impl State {
                 let (cols, tw, _) = theme_grid(ids.len(), r[2]);
                 for (n, id) in ids.iter().enumerate() {
                     let cell = [ui.at(r, (n % cols) as f32 * (tw + THEME_GAP), tw), r[1] + (n / cols) as f32 * (THEME_TILE_H + THEME_GAP), tw, THEME_TILE_H];
-                    let name = dk(lang, &format!("theme.{}.name", id.trim_start_matches("old-")), id);
+                    let base = dk(lang, &format!("theme.{}.name", id.trim_start_matches("old-")), id);
+                    let name = if id.starts_with("old-") { format!("{base} 2.x") } else { base };
                     if theme_tile(ui, cell, id, &name, s) && s.theme != *id {
                         s.theme = (*id).into();
                         p.changed = true;
@@ -2929,7 +2952,7 @@ mod tests {
 
     #[test]
     fn old_themes_have_their_own_colour_and_start_button() {
-        for id in OLD_THEMES {
+        for &id in THEMES.iter().filter(|id| id.starts_with("old-")) {
             let (old, new) = (theme::theme(id, "#0A84FF"), theme::theme(id.trim_start_matches("old-"), "#0A84FF"));
             assert!(old.id == id && old.icon_theme && old.surface != new.surface, "{id}");
             assert!(crate::widgets::brand::capsule_png(id).and_then(crate::ui::icons::icon_mips).is_some() && crate::widgets::brand::stone_image(id).is_none(), "{id}");
@@ -3019,20 +3042,28 @@ mod tests {
     }
 
     #[test]
-    fn styles_combine_with_the_glass_themes_only() {
-        let mut s = Settings { theme: "matte-glass".into(), ..Settings::default() };
-        // A style keeps the chosen glass and shows as active on it.
-        apply_style(&mut s, "lagoon");
-        assert_eq!((s.theme.as_str(), style_of(&s)), ("matte-glass", Some("lagoon")));
-        // A solid theme keeps the optics but no style is active (the dock ignores them)...
-        for solid in ["obsidian", "old-rose", "black", "transparent"] {
-            s.theme = solid.into();
-            assert!(!glass_theme(&s) && style_of(&s).is_none(), "{solid}");
-        }
-        // ... and picking a style there moves to that style's glass.
+    fn styles_and_materials_never_disagree() {
+        let mut s = Settings::default();
+        // A style is its glass and its optics: « Smoked » is the matte glass, the others liquid glass.
         apply_style(&mut s, "smoked");
-        assert_eq!((s.theme.as_str(), style_of(&s)), ("matte-glass", Some("smoked")));
-        assert!(THEMES.iter().filter(|id| glass_theme(&Settings { theme: (**id).into(), ..Settings::default() })).eq(["liquid-glass", "matte-glass"].iter()));
+        assert_eq!((s.theme.as_str(), style_of(&s), material_of(&s)), ("matte-glass", Some("smoked"), "glass"));
+        apply_style(&mut s, "lagoon");
+        assert_eq!((s.theme.as_str(), style_of(&s)), ("liquid-glass", Some("lagoon")));
+        // Moving a slider makes it « Custom » (no preset lit), still glass.
+        s.glass_refraction = 1.9;
+        assert_eq!((style_of(&s), material_of(&s)), (None, "glass"));
+        // Every other material is opaque, and none shows a style.
+        for (m, theme) in [("solid", "obsidian"), ("black", "black"), ("outline", "transparent")] {
+            set_material(&mut s, m);
+            assert_eq!((material_of(&s), s.theme.as_str()), (m, theme));
+            assert!(!glass_theme(&s) && style_of(&s).is_none(), "{m}");
+        }
+        // Back to glass: the optics were kept.
+        set_material(&mut s, "glass");
+        assert_eq!((s.theme.as_str(), s.glass_refraction), ("liquid-glass", 1.9));
+        // The solid grid holds only solid colours, the 2.x ones included.
+        assert!(THEMES.iter().all(|id| material_of(&Settings { theme: (*id).into(), ..Settings::default() }) == "solid"));
+        assert!(THEMES.iter().all(|id| !glass_theme(&Settings { theme: (*id).into(), ..Settings::default() })));
     }
 
     #[test]

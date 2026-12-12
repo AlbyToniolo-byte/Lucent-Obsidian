@@ -72,6 +72,15 @@ The UI follows the **WinGlass** fork's look. Upstream restyles of these areas ar
   shows only with feeds stored (PR #24).
 - Window animation style shown as playing previews.
 - it: the General tab is « Dock e barra » (the long name was cut in the sidebar).
+- Liquid Glass tab redone (2026-12-12): Material first (Glass / Solid colour / Black / Outline); one solid grid
+  with the 2.x colours tagged « 2.x » (no « Old themes » row); glass rows (style + « Custom », frost, refraction,
+  tint) only on glass; « Smoked » is the matte glass (a style always sets its own glass); « Clear mode » became
+  « Bar background: one capsule / separate capsules »; « Outline » toggle (`bar_outline`, never read) removed;
+  the font moved to General; « Fit » shows only with a custom Start image. Upstream changes to these rows need
+  re-mapping, not a plain merge.
+- Menus and flyouts (search included) take the dock's glass tint and frost (`dock_theme` in dock.rs).
+- `keep_on_screen` (main.rs): every tick a dock that is slid away without being auto-hidden, or meant to be
+  shown but not, is put back after 2 s; with auto-hide off at once.
 
 ## Links
 - Credits and the « Thanks » row (3.0.9) point to this fork's repo (CREDITS.md, README#thanks).

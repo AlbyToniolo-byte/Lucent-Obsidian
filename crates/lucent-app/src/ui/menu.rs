@@ -39,17 +39,6 @@ pub enum Action {
     TaskManager,
     /// Undo the last change made to the bar (layout, settings, pins).
     Undo,
-    /// « Position » rows on the bar's own menu: move the bar to that screen edge.
-    PosBottom,
-    PosTop,
-    PosLeft,
-    PosRight,
-}
-
-/// The four edges for the bar's own menu, the current one checked; `position` is `Settings::position`.
-pub fn position_entries(lang: Lang, position: &str) -> Vec<Entry> {
-    let rows = [(Action::PosBottom, "bottom", "menu.bottom"), (Action::PosTop, "top", "menu.top"), (Action::PosLeft, "left", "menu.left"), (Action::PosRight, "right", "menu.right")];
-    rows.iter().enumerate().map(|(i, &(a, edge, key))| entry(a, i18n::ui(lang, key), if edge == position { '\u{E73E}' } else { ' ' }, true, i == 0)).collect()
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -84,13 +73,7 @@ pub const RADIUS: f32 = 20.0;
 pub const LABEL_X: f32 = 32.0;
 
 impl Action {
-    /// One of the four bar-edge choices (drawn as one row of icons).
-    pub fn is_edge(self) -> bool {
-        matches!(self, Action::PosBottom | Action::PosTop | Action::PosLeft | Action::PosRight)
-    }
-
     /// The Lucide icon of the original app's menus (`lucide-react`); the Segoe glyph stays as the fallback.
-    /// None: the row's own glyph (the position rows: a check on the current edge, blank on the others).
     pub fn lucide(self) -> Option<&'static str> {
         Some(match self {
             Action::Open => "external-link",
@@ -111,7 +94,6 @@ impl Action {
             Action::AppIconReset => "image",
             Action::TaskManager => "activity",
             Action::Undo => "undo-2",
-            Action::PosBottom | Action::PosTop | Action::PosLeft | Action::PosRight => return None,
         })
     }
 }
@@ -220,26 +202,18 @@ impl Menu {
     /// `below`: a top dock opens its menu under the cursor.
     pub fn placed(target: Target, entries: Vec<Entry>, label_w: f32, anchor: (f32, f32), bounds: (f32, f32), rtl: bool, below: bool) -> Menu {
         let w = (2.0 * ROW_INSET + LABEL_X + label_w + 8.0).max(MIN_W).min(bounds.0 - 16.0);
-        // The edge choices share one row of four cells (icons only).
-        let joined = |i: usize| i > 0 && entries[i].action.is_edge() && entries[i - 1].action.is_edge();
-        let h = 2.0 * PAD_Y + entries.iter().enumerate().filter(|&(i, _)| !joined(i)).map(|(_, e)| ROW_H + if e.separator_before { SEP_H } else { 0.0 }).sum::<f32>();
+        let h = 2.0 * PAD_Y + entries.iter().map(|e| ROW_H + if e.separator_before { SEP_H } else { 0.0 }).sum::<f32>();
         let x = if rtl { anchor.0 - w } else { anchor.0 };
         let left = x.min(bounds.0 - w - 8.0).max(8.0);
         let top = if below { (anchor.1 + 4.0).min(bounds.1 - h - 8.0).max(8.0) } else { (anchor.1 - h - 4.0).max(8.0) };
         let (mut rows, mut seps) = (Vec::new(), Vec::new());
         let mut y = top + PAD_Y;
-        let cell = (w - 2.0 * ROW_INSET) / 4.0;
-        for (i, e) in entries.iter().enumerate() {
-            if joined(i) {
-                let prev: [f32; 4] = rows[i - 1];
-                rows.push([prev[0] + cell, prev[1], cell, ROW_H]);
-                continue;
-            }
+        for e in &entries {
             if e.separator_before {
                 seps.push([left + 8.0, y + 4.0, w - 16.0, 1.0]);
                 y += SEP_H;
             }
-            rows.push([left + ROW_INSET, y, if e.action.is_edge() { cell } else { w - 2.0 * ROW_INSET }, ROW_H]);
+            rows.push([left + ROW_INSET, y, w - 2.0 * ROW_INSET, ROW_H]);
             y += ROW_H;
         }
         Menu { target, entries, rect: [left, top, w, h], rows, seps, hover: None }
@@ -306,31 +280,3 @@ mod tests {
     }
 }
 
-#[cfg(test)]
-mod position_tests {
-    use super::*;
-    #[test]
-    fn the_current_edge_is_checked() {
-        let e = position_entries(Lang::En, "left");
-        assert_eq!(e.iter().map(|x| x.action).collect::<Vec<_>>(), [Action::PosBottom, Action::PosTop, Action::PosLeft, Action::PosRight]);
-        assert_eq!(e.iter().filter(|x| x.icon == '\u{E73E}').count(), 1);
-        assert_eq!(e[2].icon, '\u{E73E}');
-        assert!(e[0].separator_before && !e[1].separator_before);
-        assert_eq!(e[1].label, "Top");
-        assert!(e.iter().all(|x| x.enabled));
-    }
-
-    #[test]
-    fn the_edges_share_one_row_of_four_cells() {
-        let mut e = dock_entries(Lang::En);
-        let plain = Menu::new(Target::Dock, e.clone(), 150.0, (100.0, 400.0), (1920.0, 600.0), false);
-        e.splice(3..3, position_entries(Lang::En, "top"));
-        let m = Menu::new(Target::Dock, e, 150.0, (100.0, 400.0), (1920.0, 600.0), false);
-        assert_eq!(m.rect[3], plain.rect[3] + ROW_H + SEP_H, "one row and its separator");
-        let cells = &m.rows[3..7];
-        assert!(cells.iter().all(|c| c[1] == cells[0][1] && (c[2] * 4.0 - (m.rect[2] - 2.0 * ROW_INSET)).abs() < 0.01));
-        assert_eq!(m.row_at((cells[1][0] + 2.0, cells[1][1] + 2.0)), Some(4));
-        assert_eq!(m.row_at((cells[2][0] + 2.0, cells[2][1] + 2.0)), Some(5));
-        assert_eq!(m.rows[7][1], cells[0][1] + ROW_H);
-    }
-}

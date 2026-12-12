@@ -2018,24 +2018,6 @@ impl Dock {
         }
         let icons = m.has_icons();
         for (i, (e, r)) in menu.entries.iter().zip(&menu.rows).enumerate() {
-            if e.action.is_edge() {
-                // A small screen (18 x 13) with a bar on its edge; the current edge sits on a filled cell.
-                let current = e.icon == '';
-                if current || menu.hover == Some(i) {
-                    p.quad(Quad::new(r[0] + 2.0, r[1], r[2] - 4.0, r[3], t.card_hover).radius(menu::RADIUS - menu::ROW_INSET));
-                }
-                let tint = if !e.enabled { t.faint } else if current { t.text } else { t.muted };
-                let (sx, sy) = ((r[0] + r[2] / 2.0 - 9.0).round(), (r[1] + r[3] / 2.0 - 6.5).round());
-                p.quad(Quad::new(sx, sy, 18.0, 13.0, [0.0; 4]).radius(3.0).border(1.5, tint));
-                let bar = match e.action {
-                    Action::PosTop => [sx + 3.0, sy + 3.0, 12.0, 2.0],
-                    Action::PosLeft => [sx + 3.0, sy + 3.0, 2.0, 7.0],
-                    Action::PosRight => [sx + 13.0, sy + 3.0, 2.0, 7.0],
-                    _ => [sx + 3.0, sy + 8.0, 12.0, 2.0],
-                };
-                p.quad(Quad::new(bar[0], bar[1], bar[2], bar[3], tint).radius(1.0));
-                continue;
-            }
             if menu.hover == Some(i) {
                 p.quad(Quad::new(r[0], r[1], r[2], r[3], t.card_hover).radius(menu::RADIUS - menu::ROW_INSET));
             }
@@ -2625,7 +2607,7 @@ impl Dock {
     fn open_menu(&mut self, key: Option<Key>, at: (f32, f32), m: &mut dyn Measure, s: f32) {
         self.close_preview();
         let app = key.as_ref().and_then(|k| if let Key::App(id) = k { self.apps.iter().find(|a| &a.id == id) } else { None });
-        let (target, mut entries) = match (app, &key) {
+        let (target, entries) = match (app, &key) {
             (Some(app), _) => {
                 let in_start = app.launch_path.as_ref().map(|p| self.start_pins.iter().any(|s| s == p));
                 let mut e = menu::app_entries_with(self.lang, app.windows.len(), app.launch_path.is_some(), app.pinned_path.is_some(), in_start);
@@ -2646,13 +2628,6 @@ impl Dock {
             (None, Some(Key::Start)) => (Target::Start, menu::start_entries(self.lang, self.settings.start_button_image_path.is_some())),
             _ => (Target::Dock, menu::dock_entries(self.lang)),
         };
-        // Every bar menu but an app's (widget, Start, empty bar): the four edges, before Settings.
-        if !matches!(target, Target::App(_)) {
-            if let Some(i) = entries.iter().position(|x| x.action == menu::Action::Settings) {
-                entries.splice(i..i, menu::position_entries(self.lang, &self.settings.position));
-                entries[i + 4].separator_before = true;
-            }
-        }
         let style = TextStyle { size: MENU_FONT * s, weight: 400, icons: false };
         let label_w = entries.iter().map(|e| m.measure(e.label, style)[0] / s).fold(0.0, f32::max);
         self.menu = Some(Menu::placed(target, entries, label_w, at, self.window, self.rtl(), self.top()));
@@ -2801,14 +2776,6 @@ impl Dock {
             (Action::AddWidgets, _) => Some(Command::AddWidgets),
             (Action::Quit, _) => Some(Command::Quit),
             (Action::Undo, _) => Some(Command::Undo),
-            (Action::PosBottom | Action::PosTop | Action::PosLeft | Action::PosRight, _) => {
-                let edge = match action { Action::PosTop => "top", Action::PosLeft => "left", Action::PosRight => "right", _ => "bottom" };
-                if self.settings.position == edge {
-                    return None;
-                }
-                self.settings.position = edge.into();
-                Some(Command::Apply(NewSettings(Box::new(self.settings.clone()))))
-            }
             (Action::TaskManager, _) => {
                 let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
                 Some(Command::Launch(format!(r"{root}\System32\Taskmgr.exe")))

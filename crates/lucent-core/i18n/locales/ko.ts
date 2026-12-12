@@ -802,6 +802,7 @@ export const ko: Dictionary = {
   "sysmenu.darkTheme": "어두운 테마",
   "sysmenu.emptyBin": "휴지통 비우기",
   "sysmenu.screenshot": "스크린샷",
+  "sysmenu.nightLight": "야간 모드",
   "settings.sysmenuTools": "Lucent 메뉴",
   "settings.sysmenuToolsHint": "Lucent 메뉴의 고정된 앱 아래에 표시할 컨트롤을 선택합니다",
   "sysmenu.power": "전원",

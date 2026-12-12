@@ -802,6 +802,7 @@ export const ru: Dictionary = {
   "sysmenu.darkTheme": "Тёмная тема",
   "sysmenu.emptyBin": "Очистить корзину",
   "sysmenu.screenshot": "Снимок экрана",
+  "sysmenu.nightLight": "Ночной свет",
   "settings.sysmenuTools": "Меню Lucent",
   "settings.sysmenuToolsHint": "Выберите, какие элементы управления меню Lucent показывает под закреплёнными приложениями",
   "sysmenu.power": "Питание",

@@ -1715,6 +1715,23 @@ pub fn run_in_terminal(command: &str, admin: bool) -> Result<(), String> {
     std::process::Command::new("cmd.exe").raw_arg(&args).creation_flags(CREATE_NEW_CONSOLE).spawn().map(drop).map_err(|e| e.to_string())
 }
 
+/// « Run as administrator »: the app (exe or shortcut, as listed by the search) through the UAC prompt.
+pub fn launch_admin(target: &str) -> Result<(), String> {
+    let target = current_exe(target);
+    if !Path::new(&target).is_file() {
+        return Err(format!("{target} does not exist"));
+    }
+    unsafe {
+        let _ = AllowSetForegroundWindow(ASFW_ANY);
+    }
+    let hr = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+    let out = shell_exec("runas", &target, None, SW_SHOWNORMAL);
+    if hr.is_ok() {
+        unsafe { CoUninitialize() };
+    }
+    out
+}
+
 pub fn shell_open(target: &str, args: Option<&str>) -> Result<(), String> {
     shell_exec("open", target, args, SW_SHOWNORMAL)
 }

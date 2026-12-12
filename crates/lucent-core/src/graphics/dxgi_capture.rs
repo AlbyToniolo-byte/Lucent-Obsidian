@@ -226,8 +226,9 @@ pub fn set_rect(rect: RECT) {
 pub fn set_paused(paused: bool) {
     if PAUSED.swap(paused, Ordering::SeqCst) != paused {
         FORCE_FULL.store(true, Ordering::SeqCst);
-        // Snapshot mode keeps its still across a hide / reveal (same place, same picture).
-        if !paused && !SNAP_DONE.load(Ordering::SeqCst) {
+        // Snapshot mode takes a new still on every reveal: what is behind the dock changed while it was away (an app
+        // window, then the desktop), and the old still showed that window over the desktop.
+        if !paused {
             rearm_snapshot();
         }
         apply_affinity();
@@ -928,7 +929,7 @@ pub fn start(sink: Sink) {
                 let Some(anchor) = dock.or(panel) else {
                     // Fully paused: release the duplication + device and park until woken.
                     capture = None;
-                    set_status(if PAUSED.load(Ordering::SeqCst) && ENABLED.load(Ordering::SeqCst) { "paused (fullscreen)" } else { "idle" });
+                    set_status(&if PAUSED.load(Ordering::SeqCst) && ENABLED.load(Ordering::SeqCst) { "paused (dock hidden)".to_string() } else { format!("idle (glass {}, rect {})", if ENABLED.load(Ordering::SeqCst) { "on" } else { "off" }, if CAPTURE_RECT.lock().is_some() { "set" } else { "none" }) });
                     let mut guard = WAKE.0.lock();
                     if targets() == (None, None) {
                         WAKE.1.wait_for(&mut guard, PARK_TIMEOUT);

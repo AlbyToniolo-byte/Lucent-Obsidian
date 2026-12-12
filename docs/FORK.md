@@ -87,6 +87,8 @@ The UI follows the **WinGlass** fork's look. Upstream restyles of these areas ar
   shown but not, is put back after 2 s; with auto-hide off at once.
 - A dock window's `Resized` event is not trusted: its real size is read (`inner_size`). A stale creation size
   (1920x1059) made a rebuilt dock draw its capsule below the window: it vanished on a material switch.
+- Live glass: a dock slid off every screen is not a capture failure (retried at 100 ms, no backoff). « Visible
+  in captures » takes a new still on every reveal. The glass status row says why the capture is idle.
 
 ## Links
 - Credits and the « Thanks » row (3.0.9) point to this fork's repo (CREDITS.md, README#thanks).

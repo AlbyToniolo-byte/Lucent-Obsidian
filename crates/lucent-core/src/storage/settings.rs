@@ -177,7 +177,7 @@ pub const MAX_DRAG_OFFSET: f64 = 4000.0;
 pub const MAX_CUSTOM_CSS: usize = 32 * 1024;
 
 /// Current settings document revision.
-pub const SCHEMA: u32 = 8;
+pub const SCHEMA: u32 = 10;
 /// Start button width in tiles: 4 in Lucent, five times that here (edge drag or the slider).
 pub const MAX_START_WIDTH: f64 = 20.0;
 /// The bar height a drag of its end may reach (CSS px).
@@ -201,6 +201,14 @@ pub struct Settings {
     /// « Seulement sur le bureau » (Lucent 2.1.5 key): the dock shows only while the desktop (or Lucent itself) is in
     /// front, hidden over every app window; the docked edge still reveals it. Off by default.
     pub desktop_only: bool,
+    /// A fullscreen app or a game hides only the bar of its own screen, for as long as it covers it.
+    pub keep_other_screens: bool,
+    /// Widgets on the bar cannot be dragged, resized, pulled off or removed.
+    pub lock_widgets: bool,
+    /// The bar's ends, inner rim and Start button cannot be dragged to resize it (Settings still can).
+    pub lock_bar_size: bool,
+    /// Family name of the interface font (`lucent_render::FONTS`).
+    pub font: String,
     /// While a fullscreen app has the dock hidden, a cursor resting still at the docked edge (no
     /// button held) for 650 ms peeks the dock. Off by default: aim flicks must never reveal it.
     pub fullscreen_dwell_reveal: bool,
@@ -283,6 +291,12 @@ pub struct Settings {
     pub app_hotkeys: bool,
     /// Unread counts from app window titles ("(3) WhatsApp") as a badge on the dock icon (on by default).
     pub unread_badges: bool,
+    /// Moving the mouse over the switcher selects the window under it (a click always works).
+    pub alt_tab_hover: bool,
+    /// Alt+Tab and the Windows key also work over administrator apps (`win32::admin_keys`, asks for rights once).
+    pub admin_keys: bool,
+    /// Hidden icons kept on the bar: exe names without `.exe`, lower case.
+    pub tray_pinned: Vec<String>,
     /// Alt+Space opens Lucent search (off by default: it is Windows' window menu and PowerToys Run's shortcut).
     pub search_hotkey: bool,
     /// "float": windows go under the dock (full-height work area); "reserve": the dock's band is taken off the
@@ -302,11 +316,15 @@ pub struct Settings {
     pub bar_outline: bool,
     /// Clock format: "auto" (the language decides) | "12h" | "24h" (any language).
     pub time_format: String,
+    /// The clock's date order: "auto" (the language's) | "dmy" (31/12/2026) | "mdy" (12/31/2026) | "ymd" (2026-12-31).
+    pub date_format: String,
     /// The dock's Start button picture: a `storage::media` file name (GIF / PNG / JPG / WebP in `widget_media`),
     /// `None` = the default mark.
     pub start_button_image_path: Option<String>,
     /// Start button width in square tiles (1 .. 4), set by dragging its edge.
     pub start_button_width: f64,
+    /// Fully round ends: a circle one tile wide, an oval when wider. Off = the app-icon square.
+    pub start_button_round: bool,
     /// Where the Start button sits: the number of bar entries (apps group, widgets) before it; 0 = first.
     pub start_slot: u32,
     /// Each screen's bar has its own look (Settings › Appearance, « Bar on screen N »); off = one look everywhere.
@@ -347,6 +365,10 @@ impl Default for Settings {
             taskbar_mode: "completely_hidden".into(),
             hide_on_fullscreen: true,
             desktop_only: false,
+            keep_other_screens: false,
+            lock_widgets: false,
+            lock_bar_size: false,
+            font: "Segoe UI Variable".into(),
             fullscreen_dwell_reveal: false,
             auto_hide_dock: true,
             dock_visible_on_desktop: false,
@@ -386,6 +408,9 @@ impl Default for Settings {
             sysmenu_hidden: Vec::new(),
             app_hotkeys: true,
             unread_badges: true,
+            alt_tab_hover: true,
+            admin_keys: false,
+            tray_pinned: Vec::new(),
             win_key_menu: true, // on by default (also for WinGlass users, whose settings never had the key)
             search_hotkey: false,
             window_overlap: "float".into(),
@@ -395,8 +420,10 @@ impl Default for Settings {
             auto_hide_style: "slide".into(),
             bar_outline: true,
             time_format: "auto".into(),
+            date_format: "auto".into(),
             start_button_image_path: None,
             start_button_width: 1.0,
+            start_button_round: false,
             start_slot: 0,
             bars_per_screen: false,
             custom_css: String::new(),
@@ -492,6 +519,15 @@ impl Settings {
             // A choice made after that, the emergency hotkey included, is kept.
             settings.taskbar_mode = "completely_hidden".into();
         }
+        if stored < 9 {
+            // Revision 9 (3.0.6): simulation mode is turned off for everyone once; widgets show real data or their setup state.
+            settings.simulation = false;
+        }
+        if stored < 10 {
+            // Revision 10 (3.0.7): the Windows taskbar is hidden on the first start of this version, settings copied
+            // from Lucent 2.x included. A choice made after that is kept.
+            settings.taskbar_mode = "completely_hidden".into();
+        }
         settings.glass_frost_level = if settings.glass_frost_level.is_finite() { settings.glass_frost_level.clamp(0.0, 1.0) } else { DEFAULT_FROST_LEVEL };
         settings.dock_radius = if settings.dock_radius.is_finite() { settings.dock_radius.clamp(8.0, 34.0) } else { 22.0 };
         settings.glass_refraction = if settings.glass_refraction.is_finite() { settings.glass_refraction.clamp(0.5, 2.0) } else { 1.0 };
@@ -499,6 +535,9 @@ impl Settings {
         settings.dock_offset = if settings.dock_offset.is_finite() { settings.dock_offset.clamp(0.0, MAX_DRAG_OFFSET) } else { DEFAULT_DOCK_OFFSET };
         if !matches!(settings.time_format.as_str(), "12h" | "24h") {
             settings.time_format = "auto".into();
+        }
+        if !matches!(settings.date_format.as_str(), "dmy" | "mdy" | "ymd") {
+            settings.date_format = "auto".into();
         }
         if !matches!(settings.auto_hide_style.as_str(), "fade" | "scale") {
             settings.auto_hide_style = "slide".into();
@@ -635,6 +674,10 @@ mod tests {
         assert!(s.reserves_space());
         let (s, _) = Settings::parse(r#"{"schema":8,"windowOverlap":"reserve","autoHideDock":true}"#);
         assert!(!s.reserves_space(), "an auto-hiding dock never keeps a band of the screen");
+        let (s, _) = Settings::parse(r#"{"schema":8,"simulation":true}"#);
+        assert!(!s.simulation, "revision 9 turns simulation off");
+        let (s, _) = Settings::parse(r#"{"schema":9,"simulation":true}"#);
+        assert!(s.simulation, "a choice made after revision 9 is kept");
         let (s, _) = Settings::parse(r#"{"schema":8,"timeFormat":"24h"}"#);
         assert_eq!(s.time_format, "24h");
         let (s, _) = Settings::parse(r#"{"schema":8,"timeFormat":"25h"}"#);
@@ -671,6 +714,10 @@ mod tests {
         assert_eq!(s.taskbar_mode, "completely_hidden");
         // Revision 8 hides it for everyone once, an older "native" included.
         let (s, _) = Settings::parse(r#"{"schema":7,"taskbarMode":"native"}"#);
+        assert_eq!(s.taskbar_mode, "completely_hidden");
+        // Revision 10 does it again on the first start of 3.0.7 (a Lucent 2.x profile included).
+        let (s, changed) = Settings::parse(r#"{"schema":9,"taskbarMode":"native"}"#);
+        assert!(changed);
         assert_eq!(s.taskbar_mode, "completely_hidden");
         // A current document keeps whatever the user picked, auto-hide and native (emergency hotkey) included.
         for mode in ["auto_hide", "native"] {
@@ -736,7 +783,7 @@ mod tests {
         let (s, _) = Settings::parse(r#"{"schema":5,"glassFrostLevel":0.45}"#);
         assert_eq!(s.glass_frost_level, 0.45);
         // A current document keeps its level (clamped) and theme.
-        let (s, changed) = Settings::parse(r#"{"schema":8,"theme":"rose","glassFrostLevel":3.0}"#);
+        let (s, changed) = Settings::parse(r#"{"schema":10,"theme":"rose","glassFrostLevel":3.0}"#);
         assert!(!changed);
         assert_eq!((s.theme.as_str(), s.glass_frost_level), ("rose", 1.0));
         // The removed Frost White theme loads as Frost.

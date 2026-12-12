@@ -28,6 +28,8 @@ pub enum Event {
     Foreground,
     /// Alt+Space (`searchHotkey`).
     SearchHotkey,
+    /// The PC woke from sleep: the bars are made again.
+    Resumed,
 }
 
 /// `lucent-obsidian --lucent-guardian <pid>`: the guardian copy of this exe (started by `guardian::spawn`). Runs it and
@@ -156,6 +158,10 @@ pub fn start_sentinel<E: From<Event> + 'static + Send + std::fmt::Debug>(proxy: 
             SentinelEvent::TaskbarRecreated => Event::TaskbarRecreated,
             SentinelEvent::ForegroundChanged(_) => Event::Foreground,
             SentinelEvent::SearchHotkey => Event::SearchHotkey,
+            SentinelEvent::Resumed => {
+                exit_log("lucent-obsidian: woke from sleep");
+                Event::Resumed
+            }
             _ => return,
         };
         let _ = proxy.lock().send_event(ev.into());
@@ -184,6 +190,8 @@ impl TaskbarGuard {
             return None;
         }
         guardian::install_crash_guards();
+        // Dropping the previous guard (the mode changed in Settings) latched « quitting », which refuses every hide.
+        taskbar::cancel_quit();
         taskbar::init();
         appbar::repair_from_persisted();
         guardian::spawn();

@@ -991,7 +991,8 @@ impl Dock {
     /// than what it takes to show the whole picture.
     fn start_room(&self, w: f32) -> f32 {
         match &self.media {
-            Some(m) if !self.side() && self.settings.start_button_fit != "contain" => {
+            // Round: as tall as its tile, or the circle would become an upright pill.
+            Some(m) if !self.side() && !self.settings.start_button_round && self.settings.start_button_fit != "contain" => {
                 let whole = (w - 2.0) * m.h as f32 / m.w.max(1) as f32 + 2.0;
                 (whole - self.tile()).clamp(0.0, self.size.extra)
             }
@@ -1257,15 +1258,13 @@ impl Dock {
             // Hover: a white lift whatever the theme (its own hover colour over the cover read pink).
             t.card_hover = [1.0, 1.0, 1.0, 0.2];
             t.track[3] *= 0.5;
-            // A dark cover: white type on it.
-            let p = self.ambient.unwrap_or([[1.0; 3]; 3]);
-            let lum = p.iter().map(|c| 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]).sum::<f32>() / 3.0;
-            if lum < 0.45 {
+            // The cover is dimmed (`cover_frame`): white type on it, whatever the cover.
+            {
                 t.text = [1.0, 1.0, 1.0, 1.0];
                 t.muted = [1.0, 1.0, 1.0, 0.9];
                 t.faint = [1.0, 1.0, 1.0, 0.72];
                 // A faint smoke under the tiles so the type holds over the cover's bright patches.
-                t.card = [0.0, 0.0, 0.0, 0.16];
+                t.card = [0.0, 0.0, 0.0, 0.24];
                 // Menus and flyouts keep their own background: a dark one under the white type, never white on white.
                 t.menu = [0.09, 0.09, 0.1, 0.94];
             }
@@ -1450,7 +1449,7 @@ impl Dock {
         let over = in_capsule(pill, self.radius(), self.cursor);
         let slots: Vec<(usize, f32, f32)> = self.layout.slots();
         let strip: Vec<(f32, f32)> = slots.iter().map(|&(i, _, w)| (pill[2] / 2.0 + self.pos.get(&self.key(Node::App(i))).copied().unwrap_or(0.0) - w / 2.0, w)).collect();
-        let bulge = if self.settings.glass_bulge && !crate::motion::reduced() { magnify::GLASS_BULGE } else { 0.0 };
+        let bulge = if self.settings.glass_bulge { magnify::GLASS_BULGE } else { 0.0 };
         let cap = magnify::max_icon_scale(self.size.height / 2.0, self.size.icon / 2.0, 0.0, self.size.height, bulge, magnify::MAG_LIFT);
         let km = 1.0 - (-dt * magnify::SPRING).exp();
         let calm = self.drag.is_none() && self.wdrag.is_none() && self.menu.is_none();
@@ -1692,10 +1691,12 @@ impl Dock {
         let k = if self.pressed(&Key::Start) { 0.94 } else { 1.0 };
         r = [r[0] + r[2] * (1.0 - k) / 2.0, r[1] + r[3] * (1.0 - k) / 2.0, r[2] * k, r[3] * k];
         // The widget cards' corners (concentric with the capsule), squarer while the button is small.
-        let radius = (widgets::card_radius(self.radius() + self.start_room(node.w) / 2.0, &self.size) * k).min(start_radius(r[2], r[3]));
+        let round = self.settings.start_button_round;
+        let most = if round { r[2].min(r[3]) / 2.0 } else { start_radius(r[2], r[3]) };
+        let radius = if round { most } else { (widgets::card_radius(self.radius() + self.start_room(node.w) / 2.0, &self.size) * k).min(most) };
         // The glass tile's rim is a picture: its corners follow in steps, one picture each.
         let glass = is_glass(t) && self.media.is_none();
-        let (rim, rim_radius) = rim_step(start_radius(r[2], r[3]) / r[2].min(r[3]).max(1.0));
+        let (rim, rim_radius) = rim_step(most / r[2].min(r[3]).max(1.0));
         // The user's own picture: round (as in WinGlass, where the bar's rounding made it a circle), not a squircle.
         let radius = if glass { rim_radius * r[2].min(r[3]) } else if self.media.is_some() { r[2].min(r[3]) / 2.0 } else { radius };
         let hover = hovered == Some(&Key::Start);
@@ -2139,9 +2140,12 @@ impl Dock {
             return;
         }
         // A widget pressed and dragged away from the bar (not a slider it captured): it is pulled off.
-        if let Some(Press { key: Some(Key::Widget(k)), at, button: Button::Left }) = &self.press {
+        let locked = self.settings.lock_widgets;
+        if let Some(Press { key: Some(Key::Widget(k)), at, button: Button::Left }) = self.press.as_ref().filter(|_| !locked) {
             let dy = if self.top() { p.1 - at.1 } else { at.1 - p.1 };
             if self.widgets.input.active.is_none() && dy > 12.0 && dy > (p.0 - at.0).abs() && !self.settings.side() {
+                // The pull takes over from a sideways drag of the same press: one gesture, one drag.
+                self.wdrag = None;
                 self.pull = Some(Pull { k: *k, at: *at, out: false });
                 self.widgets.close();
                 return;
@@ -2179,7 +2183,7 @@ impl Dock {
             }
         }
         // A widget dragged sideways (not a slider it captured): it moves along the strip.
-        if let Some(Press { key: Some(Key::Widget(k)), at, button: Button::Left }) = &self.press {
+        if let Some(Press { key: Some(Key::Widget(k)), at, button: Button::Left }) = self.press.as_ref().filter(|_| !locked) {
             if self.widgets.input.active.is_none() && drag::starts(p.0 - at.0, p.1 - at.1) && !self.settings.side() {
                 let k = *k;
                 let slot = self.pos.get(&Key::Widget(k)).copied().unwrap_or(rel);
@@ -2285,10 +2289,13 @@ impl Dock {
             let edge = if self.rtl() { r[0] } else { r[0] + r[2] };
             (p.0 - edge).abs() <= EDGE && p.1 >= r[1] && p.1 <= r[1] + r[3]
         };
-        if let Some(node) = self.layout.get(Node::Start) {
+        if let Some(node) = self.layout.get(Node::Start).filter(|_| !self.settings.lock_bar_size) {
             if near(self.rect_of(&Key::Start, node.w)) {
                 return Some(Resize { tiles: self.settings.start_button_width as f32, x: p.0, frame: None, widget: None, bar: None });
             }
+        }
+        if self.settings.lock_widgets {
+            return None;
         }
         let (k, it) = self.widgets.items.iter().enumerate().find(|(k, it)| {
             (widgets::FREE_WIDTH.contains(&it.widget.as_str()) || it.span != Span::Auto) && self.widgets.tiles.get(*k).is_some_and(|r| near(*r))
@@ -2304,7 +2311,7 @@ impl Dock {
     /// A handle that resizes the whole bar: either end or the inner rim of the resting capsule (the bulge and the
     /// magnified icons move the drawn one, so the resting shape is used, with a generous band on both sides).
     fn bar_handle(&self, p: (f32, f32)) -> Option<Resize> {
-        if self.settings.side() || self.settings.full_bar() {
+        if self.settings.side() || self.settings.full_bar() || self.settings.lock_bar_size {
             return None;
         }
         let r = self.target_pill();
@@ -2500,6 +2507,11 @@ impl Dock {
         }
         match button {
             Button::Right => {
+                if let Some(Key::Widget(k)) = press.key.as_ref().filter(|_| self.key_at(p) == press.key) {
+                    if self.widgets.takes_right_click(*k, p) {
+                        return None;
+                    }
+                }
                 self.open_menu(press.key, p, m, s);
                 None
             }
@@ -2511,7 +2523,7 @@ impl Dock {
                     (!a.windows.is_empty()).then(|| Command::Kill(a.windows.iter().map(|w| w.hwnd).collect()))
                 }
                 // Middle click on a widget: it melts out of the bar, like « Retirer ».
-                Key::Widget(k) if self.key_at(p) == Some(Key::Widget(k)) => self.remove_widget(k),
+                Key::Widget(k) if self.key_at(p) == Some(Key::Widget(k)) && !self.settings.lock_widgets => self.remove_widget(k),
                 _ => None,
             },
         }
@@ -2539,6 +2551,9 @@ impl Dock {
         self.wdrag = None;
         self.adrag = None;
         self.sdrag = None;
+        self.sbar = None;
+        self.grab = None;
+        self.resize = None;
         let had = self.preview.is_some();
         self.close_preview();
         let flyout = self.widgets.close();
@@ -2623,9 +2638,14 @@ impl Dock {
             (None, Some(Key::Widget(k))) => {
                 let name = self.widgets.items.get(*k).map_or("", |it| crate::picker::widget_name(self.lang, &it.widget));
                 let frame = self.widgets.items.get(*k).filter(|it| it.widget == "media-frame").map(|it| widgets::frame_file(&self.widgets.data, &it.instance).is_some());
-                (Target::Widget(*k), menu::widget_entries(self.lang, menu::intern(i18n::ui_fill(self.lang, "menu.removeWidget", &[("name", name)])), frame))
+                (Target::Widget(*k), menu::widget_entries(self.lang, menu::intern(i18n::ui_fill(self.lang, "menu.removeWidget", &[("name", name)])), frame, self.settings.lock_widgets))
             }
-            (None, Some(Key::Start)) => (Target::Start, menu::start_entries(self.lang, self.settings.start_button_image_path.is_some())),
+            (None, Some(Key::Start)) => {
+                let mut e = menu::start_entries(self.lang, self.settings.start_button_image_path.is_some());
+                let at = e.iter().position(|x| x.action == menu::Action::Undo).unwrap_or(e.len());
+                e.splice(at..at, menu::shape_entries(self.lang, self.settings.start_button_round, self.settings.start_button_width, self.side()));
+                (Target::Start, e)
+            }
             _ => (Target::Dock, menu::dock_entries(self.lang)),
         };
         let style = TextStyle { size: MENU_FONT * s, weight: 400, icons: false };
@@ -2776,6 +2796,21 @@ impl Dock {
             (Action::AddWidgets, _) => Some(Command::AddWidgets),
             (Action::Quit, _) => Some(Command::Quit),
             (Action::Undo, _) => Some(Command::Undo),
+            (Action::StartSquare | Action::StartCircle | Action::StartOval, _) => {
+                let s = &mut self.settings;
+                let was_round = std::mem::replace(&mut s.start_button_round, action != Action::StartSquare);
+                s.start_button_width = match action {
+                    Action::StartOval => s.start_button_width.max(1.75),
+                    // Already square: the width the user gave it stays.
+                    Action::StartSquare if !was_round => s.start_button_width,
+                    _ => 1.0,
+                };
+                Some(Command::Apply(NewSettings(Box::new(self.settings.clone()))))
+            }
+            (Action::LockWidgets, _) => {
+                self.settings.lock_widgets ^= true;
+                Some(Command::Apply(NewSettings(Box::new(self.settings.clone()))))
+            }
             (Action::TaskManager, _) => {
                 let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
                 Some(Command::Launch(format!(r"{root}\System32\Taskmgr.exe")))
@@ -2991,6 +3026,23 @@ mod tests {
     }
 
     #[test]
+    fn locked_widgets_stay_where_they_are() {
+        for locked in [false, true] {
+            for to in [(60.0, 0.0), (0.0, -60.0)] {
+                let mut d = dock(Lang::En);
+                d.settings.lock_widgets = locked;
+                let p = d.target_pill();
+                let at = (p[0] + p[2] / 2.0, p[1] + p[3] / 2.0);
+                d.press = Some(Press { key: Some(Key::Widget(0)), at, button: Button::Left });
+                d.pointer_move((at.0 + to.0, at.1 + to.1));
+                assert_eq!(d.wdrag.is_some() || d.pull.is_some(), !locked, "{to:?}");
+            }
+            let menu = menu::widget_entries(Lang::En, "Remove Clock", None, locked);
+            assert_eq!(menu.iter().any(|e| e.action == Action::RemoveWidget), !locked);
+        }
+    }
+
+    #[test]
     fn pulling_the_bars_end_shows_more_of_a_cropped_start_picture() {
         let mut d = dock(Lang::En);
         d.media = Some(Media { w: 200, h: 100, frames: Vec::new() });
@@ -3114,6 +3166,38 @@ mod tests {
         let before = d.target_pill();
         d.frame(1.0 / 60.0, &mut Fixed, 1.0);
         assert!(before[2] > 4.0 && before == d.target_pill(), "{before:?} vs {:?}", d.target_pill());
+    }
+
+    #[test]
+    fn dismiss_lets_go_of_everything_that_holds_the_bar() {
+        let mut d = dock(Lang::En);
+        d.toggle_start();
+        d.sbar = Some((0, 0.0));
+        d.preview_press = Some((0, false));
+        assert!(d.holds());
+        d.dismiss();
+        for _ in 0..240 {
+            d.frame(1.0 / 60.0, &mut Fixed, 1.0);
+        }
+        assert!(!d.holds());
+    }
+
+    #[test]
+    fn the_start_menu_picks_a_circle_an_oval_or_the_square() {
+        let mut d = dock(Lang::En);
+        let mut pick = |a: Action| {
+            let start = d.rect_of(&Key::Start, layout::start_tile(&d.size));
+            click(&mut d, Button::Right, (start[0] + 5.0, start[1] + 5.0));
+            let m = d.menu.clone().expect("start menu");
+            let row = m.rows[m.entries.iter().position(|e| e.action == a).expect("entry")];
+            assert!(matches!(click(&mut d, Button::Left, (row[0] + 10.0, row[1] + 10.0)), Some(Command::Apply(_))));
+            let checked: Vec<_> = menu::shape_entries(Lang::En, d.settings.start_button_round, d.settings.start_button_width, false).iter().filter(|e| e.icon == '\u{E73E}').map(|e| e.action).collect();
+            assert_eq!(checked, [a]);
+            (d.settings.start_button_round, d.settings.start_button_width)
+        };
+        assert_eq!(pick(Action::StartOval), (true, 1.75));
+        assert_eq!(pick(Action::StartCircle), (true, 1.0));
+        assert_eq!(pick(Action::StartSquare), (false, 1.0));
     }
 
     #[test]

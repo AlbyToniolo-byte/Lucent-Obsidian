@@ -13,7 +13,7 @@ pub mod text;
 pub mod ui;
 
 pub use frost::{Frost, bright_diffusion, frost_preset};
-pub use text::{DISPLAY, Text, TextDraw, TextStyle};
+pub use text::{DISPLAY, FONTS, Text, TextDraw, TextStyle, set_font};
 pub use ui::{ICON_LAYERS, ICON_MIPS, ICON_SIZE, NO_CLIP, PICTURE_LAYERS, PICTURE_MIPS, PICTURE_SIZE, Quad, Rgba};
 
 /// Uniform slot stride for the blur passes (the minimum dynamic-offset alignment wgpu guarantees).
@@ -143,6 +143,9 @@ pub struct GlassRenderer {
     popup_chain: Chain,
     comp_group: Option<wgpu::BindGroup>,
     frame_seq: u64,
+    /// Bytes handed to `write_texture` since the last submit. Each upload sits in a staging buffer until a submit: a
+    /// bar that draws nothing (behind a fullscreen game) while its captures keep coming filled the GPU and froze the PC.
+    staged: u64,
     ui: ui::UiPipeline,
     text: Text,
 }
@@ -305,6 +308,17 @@ fn target(device: &wgpu::Device, w: u32, h: u32, format: wgpu::TextureFormat, us
     Target { tex, view, w, h }
 }
 
+/// The GPU device is gone (driver reset, wake from sleep): nothing can be drawn on it again.
+static DEVICE_LOST: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// True once the device was lost: the app starts again with a new one.
+pub fn device_lost() -> bool {
+    DEVICE_LOST.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Where a GPU error goes (the app's exit.log); set once at start.
+pub static ERROR_LOG: std::sync::OnceLock<fn(&str)> = std::sync::OnceLock::new();
+
 /// One wgpu device shared by every dock window and the genie overlay (one per scan-out GPU): N monitors cost N
 /// surfaces, never N devices.
 #[derive(Clone)]
@@ -322,29 +336,85 @@ impl Gpu {
     /// monitor, when that adapter can present to it, else the low-power default.
     pub fn new(instance: &wgpu::Instance, surface: &wgpu::Surface<'static>, scanout: Option<(u32, u32)>) -> Result<Gpu, String> {
         // shortcut: two identical cards match the first one; match the LUID if that ever matters.
-        let scanned = scanout.and_then(|(vendor, device)| {
-            pollster::block_on(instance.enumerate_adapters(wgpu::Backends::DX12))
-                .into_iter()
-                .find(|a| (a.get_info().vendor, a.get_info().device) == (vendor, device) && a.is_surface_supported(surface))
-        });
-        let adapter = match scanned {
-            Some(a) => a,
-            None => pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
-                power_preference: wgpu::PowerPreference::LowPower,
-                compatible_surface: Some(surface),
-                ..Default::default()
-            }))
-            .map_err(|e| format!("no DX12 adapter: {e}"))?,
+        let all: Vec<wgpu::Adapter> = pollster::block_on(instance.enumerate_adapters(wgpu::Backends::DX12)).into_iter().filter(|a| a.is_surface_supported(surface)).collect();
+        // Tried in order: the GPU scanning out this monitor, the low-power default, every other GPU, and last Windows'
+        // software renderer (WARP). A device the driver refuses or loses at creation (hybrid laptops: « Parent device is
+        // lost »; GPUs older than Direct3D 12: a blank bar) no longer stops the app on the first adapter.
+        let mut candidates: Vec<wgpu::Adapter> = Vec::new();
+        let push = |a: wgpu::Adapter, list: &mut Vec<wgpu::Adapter>| {
+            let i = a.get_info();
+            if !list.iter().any(|b| {
+                let j = b.get_info();
+                (j.vendor, j.device, &j.name, j.device_type) == (i.vendor, i.device, &i.name, i.device_type)
+            }) {
+                list.push(a);
+            }
         };
-        let (device, queue) = pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
-            label: Some("lucent"),
-            // DX12 sizes its shader-visible view heap from this (default 1 000 000 descriptors, tens of MB of
-            // committed memory); the docks bind a few dozen each.
-            required_limits: wgpu::Limits { max_non_sampler_bindings: 4096, ..wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()) },
-            memory_hints: wgpu::MemoryHints::MemoryUsage,
+        if let Some((vendor, device)) = scanout {
+            if let Some(a) = all.iter().find(|a| (a.get_info().vendor, a.get_info().device) == (vendor, device)) {
+                push(a.clone(), &mut candidates);
+            }
+        }
+        if let Ok(a) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::LowPower,
+            compatible_surface: Some(surface),
             ..Default::default()
-        }))
-        .map_err(|e| format!("request_device: {e}"))?;
+        })) {
+            push(a, &mut candidates);
+        }
+        let (soft, hard): (Vec<_>, Vec<_>) = all.into_iter().partition(|a| a.get_info().device_type == wgpu::DeviceType::Cpu);
+        hard.into_iter().chain(soft).for_each(|a| push(a, &mut candidates));
+        if !candidates.iter().any(|a| a.get_info().device_type == wgpu::DeviceType::Cpu) {
+            if let Ok(a) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions { force_fallback_adapter: true, compatible_surface: Some(surface), ..Default::default() })) {
+                push(a, &mut candidates);
+            }
+        }
+        // `LUCENT_SOFTWARE_GPU=1`: WARP first, for a GPU whose driver accepts the device but draws nothing right.
+        if std::env::var_os("LUCENT_SOFTWARE_GPU").is_some_and(|v| v == "1") {
+            candidates.sort_by_key(|a| a.get_info().device_type != wgpu::DeviceType::Cpu);
+        }
+        let mut errors = Vec::new();
+        let mut found = None;
+        'adapters: for adapter in candidates {
+            // DX12 sizes its shader-visible view heap from max_non_sampler_bindings (default 1 000 000 descriptors,
+            // tens of MB of committed memory); the docks bind a few dozen each. Some drivers refuse that reduced
+            // set: the adapter's own limits are tried next.
+            let reduced = wgpu::Limits { max_non_sampler_bindings: 4096, ..wgpu::Limits::downlevel_defaults().using_resolution(adapter.limits()) };
+            for limits in [reduced, adapter.limits()] {
+                match pollster::block_on(adapter.request_device(&wgpu::DeviceDescriptor { label: Some("lucent"), required_limits: limits, memory_hints: wgpu::MemoryHints::MemoryUsage, ..Default::default() })) {
+                    Ok((device, queue)) => {
+                        found = Some((adapter, device, queue));
+                        break 'adapters;
+                    }
+                    Err(e) => errors.push(format!("{}: {e}", adapter.get_info().name)),
+                }
+            }
+        }
+        let Some((adapter, device, queue)) = found else {
+            return Err(if errors.is_empty() { "no DX12 adapter can draw on this screen".into() } else { format!("request_device: {}", errors.join("; ")) });
+        };
+        // wgpu's default answer to an error is a panic, which took the whole bar down (« Out of Memory » behind a game):
+        // the error is written down and the next frame tries again.
+        device.on_uncaptured_error(std::sync::Arc::new(|e: wgpu::Error| {
+            let line = format!("lucent-obsidian: GPU error: {e}");
+            eprintln!("{line}");
+            static LOGGED: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+            if let Some(log) = ERROR_LOG.get().filter(|_| LOGGED.fetch_add(1, std::sync::atomic::Ordering::Relaxed) < 20) {
+                log(&line);
+            }
+        }));
+        // A lost device draws nothing forever: the bar stayed invisible after sleep while Lucent kept the Win key.
+        device.set_device_lost_callback(|reason, msg| {
+            if reason == wgpu::DeviceLostReason::Unknown {
+                DEVICE_LOST.store(true, std::sync::atomic::Ordering::Relaxed);
+                if let Some(log) = ERROR_LOG.get() {
+                    log(&format!("lucent-obsidian: GPU device lost: {msg}"));
+                }
+            }
+        });
+        if !errors.is_empty() {
+            eprintln!("lucent-obsidian: GPU fallback to {} after: {}", adapter.get_info().name, errors.join("; "));
+        }
         let info = adapter.get_info();
         Ok(Gpu { instance: instance.clone(), ids: (info.vendor, info.device), adapter, device, queue })
     }
@@ -455,6 +525,7 @@ impl GlassRenderer {
             source: None,
             comp_group: None,
             frame_seq: 0,
+            staged: 0,
         })
     }
 
@@ -487,6 +558,17 @@ impl GlassRenderer {
             wgpu::Extent3d { width, height, depth_or_array_layers: 1 },
         );
         self.frame_seq += 1;
+        self.staged(bgra.len());
+    }
+
+    /// Submit the uploads waiting for a frame once they pass 16 MB, so their staging memory is given back even when
+    /// nothing is drawn.
+    fn staged(&mut self, bytes: usize) {
+        self.staged += bytes as u64;
+        if self.staged > 16 << 20 {
+            self.queue.submit(std::iter::empty());
+            self.staged = 0;
+        }
     }
 
     pub fn has_frame(&self) -> bool {
@@ -504,18 +586,21 @@ impl GlassRenderer {
     }
 
     /// Fill icon layer `layer` (see `ui::UiPipeline::set_icon`).
-    pub fn set_icon(&self, layer: u32, mips: &[Vec<u8>]) {
+    pub fn set_icon(&mut self, layer: u32, mips: &[Vec<u8>]) {
         self.ui.set_icon(&self.queue, layer, mips);
+        self.staged(mips.iter().map(Vec::len).sum());
     }
 
     /// The Start button picture, premultiplied RGBA8.
     /// A widget picture layer (album art, image frame), mips from `PICTURE_SIZE` down.
-    pub fn set_picture(&self, layer: u32, mips: &[Vec<u8>]) {
+    pub fn set_picture(&mut self, layer: u32, mips: &[Vec<u8>]) {
         self.ui.set_picture(&self.queue, layer, mips);
+        self.staged(mips.iter().map(Vec::len).sum());
     }
 
     pub fn set_media(&mut self, w: u32, h: u32, pixels: &[u8]) {
         self.ui.set_media(&self.device, &self.queue, w, h, pixels);
+        self.staged(pixels.len());
     }
 
     /// Draw the glass, then `quads` and `texts` over it, and present. `over`: the first quad and the first text of the
@@ -585,7 +670,7 @@ impl GlassRenderer {
             p0: [look.radius * dpr, dpr, f.refraction * dpr, f.clarity],
             p1: [f.rim, f.vibrancy, look.lum.max(0.0), hover.active * look.bulge],
             p2: [(hover.x + look.pad) * dpr, hover.y, hover.vel, hover.radius * dpr],
-            p3: [look.edge_dir, look.ambient_mix, look.tint_fill, hover.wave * look.bulge],
+            p3: [look.edge_dir, look.ambient_mix, look.tint_fill, hover.wave],
             geo: [
                 vw0 / 2.0 - look.pad * dpr,
                 vh0 / 2.0 - (look.pad + look.reach) * dpr,
@@ -623,6 +708,7 @@ impl GlassRenderer {
             }
         }
         self.queue.submit([encoder.finish()]);
+        self.staged = 0;
         self.queue.present(frame);
         self.text.trim();
         true

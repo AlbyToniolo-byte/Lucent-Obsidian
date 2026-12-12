@@ -39,6 +39,9 @@ pub mod tray_icons;
 pub mod uninstall;
 pub mod usb;
 pub mod wifi;
+pub mod admin_keys;
+pub mod notifications;
+pub mod tray_host;
 pub mod win_key;
 pub mod working_set;
 pub mod window_previews;
@@ -63,6 +66,8 @@ pub fn request_trim(delay: std::time::Duration) {
 pub fn exit_log(reason: &str) {
     use std::io::Write;
     let Some(dir) = std::env::var_os("APPDATA").map(|a| std::path::PathBuf::from(a).join("lucent")) else { return };
+    // A fresh install has no folder yet: the first stop must still be written down.
+    let _ = std::fs::create_dir_all(&dir);
     let path = dir.join("exit.log");
     if std::fs::metadata(&path).map(|m| m.len() > 64 * 1024).unwrap_or(false) {
         let _ = std::fs::remove_file(&path);

@@ -446,9 +446,10 @@ fn extra_loop(label: String, slot: Arc<ExtraSlot>) {
         let presented = info.AccumulatedFrames > 0 && info.LastPresentTime != 0;
         if let Some(texture) = resource.as_ref().and_then(|r| r.cast::<ID3D11Texture2D>().ok()) {
             let watch = cap.dock_read.map_or(local, |read| union(&read, &local));
-            if force || (presented && cap.region_changed(&info, &watch)) {
+            if force || (presented && (cap.read_at.elapsed() >= STALE_READ || cap.region_changed(&info, &watch))) {
                 if let Ok(seq) = cap.read_region(&texture, &local, inner_rect(&local, &pill), 0, &slot.frame) {
                     cap.dock_read = Some(local);
+                    cap.read_at = Instant::now();
                     if force {
                         slot.force.store(false, Ordering::SeqCst);
                         snapped = snap && overlay;
@@ -556,7 +557,16 @@ pub fn live_supported() -> bool {
 pub fn set_enabled(dock_hwnd: Option<isize>, enabled: bool) {
     let enabled = enabled && live_supported();
     let was = ENABLED.swap(enabled, Ordering::SeqCst);
+    // Bars made again (after sleep, a monitor or « dock on every screen » change) with the glass still on: the new
+    // window must be the one excluded from capture, or the glass captured the dock itself and froze.
+    let new_hwnd = dock_hwnd.is_some_and(|raw| DOCK_HWND.swap(raw, Ordering::SeqCst) != raw);
     if was == enabled {
+        if new_hwnd && enabled {
+            SNAP_DONE.store(false, Ordering::SeqCst);
+            FORCE_FULL.store(true, Ordering::SeqCst);
+            apply_affinity();
+            wake();
+        }
         return;
     }
     // Snapshot mode: the still frame is dropped when liquid glass is left (below), so coming back must take a new
@@ -564,9 +574,6 @@ pub fn set_enabled(dock_hwnd: Option<isize>, enabled: bool) {
     SNAP_DONE.store(false, Ordering::SeqCst);
     *SNAP_READ.lock() = None;
     FORCE_FULL.store(true, Ordering::SeqCst);
-    if let Some(raw) = dock_hwnd {
-        DOCK_HWND.store(raw, Ordering::SeqCst);
-    }
     apply_affinity();
     if !enabled {
         // Leaving liquid glass: drop the frame and give its memory back.
@@ -589,7 +596,13 @@ struct Capture {
     scratch: Vec<u8>,
     /// Output-local region the dock frame was last read from (`None` once it may be stale): see `republish`.
     dock_read: Option<RECT>,
+    /// When the dock region was last read: `STALE_READ` later a presented frame re-reads it whatever its dirty rects
+    /// say (Wallpaper Engine's transitions left the glass on the previous wallpaper).
+    read_at: Instant,
 }
+
+/// See `Capture::read_at`. Frames identical to the published one are still dropped, so a still desktop costs nothing.
+const STALE_READ: Duration = Duration::from_secs(2);
 
 fn contains_point(r: &RECT, x: i32, y: i32) -> bool {
     x >= r.left && x < r.right && y >= r.top && y < r.bottom
@@ -610,6 +623,9 @@ pub fn adapter_ids_for(rect: &RECT) -> Option<(u32, u32)> {
 fn find_output(target: &RECT) -> Option<(IDXGIAdapter1, IDXGIOutput1, DXGI_OUTPUT_DESC)> {
     let cx = (target.left + target.right) / 2;
     let cy = (target.top + target.bottom) / 2;
+    // The output under the dock's centre, else the one it overlaps most (a centre just off every output, as with a
+    // reserved band or a rect taken mid-move, logged « no DXGI output under the dock » forever).
+    let mut best: Option<(i64, IDXGIAdapter1, windows::Win32::Graphics::Dxgi::IDXGIOutput, DXGI_OUTPUT_DESC)> = None;
     unsafe {
         let factory: IDXGIFactory1 = CreateDXGIFactory1().ok()?;
         let mut a = 0;
@@ -617,9 +633,15 @@ fn find_output(target: &RECT) -> Option<(IDXGIAdapter1, IDXGIOutput1, DXGI_OUTPU
             let mut o = 0;
             while let Ok(output) = adapter.EnumOutputs(o) {
                 if let Ok(desc) = output.GetDesc() {
-                    if desc.AttachedToDesktop.as_bool() && contains_point(&desc.DesktopCoordinates, cx, cy) {
-                        let output1: IDXGIOutput1 = output.cast().ok()?;
-                        return Some((adapter, output1, desc));
+                    if desc.AttachedToDesktop.as_bool() {
+                        if contains_point(&desc.DesktopCoordinates, cx, cy) {
+                            let output1: IDXGIOutput1 = output.cast().ok()?;
+                            return Some((adapter, output1, desc));
+                        }
+                        let area = overlap(&desc.DesktopCoordinates, target);
+                        if area > 0 && best.as_ref().is_none_or(|b| area > b.0) {
+                            best = Some((area, adapter.clone(), output.clone(), desc));
+                        }
                     }
                 }
                 o += 1;
@@ -627,7 +649,15 @@ fn find_output(target: &RECT) -> Option<(IDXGIAdapter1, IDXGIOutput1, DXGI_OUTPU
             a += 1;
         }
     }
-    None
+    let (_, adapter, output, desc) = best?;
+    Some((adapter, output.cast().ok()?, desc))
+}
+
+/// Area two rects share (0 when apart).
+fn overlap(a: &RECT, b: &RECT) -> i64 {
+    let w = (a.right.min(b.right) - a.left.max(b.left)).max(0) as i64;
+    let h = (a.bottom.min(b.bottom) - a.top.max(b.top)).max(0) as i64;
+    w * h
 }
 
 impl Capture {
@@ -654,7 +684,7 @@ impl Capture {
             let device = device.ok_or("no D3D11 device")?;
             let context = context.ok_or("no D3D11 context")?;
             let duplication = output.DuplicateOutput(&device).map_err(|e| format!("DuplicateOutput: {e}"))?;
-            Ok(Capture { device, context, duplication, desktop: desc.DesktopCoordinates, staging: [None, None], metadata: Vec::new(), scratch: Vec::new(), dock_read: None })
+            Ok(Capture { device, context, duplication, desktop: desc.DesktopCoordinates, staging: [None, None], metadata: Vec::new(), scratch: Vec::new(), dock_read: None, read_at: Instant::now() })
         }
     }
 
@@ -1001,10 +1031,11 @@ pub fn start(sink: Sink) {
                 if let (Some(texture), Some((local, pill))) = (texture.as_ref(), dock_region) {
                     // After a republish the frame still holds the older region: a change in either refreshes it.
                     let watch = cap.dock_read.map_or(local, |read| union(&read, &local));
-                    if dock_force || (presented && cap.region_changed(&info, &watch)) {
+                    if dock_force || (presented && (cap.read_at.elapsed() >= STALE_READ || cap.region_changed(&info, &watch))) {
                         match cap.read_region(texture, &local, inner_rect(&local, &pill), 0, &LATEST) {
                             Ok(seq) => {
                                 cap.dock_read = Some(local);
+                                cap.read_at = Instant::now();
                                 if dock_force {
                                     FORCE_FULL.store(false, Ordering::SeqCst);
                                 }

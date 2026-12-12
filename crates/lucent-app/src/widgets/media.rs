@@ -61,9 +61,7 @@ pub(crate) fn open_source(ui: &mut Ui, b: [f32; 4], m: &Value, color: lucent_ren
         return;
     }
     if ui.icon_button(b, '\u{E8A7}', 10.0, color, None) {
-        // Packaged apps (Spotify Store, Media Player) by AUMID; desktop apps by exe (an open window is restored).
-        let target = if aumid.contains('!') { format!(r"shell:AppsFolder\{aumid}") } else { aumid.to_string() };
-        ui.act(Act::LaunchGame(target, String::new()));
+        ui.act(Act::ShowPlayer(aumid.to_string()));
     }
 }
 
@@ -334,8 +332,11 @@ impl DockWidget for Media {
         }
         let (ink, ink2) = if on_cover { ([1.0; 4], [1.0, 1.0, 1.0, 0.72]) } else { (text_c, muted_c) };
         let corner = [ui.at(r, r[2] - 20.0, 16.0), r[1] + 3.0, 16.0, 16.0];
+        // The corner button only shows under the pointer: always there, it was clicked by mistake.
         let hit = self.transport(ui, r, m, full, on_cover) | ui.hovered(corner);
-        open_source(ui, corner, m, ui.media_ink());
+        if ui.hovered(r) {
+            open_source(ui, corner, m, ui.media_ink());
+        }
         let lift = if seek { 3.0 } else { 0.0 };
         let x = if on_cover { 12.0 } else { art_side + 12.0 };
         let tw = if full { 24.0 * 2.0 + 28.0 + 16.0 + 16.0 } else { 28.0 + 16.0 };

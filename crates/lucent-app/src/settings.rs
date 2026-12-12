@@ -54,6 +54,7 @@ const DEBOUNCE: Duration = Duration::from_millis(300);
 pub const SUPPORT_URL: &str = "https://ko-fi.com/ayoubyone";
 pub const ISSUES_URL: &str = "https://github.com/AlbyToniolo-byte/lucent-obsidian/issues/new";
 pub const DISCORD_URL: &str = "https://discord.gg/y2U57CQ5CC";
+pub const GITHUB_URL: &str = "https://github.com/Ayoub-Yone/Lucent-Obsidian";
 /// Discord's own app icon (its installer's app.ico), an icon key like the tab icons.
 pub const DISCORD_ICON: &str = "settings:discord";
 const CREDITS_URL: &str = "https://github.com/AlbyToniolo-byte/lucent-obsidian/blob/main/CREDITS.md";
@@ -931,6 +932,16 @@ fn build() -> Table {
     b.sec(K("settings.group.general"), None);
     b.row(K("settings.language"), Some("settings.languageHint"), seg(&LANG_CODES, |s| Lang::parse(&s.language).code().into(), |s, v| s.language = v.into(), |_, v| lang_name(v).into()));
     b.row(
+        K("settings.dateFormat"),
+        Some("settings.dateFormatHint"),
+        seg(&["auto", "dmy", "mdy", "ymd"], |s| s.date_format.clone(), |s, v| s.date_format = v.into(), |l, v| match v {
+            "dmy" => "DD/MM/YYYY".into(),
+            "mdy" => "MM/DD/YYYY".into(),
+            "ymd" => "YYYY-MM-DD".into(),
+            _ => tr(l, "settings.timeAuto").into(),
+        }),
+    );
+    b.row(
         K("settings.timeFormat"),
         Some("settings.timeFormatHint"),
         seg(&["auto", "12h", "24h"], |s| s.time_format.clone(), |s, v| s.time_format = v.into(), |l, v| {
@@ -966,6 +977,8 @@ fn build() -> Table {
     );
     b.row(K("settings.altTab"), Some("settings.altTabHint"), toggle!(alt_tab));
     b.row(K("settings.appHotkeys"), Some("settings.appHotkeysHint"), toggle!(app_hotkeys));
+    b.row(K("settings.altTabHover"), None, toggle!(alt_tab_hover)).show = |s| s.alt_tab;
+    b.row(K("settings.adminKeys"), Some("settings.adminKeysHint"), toggle!(admin_keys)).show = |s| s.alt_tab || s.win_key_menu;
     b.row(K("settings.searchHotkey"), Some("settings.searchHotkeyHint"), toggle!(search_hotkey));
     // The Lucent menu's options as a grid of tiles: a lit tile is shown in the menu, a click hides or shows it.
     b.tab = Tab::Sysmenu;
@@ -981,6 +994,7 @@ fn build() -> Table {
     b.row(K("settings.glassStyle"), Some("settings.glassStyleHint"), seg(&STYLE_IDS, |s| style_of(s).unwrap_or_default().into(), apply_style, |l, v| dk(l, &format!("style.{v}"), if v == "aura" { "Aura" } else { v })));
     b.row(K("settings.surface"), Some("settings.surfaceDesc"), Ctl::Custom(Custom::Themes(false)));
     b.row(K("settings.oldThemes"), Some("settings.oldThemesHint"), Ctl::Custom(Custom::Themes(true)));
+    b.row(K("settings.font"), None, seg(&lucent_render::FONTS, |s| s.font.clone(), |s, v| s.font = v.into(), |_, v| v.into()));
     b.row(K("settings.frost"), Some("settings.frostHint"), Ctl::Slider { get: |s| s.glass_frost_level, set: |s, v| s.glass_frost_level = v, min: 0.0, max: 1.0, step: 0.05, fmt: pct }).glass = true;
     b.row(K("settings.dockRadius"), Some("settings.dockRadiusHint"), Ctl::Slider { get: |s| s.dock_radius, set: |s, v| s.dock_radius = v, min: 8.0, max: 34.0, step: 1.0, fmt: px });
     // Same ranges as SettingsModal's dials and the core's load-time clamps (8..34 px, 50..200 %).
@@ -1036,6 +1050,8 @@ fn build() -> Table {
     b.row(Label::None, None, Ctl::Custom(Custom::Screens));
     b.row(Label::None, None, Ctl::Actions(&[(K("menu.addWidgets"), Cmd::Picker)]));
     b.sec(K("settings.dock"), None);
+    b.row(K("settings.lockWidgets"), Some("settings.lockWidgetsHint"), toggle!(lock_widgets));
+    b.row(K("settings.lockBarSize"), Some("settings.lockBarSizeHint"), toggle!(lock_bar_size));
     b.row(K("settings.appsScope"), Some("settings.appsScopeHint"), seg(&["all", "monitor"], |s| s.apps_scope.clone(), |s, v| s.apps_scope = v.into(), |l, v| dk(l, &format!("settings.appsScope.{v}"), v)));
     b.row(
         K("settings.appsMax"),
@@ -1233,6 +1249,7 @@ fn build() -> Table {
     b.row(K("settings.supportLabel"), Some("settings.supportHint"), Ctl::Actions(&[(Raw("Ko-fi"), Cmd::Url(SUPPORT_URL))]));
     // The server holds every wallpaper seen in the Lucent video.
     b.row(Label::Discord, None, Ctl::Actions(&[(Raw("discord.gg/y2U57CQ5CC"), Cmd::Url(DISCORD_URL))]));
+    b.row(Raw("GitHub"), None, Ctl::Actions(&[(Raw("github.com/Ayoub-Yone/Lucent-Obsidian"), Cmd::Url(GITHUB_URL))]));
     b.row(Native(Text::Credits), None, Ctl::Info(|_| "Orchard Core · BSD 3-Clause".into(), Some((K("report.open"), Cmd::Url(CREDITS_URL)))));
     b.t
 }
@@ -2828,8 +2845,8 @@ mod tests {
                 Ctl::Seg { values, name, dot, .. } => {
                     for v in values {
                         let n = name(Lang::En, v);
-                        // Numbers and swatches may show as they are; words must come from the dictionaries.
-                        let plain = v.chars().all(|ch| ch.is_ascii_digit()) || dot.is_some() && n.is_empty();
+                        // Numbers, swatches and font names may show as they are; words must come from the dictionaries.
+                        let plain = lucent_render::FONTS.contains(v) || v.chars().all(|ch| ch.is_ascii_digit()) || dot.is_some() && n.is_empty();
                         assert!(plain || (n != *v && !n.is_empty()), "choice {v} has no text ({n})");
                     }
                 }

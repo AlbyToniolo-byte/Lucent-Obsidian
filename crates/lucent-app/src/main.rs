@@ -569,6 +569,8 @@ struct Bar {
     wake_at: Option<Instant>,
     /// When the bar was made: live glass that has no picture soon after falls back to the theme surface.
     made: Instant,
+    /// Since when the bar has looked wrong (slid away but not hidden, or meant to show but not shown): `keep_on_screen`.
+    stuck_since: Option<Instant>,
     /// The playing cover decoded once (its thumbnail key), and when its drifting band was last uploaded.
     cover: Option<(String, image::RgbaImage)>,
     cover_at: Instant,
@@ -588,6 +590,34 @@ struct Bar {
 
 /// How long a live-glass bar waits for its first picture of the desktop.
 const FIRST_PICTURE_WAIT: Duration = Duration::from_millis(1500);
+/// How long a bar may look wrong (slid away yet not auto-hidden, or meant to show yet hidden) before it is put back.
+const STUCK_WAIT: Duration = Duration::from_millis(2000);
+
+/// What `keep_on_screen` does with a bar. `auto`: auto-hide may hide it; `auto_hidden`: the bar believes it slid
+/// away; `slid`/`slid_done`: the dock's capsule is (fully) slid off; `visible`/`shown`: it should be / is on screen;
+/// `stuck`: how long it has looked wrong.
+#[derive(Debug, PartialEq)]
+enum Repair {
+    None,
+    /// Not wrong yet long enough: start or keep the timer.
+    Wait,
+    /// Bring the capsule back and show the window.
+    Reveal,
+}
+
+fn repair(auto: bool, auto_hidden: bool, slid: (bool, bool), visible: bool, shown: bool, stuck: Option<Duration>) -> Repair {
+    // Without auto-hide nothing may keep the dock away: at once.
+    if !auto && (auto_hidden || slid.0) {
+        return Repair::Reveal;
+    }
+    // Slid off but never marked hidden (the watcher lost its FinishHide), or meant to show but no window shown.
+    let wrong = (slid.0 && slid.1 && !auto_hidden) || (visible && !shown);
+    match (wrong, stuck) {
+        (false, _) => Repair::None,
+        (true, Some(d)) if d >= STUCK_WAIT => Repair::Reveal,
+        (true, _) => Repair::Wait,
+    }
+}
 
 impl Drop for Bar {
     fn drop(&mut self) {
@@ -1509,6 +1539,7 @@ impl App {
             thumbs: Vec::new(),
             wake_at: None,
             made: Instant::now(),
+            stuck_since: None,
             cover: None,
             cover_at: Instant::now(),
             base,
@@ -1722,6 +1753,34 @@ impl App {
         }
         bar.sync_hit(0, &self.watch);
         bar.redraw();
+    }
+
+    /// Every tick: no mix of settings and events may leave a dock off screen for good. A bar the watcher lost track of
+    /// (slid away without being marked hidden, auto-hide turned off mid-slide, a window never shown) comes back.
+    fn keep_on_screen(&mut self) {
+        let auto = self.settings.auto_hide_dock || self.settings.desktop_only;
+        for bar in &mut self.bars {
+            let slid = bar.dock.slid_away();
+            match repair(auto, bar.auto_hidden, slid, bar.visible(), bar.shown, bar.stuck_since.map(|t| t.elapsed())) {
+                Repair::None => bar.stuck_since = None,
+                Repair::Wait => {
+                    bar.stuck_since.get_or_insert_with(Instant::now);
+                }
+                Repair::Reveal => {
+                    lucent_core::win32::exit_log(&format!("lucent-obsidian: {} put back on screen (auto_hidden {}, slid {:?}, shown {})", bar.label, bar.auto_hidden, slid, bar.shown));
+                    bar.stuck_since = None;
+                    bar.auto_hidden = false;
+                    bar.dock.set_hidden(false);
+                    if bar.frame_size == (0, 0) {
+                        bar.upload_flat();
+                    }
+                    if !bar.full || bar.peek {
+                        bar.show();
+                    }
+                    bar.force();
+                }
+            }
+        }
     }
 
     /// Live glass <-> theme surface, or snapshot mode on / off, on the docks as they are (no new windows).
@@ -2047,6 +2106,7 @@ impl App {
                     }
                     self.seed_bars(data);
                 }
+                self.keep_on_screen();
                 // The screen cannot be captured (rotated, another GPU, refused by the driver): a dock that waited for its
                 // first picture never came up, and the taskbar stayed. A picture that comes later takes over (`on_frame`).
                 for bar in self.bars.iter_mut().filter(|b| b.frame_size == (0, 0) && b.made.elapsed() > FIRST_PICTURE_WAIT) {
@@ -4209,6 +4269,23 @@ fn main() {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn no_state_keeps_the_dock_off_screen() {
+        let long = Some(STUCK_WAIT);
+        // Auto-hide off: whatever the bar believes, it comes back at once.
+        assert_eq!(repair(false, true, (false, false), false, false, None), Repair::Reveal);
+        assert_eq!(repair(false, false, (true, false), true, true, None), Repair::Reveal);
+        // Auto-hide on, slid off without FinishHide: wait, then back.
+        assert_eq!(repair(true, false, (true, true), true, true, None), Repair::Wait);
+        assert_eq!(repair(true, false, (true, true), true, true, long), Repair::Reveal);
+        // Mid-slide (not done yet) and a properly auto-hidden bar are fine.
+        assert_eq!(repair(true, false, (true, false), true, true, long), Repair::None);
+        assert_eq!(repair(true, true, (true, true), false, false, long), Repair::None);
+        // Meant to show, window never shown (live glass waiting for a picture that never comes).
+        assert_eq!(repair(true, false, (false, false), true, false, long), Repair::Reveal);
+        assert_eq!(repair(false, false, (false, false), true, true, long), Repair::None);
+    }
     use super::*;
 
     #[test]

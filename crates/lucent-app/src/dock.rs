@@ -508,9 +508,25 @@ pub fn in_capsule(r: [f32; 4], radius: f32, p: (f32, f32)) -> bool {
     qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - rr <= 0.0
 }
 
+/// The theme with the dock's own glass: on a glass theme the menus and flyouts (search included) take the glass tint
+/// and follow the frost, like the capsule; never under 0.72 opacity, so their text stays readable over any desktop.
+fn dock_theme(settings: &Settings) -> Theme {
+    let mut t = theme::theme(&settings.theme, &settings.accent);
+    if t.body != Body::Pure {
+        if let Some(p) = theme::tint_palette(&settings.glass_tint) {
+            let k = 0.35;
+            for c in 0..3 {
+                t.menu[c] = t.menu[c] * (1.0 - k) + p[1][c] * 0.5 * k;
+            }
+        }
+        t.menu[3] = 0.72 + 0.2 * settings.glass_frost_level.clamp(0.0, 1.0) as f32;
+    }
+    t
+}
+
 impl Dock {
     pub fn new(settings: Settings, lang: Lang) -> Dock {
-        let theme = theme::theme(&settings.theme, &settings.accent);
+        let theme = dock_theme(&settings);
         let size = theme::size(&settings.size);
         let side = settings.side();
         let mut dock = Dock {
@@ -656,7 +672,7 @@ impl Dock {
     /// Settings saved from the Settings panel (or a recipe): theme, size and language take effect on the next frame;
     /// an open menu closes (its labels and size are stale).
     pub fn apply_settings(&mut self, settings: Settings, lang: Lang) {
-        self.theme = theme::theme(&settings.theme, &settings.accent);
+        self.theme = dock_theme(&settings);
         if settings.size != self.settings.size {
             self.size = theme::size(&settings.size);
             self.droplet = Droplet::new(self.size.height);
@@ -866,6 +882,11 @@ impl Dock {
     }
 
     /// Auto-hide: slide out (true) or back in.
+    /// Slid (or sliding) away by auto-hide, and whether the slide has ended.
+    pub fn slid_away(&self) -> (bool, bool) {
+        (self.slide_target > 0.5, self.slide >= 0.99)
+    }
+
     pub fn set_hidden(&mut self, hidden: bool) {
         self.slide_target = if hidden { 1.0 } else { 0.0 };
         if hidden {
@@ -2967,6 +2988,17 @@ pub fn body_of(settings: &Settings, live_ok: bool) -> Body {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flyouts_wear_the_dock_glass() {
+        let glass = |tint: &str, frost: f64| dock_theme(&Settings { theme: "liquid-glass".into(), glass_tint: tint.into(), glass_frost_level: frost, ..Settings::default() }).menu;
+        // The tint colours the menus and search; the frost sets how much desktop shows through, never too little to read.
+        assert_ne!(glass("clear", 0.2), glass("ocean", 0.2));
+        assert!(glass("clear", 0.0)[3] >= 0.72 && glass("clear", 1.0)[3] > glass("clear", 0.0)[3]);
+        // Solid themes keep their own menus.
+        let solid = Settings { theme: "obsidian".into(), glass_tint: "ocean".into(), ..Settings::default() };
+        assert_eq!(dock_theme(&solid).menu, theme::theme("obsidian", &solid.accent).menu);
+    }
     use lucent_core::win32::apps_enum::AppWindow;
 
     struct Fixed;

@@ -19,6 +19,9 @@ Each new fork-specific choice gets a line here in the same PR (what, where, why)
   upstream version not above ours takes the next free number instead, so installed copies still update.
 - The first-run profile copy (`set_data_folder`) copies the database through SQLite (`VACUUM INTO`), never its
   raw -wal / -shm: a copied WAL was replayed over newer settings and brought old ones back.
+- `CHANGELOG.md` (Italian, one `## <version>` section per release) is built into the app: the first start of a new
+  version opens Settings › About, where « What's new » lists that section (`lastSeenVersion` in the settings). Add the
+  section before each release; a test fails without it.
 
 ## Look: WinGlass, not upstream's glass
 The UI follows the **WinGlass** fork's look. Upstream restyles of these areas are to be skipped or redone in this style:
@@ -74,6 +77,7 @@ The UI follows the **WinGlass** fork's look. Upstream restyles of these areas ar
 ## Search
 - WinGlass palette: `#` clipboard texts, `>` command (Ctrl+Shift+Enter elevated), `timer` / `remind`, `/` files
   only, right-click « Run as administrator » / « Open file location », localized Windows Settings pages.
+- The `/` file index holds the profile folders themselves too (Desktop, Documents…), not only their contents.
 - Alt+Space toggles Lucent search.
 
 ## Settings

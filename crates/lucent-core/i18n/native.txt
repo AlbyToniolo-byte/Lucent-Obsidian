@@ -153,3 +153,4 @@ Raspberry|Frambuesa|Himbeere|Ahududu|توتي|ラズベリー|Framboesa|Lampone|
 Purple|Morado|Lila|Mor|بنفسجي|紫|Roxo|Viola|Фиолетовый|보라|紫色|Paars|بنفش
 Grey|Gris|Grau|Gri|رمادي|グレー|Cinza|Grigio|Серый|회색|灰色|Grijs|خاکستری
 None|Ninguno|Keine|Yok|بلا|なし|Nenhuma|Nessuno|Нет|없음|无|Geen|هیچ
+What's new|Novedades|Neuigkeiten|Yenilikler|ما الجديد|新機能|Novidades|Novità|Что нового|새로운 기능|新功能|Wat is er nieuw|تازه‌ها

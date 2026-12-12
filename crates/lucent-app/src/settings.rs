@@ -515,10 +515,11 @@ fn theme_ids(_old: bool) -> &'static [&'static str] {
 const OPT_TILE_H: f32 = 40.0;
 const OPT_GAP: f32 = 8.0;
 
-/// Columns, tile width and total height of the Lucent menu's option tiles in `w` px (at least 150 px each, 4 at most).
+/// Columns, tile width and total height of the Lucent menu's option tiles in `w` px: two columns, like the menu
+/// itself, so a tile's place here is its place there.
 fn opt_grid(w: f32) -> (usize, f32, f32) {
     let n = crate::widgets::start::MENU_OPTS.len();
-    let cols = (((w + OPT_GAP) / (150.0 + OPT_GAP)).floor() as usize).clamp(1, 4);
+    let cols = 2;
     let rows = n.div_ceil(cols) as f32;
     (cols, (w - (cols - 1) as f32 * OPT_GAP) / cols as f32, rows * OPT_TILE_H + (rows - 1.0) * OPT_GAP)
 }
@@ -2831,8 +2832,13 @@ impl State {
                     let ink = if on { t.text } else { t.muted };
                     let cy = b[1] + OPT_TILE_H / 2.0;
                     ui.glyph(g, 14.0, ui.at(b, 12.0, 16.0) + 8.0, cy, ink);
-                    let lw = tw - 64.0;
+                    let lw = tw - 84.0;
                     ui.label(tr(lang, key), 12.0, if on { 600 } else { 450 }, ui.at(b, 36.0, lw), lw, cy, Align::Start, ink);
+                    // Its place in the menu, which skips hidden options (they show no number).
+                    if on {
+                        let place = opts[..n].iter().filter(|o| !s.sysmenu_hidden.iter().any(|h| h == o.0)).count() + 1;
+                        ui.label(&place.to_string(), 11.0, 600, ui.at(b, tw - 50.0, 20.0), 20.0, cy, Align::End, t.muted);
+                    }
                     // The grip says the tile moves (GripperBarHorizontal), brighter under the pointer.
                     let grip = if ui.hovered(b) || lifted == Some(n) { with_alpha(t.text, 0.7) } else { with_alpha(t.text, 0.3) };
                     ui.glyph('\u{E76F}', 12.0, ui.at(b, tw - 24.0, 14.0) + 7.0, cy, grip);

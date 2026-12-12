@@ -53,6 +53,8 @@ const VOL_SHOWN: f32 = 1.4;
 
 /// The app-name label's gap above the capsule (clears the magnified icon and the glass bulge).
 const LABEL_GAP: f32 = 12.0;
+/// How long the pointer stays on a widget tile before its hover label shows (s).
+const HINT_DELAY: f32 = 0.5;
 
 /// Text shaping for layout; `lucent_render::Text` in the app, a stub in tests.
 pub trait Measure {
@@ -136,6 +138,9 @@ pub enum Command {
     UnpinStart(String),
     /// Run the app's uninstaller (launch target, name), confirmed in the menu.
     Uninstall(String, String),
+    /// A search result's app, from its context menu.
+    LaunchAdmin(String),
+    Reveal(String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -363,6 +368,8 @@ pub struct Dock {
     beat_phase: f32,
     label: f32,
     label_app: Option<String>,
+    /// A widget tile's hover label (`Ui::hint`) and since when it has been the same.
+    hint: Option<(String, [f32; 4], std::time::Instant)>,
     press: Option<Press>,
     drag: Option<Drag>,
     /// An app list that arrived mid-drag, applied on drop.
@@ -536,6 +543,7 @@ impl Dock {
             best: None,
             over_strip: false,
             label: 0.0,
+            hint: None,
             label_app: None,
             press: None,
             drag: None,
@@ -1616,7 +1624,14 @@ impl Dock {
         self.widgets.tile_clip = self.strip_window(1).map(|(x, w)| ([x, pill[1] - 200.0, w, pill[3] + 400.0], self.fades(1)));
         let mut wf = widgets::Frame { painter: &mut p, acts: Vec::new(), moving: false, wake: None };
         self.widgets.paint(&mut wf, &parts, m, &tiles, self.window, dt);
-        let (acts, wmoving, wwake) = (wf.acts, wf.moving, wf.wake);
+        let (mut acts, wmoving, wwake) = (wf.acts, wf.moving, wf.wake);
+        // A search result right-clicked: the bar's own glass menu, drawn above the flyout.
+        if let Some(i) = acts.iter().position(|a| matches!(a, Act::PathMenu(_))) {
+            if let Act::PathMenu(path) = acts.remove(i) {
+                let at = self.cursor;
+                self.place_menu(Target::Path(path), menu::path_entries(self.lang), at, m, s);
+            }
+        }
         moving |= wmoving;
         if let Some(w) = wwake {
             wake = Some(wake.map_or(w, |o: f32| o.min(w)));
@@ -1631,11 +1646,25 @@ impl Dock {
             }
         }
         self.widgets.end_frame();
+        // A widget's hover label, once the pointer has stayed on it a moment (not under a flyout, menu or press).
+        let calm_hint = !self.side() && self.widgets.flyout.is_none() && self.menu.is_none() && self.press.is_none();
+        self.hint = match (self.widgets.hint.take().filter(|_| calm_hint), self.hint.take()) {
+            (Some((t, r)), Some((old, _, since))) if t == old => Some((t, r, since)),
+            (Some((t, r)), _) => Some((t, r, std::time::Instant::now())),
+            (None, _) => None,
+        };
+        if let Some((_, _, since)) = &self.hint {
+            let left = HINT_DELAY - since.elapsed().as_secs_f32();
+            if left > 0.0 {
+                wake = Some(wake.map_or(left, |o: f32| o.min(left)));
+            }
+        }
         self.paint_sbars(&mut p);
         self.paint_icon_volume(&mut p, m, &slots);
         // From here on, a layer of its own: these cards hide the texts of an open flyout under them.
         let (mut quads, mut texts) = (std::mem::take(&mut p.quads), std::mem::take(&mut p.texts));
         self.paint_label(&mut p, m, &slots);
+        self.paint_hint(&mut p, m);
         let want = self.paint_preview(&mut p, m);
         self.widgets.want_pictures.extend(want);
         self.paint_menu(&mut p, m);
@@ -1887,21 +1916,31 @@ impl Dock {
         let Some(si) = slots.iter().position(|&(i, _, _)| self.apps.get(i).is_some_and(|a| &a.id == id)) else { return };
         let (i, _, w) = slots[si];
         let app = &self.apps[i];
-        let t = &self.theme;
         let name = app.name.clone();
-        let style = TextStyle { size: self.size.small * p.s, weight: 600, icons: false };
-        let [tw, th] = m.measure(&name, style);
-        let (lw, lh) = (tw / p.s + 18.0, th / p.s + 6.0);
         let shift = self.motion.get(si).map_or(0.0, |mo| mo.shift);
         let r = self.rect_of(&Key::App(app.id.clone()), w);
-        let cx = r[0] + shift + w / 2.0;
+        self.label_pill(p, m, &name, r[0] + shift + w / 2.0, self.label);
+    }
+
+    /// The label over the bar (an app's name, a widget's hint), centred on `cx`, at opacity `a`.
+    fn label_pill(&self, p: &mut Painter, m: &mut dyn Measure, name: &str, cx: f32, a: f32) {
+        let t = &self.theme;
+        let style = TextStyle { size: self.size.small * p.s, weight: 600, icons: false };
+        let [tw, th] = m.measure(name, style);
+        let (lw, lh) = (tw / p.s + 18.0, th / p.s + 6.0);
         let x = (cx - lw / 2.0).clamp(4.0, self.window.0 - lw - 4.0);
         let pill = self.pill();
         let y = if self.top() { pill[1] + pill[3] + LABEL_GAP } else { pill[1] - LABEL_GAP - lh };
-        let a = self.label;
         p.quad(Quad::new(x, y + 6.0, lw, lh, [0.0, 0.0, 0.0, 0.28]).radius(lh / 2.0).soft(9.0).opacity(a));
         p.quad(Quad::new(x, y, lw, lh, t.menu).radius(lh / 2.0).border(1.0, t.border).opacity(a));
-        p.text(m, &name, self.size.small, 600, false, x + 9.0, y + lh / 2.0, false, with_alpha(t.text, a));
+        p.text(m, name, self.size.small, 600, false, x + 9.0, y + lh / 2.0, false, with_alpha(t.text, a));
+    }
+
+    fn paint_hint(&self, p: &mut Painter, m: &mut dyn Measure) {
+        let Some((text, r, since)) = &self.hint else { return };
+        if since.elapsed().as_secs_f32() >= HINT_DELAY {
+            self.label_pill(p, m, text, r[0] + r[2] / 2.0, 1.0);
+        }
     }
 
     /// Returns the pictures it wants (minimized windows' genie snapshots), as widgets do.
@@ -2648,6 +2687,10 @@ impl Dock {
             }
             _ => (Target::Dock, menu::dock_entries(self.lang)),
         };
+        self.place_menu(target, entries, at, m, s);
+    }
+
+    fn place_menu(&mut self, target: Target, entries: Vec<menu::Entry>, at: (f32, f32), m: &mut dyn Measure, s: f32) {
         let style = TextStyle { size: MENU_FONT * s, weight: 400, icons: false };
         let label_w = entries.iter().map(|e| m.measure(e.label, style)[0] / s).fold(0.0, f32::max);
         self.menu = Some(Menu::placed(target, entries, label_w, at, self.window, self.rtl(), self.top()));
@@ -2754,6 +2797,13 @@ impl Dock {
     }
 
     fn act(&mut self, target: Target, action: Action) -> Option<Command> {
+        if let Target::Path(path) = target {
+            return match action {
+                Action::RunAsAdmin => Some(Command::LaunchAdmin(path)),
+                Action::OpenLocation => Some(Command::Reveal(path)),
+                _ => None,
+            };
+        }
         if let Target::Widget(k) = &target {
             let inst = self.widgets.items.get(*k).map(|it| it.instance.clone());
             match action {

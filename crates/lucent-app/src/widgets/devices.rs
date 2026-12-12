@@ -113,7 +113,16 @@ impl DockWidget for Devices {
         for i in 0..shown {
             // Reading order: the first device at the reading start.
             let k = if ui.rtl() { shown - 1 - i } else { i };
-            Self::slot(ui, [r[0] + step * k as f32, r[1], step, r[3]], list.get(i), span != Span::One);
+            let b = [r[0] + step * k as f32, r[1], step, r[3]];
+            Self::slot(ui, b, list.get(i), span != Span::One);
+            // Hovered: the device's name; at 1x1 every device with its charge, since only the first one shows.
+            if ui.hovered(b) && !list.is_empty() {
+                let entry = |d: &Value| match num(d, "battery") {
+                    Some(p) => format!("{} {}{}", text(d, "name"), if flag(d, "about") { "~" } else { "" }, format::percent(ui.cx.lang, p.clamp(0.0, 100.0))),
+                    None => text(d, "name").to_string(),
+                };
+                ui.hint = Some(if span == Span::One { list.iter().map(entry).collect::<Vec<_>>().join("  ·  ") } else { list.get(i).map_or(String::new(), |d| text(d, "name").to_string()) });
+            }
         }
     }
 

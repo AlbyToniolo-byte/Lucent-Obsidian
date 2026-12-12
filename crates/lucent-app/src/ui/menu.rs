@@ -45,6 +45,9 @@ pub enum Action {
     TaskManager,
     /// Undo the last change made to the bar (layout, settings, pins).
     Undo,
+    /// A search result's app: run it as administrator, or show it in Explorer.
+    RunAsAdmin,
+    OpenLocation,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -67,6 +70,8 @@ pub enum Target {
     /// The Start button.
     Start,
     Dock,
+    /// A search result's app, by its launch path.
+    Path(String),
 }
 
 pub const ROW_H: f32 = 28.0;
@@ -101,7 +106,8 @@ impl Action {
             Action::AppIconReset => "image",
             Action::TaskManager => "activity",
             Action::Undo => "undo-2",
-            Action::StartSquare | Action::StartCircle | Action::StartOval => return None,
+            Action::OpenLocation => "folder",
+            Action::StartSquare | Action::StartCircle | Action::StartOval | Action::RunAsAdmin => return None,
         })
     }
 }
@@ -190,6 +196,12 @@ pub fn start_entries(lang: Lang, has_picture: bool) -> Vec<Entry> {
 }
 
 /// On the Start button or the bar itself.
+/// A search result's app (WinGlass's context menu on a result).
+pub fn path_entries(lang: Lang) -> Vec<Entry> {
+    let e = |action, key, icon| Entry { action, label: i18n::ui(lang, key), icon, enabled: true, separator_before: false };
+    vec![e(Action::RunAsAdmin, "apps.runAsAdmin", '\u{E7EF}'), e(Action::OpenLocation, "apps.openLocation", '\u{E838}')]
+}
+
 pub fn dock_entries(lang: Lang) -> Vec<Entry> {
     vec![
         entry(Action::Undo, i18n::bi(lang, "Annuler la dernière action", "Undo last change"), '\u{E7A7}', true, false),

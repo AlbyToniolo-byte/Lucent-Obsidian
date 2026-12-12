@@ -60,6 +60,8 @@ const CREDITS_URL: &str = "https://github.com/AlbyToniolo-byte/lucent-obsidian/b
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Tab {
     General,
+    /// The Lucent menu's option rows (WinGlass's own « Menu Lucent » page).
+    Sysmenu,
     Appearance,
     /// Everything that follows the music (bulge, ambiance, lyrics, transport, volume).
     Music,
@@ -77,7 +79,7 @@ pub enum Tab {
 
 /// The sidebar (`NAV` in SettingsModal.tsx), the report tab replaced by About (version, updates, report, credits).
 const NAV: [(&str, &[Tab]); 5] = [
-    ("settings.group.general", &[Tab::General]),
+    ("settings.group.general", &[Tab::General, Tab::Sysmenu]),
     ("settings.group.appearance", &[Tab::Appearance, Tab::Music, Tab::Gaming]),
     ("settings.group.widgets", &[Tab::Widgets, Tab::Modules, Tab::Calendar]),
     ("settings.group.integrations", &[Tab::Accounts, Tab::Integrations]),
@@ -88,6 +90,7 @@ const NAV: [(&str, &[Tab]); 5] = [
 fn nav_icon(tab: Tab) -> &'static str {
     match tab {
         Tab::General => "settings-2",
+        Tab::Sysmenu => "layout-list",
         Tab::Appearance => "palette",
         Tab::Music => "music",
         Tab::Gaming => "gamepad-2",
@@ -112,6 +115,7 @@ impl Tab {
     pub fn parse(id: &str) -> Option<Tab> {
         Some(match id {
             "general" => Tab::General,
+            "sysmenu" => Tab::Sysmenu,
             "appearance" => Tab::Appearance,
             "music" | "musique" => Tab::Music,
             "gaming" | "jeu" => Tab::Gaming,
@@ -134,6 +138,7 @@ pub fn tab_label(lang: Lang, tab: Tab) -> &'static str {
         Tab::Music => return lucent_core::i18n::bi(lang, "Musique", "Music"),
         Tab::Gaming => return lucent_core::i18n::bi(lang, "Mode gaming", "Gaming"),
         Tab::General => "settings.tab.general",
+        Tab::Sysmenu => "settings.sysmenuTools",
         Tab::Appearance => "settings.tab.appearance",
         Tab::Widgets => "settings.tab.widgets",
         Tab::Modules => "settings.tab.modules",
@@ -865,6 +870,7 @@ fn build() -> Table {
     b.row(K("settings.appHotkeys"), Some("settings.appHotkeysHint"), toggle!(app_hotkeys));
     b.row(K("settings.searchHotkey"), Some("settings.searchHotkeyHint"), toggle!(search_hotkey));
     // The Lucent menu's option rows: each shown unless the user hid it.
+    b.tab = Tab::Sysmenu;
     b.sec(K("settings.sysmenuTools"), Some("settings.sysmenuToolsHint"));
     macro_rules! menu_opt {
         ($i:literal) => {

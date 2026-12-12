@@ -240,6 +240,11 @@ impl Search {
         let r = cx.data.get("search");
         // Results for another query (still typing) are not shown.
         let fresh = text(r, "query") == self.query;
+        // « /name »: only files and folders.
+        if q.starts_with('/') {
+            let files: &[Value] = if fresh { list(r, "files") } else { &[] };
+            return files.iter().map(|h| Item::File { name: text(h, "name").into(), path: text(h, "path").into(), is_dir: flag(h, "isDir") }).collect();
+        }
         let hits: &[Value] = if fresh { list(r, "hits") } else { &[] };
         if looks_like_path(q) {
             return hits

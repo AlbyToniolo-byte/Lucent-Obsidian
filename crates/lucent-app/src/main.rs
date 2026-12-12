@@ -3465,9 +3465,9 @@ impl ApplicationHandler<UserEvent> for App {
                     let cmd = match a {
                         // « Jeux » lives in the Start menu: the dock has its widget.
                         Act::Pin(target, name) if target == widgets::act::GAMES_APP => Command::PinStart { icon_key: target.clone(), target, name },
-                        Act::Unpin(target) if target == widgets::act::GAMES_APP => Command::UnpinStart(target),
                         Act::Pin(target, name) => Command::Pin { icon_key: target.clone(), target, name },
-                        Act::Unpin(target) => Command::Unpin(target),
+                        Act::PinStart(target, name) => Command::PinStart { icon_key: target.clone(), target, name },
+                        Act::UnpinStart(target) => Command::UnpinStart(target),
                         Act::LucentSettings => Command::Settings,
                         Act::Profile(op) => {
                             self.profile(op, event_loop);

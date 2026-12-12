@@ -58,6 +58,9 @@ pub const GITHUB_URL: &str = "https://github.com/Ayoub-Yone/Lucent-Obsidian";
 /// Discord's own app icon (its installer's app.ico), an icon key like the tab icons.
 pub const DISCORD_ICON: &str = "settings:discord";
 const CREDITS_URL: &str = "https://github.com/Ayoub-Yone/Lucent-Obsidian/blob/main/CREDITS.md";
+const THANKS_URL: &str = "https://github.com/Ayoub-Yone/Lucent-Obsidian#thanks";
+/// GitHub users who reported bugs (the README's « Thanks » list).
+const BUG_REPORTERS: &[&str] = &["antocaffa", "Danat3", "danielc1304", "DejaVuDarren", "dxrksin", "F1nty-tech", "gethetheh", "IMMENSE-BUILDER", "Itsdawid14", "knmaomao", "Mete682", "mitoisgrowing", "ppholl", "SifouByte", "tideter", "TotallyNotSeif", "worldwide22", "xoteqh", "zoyadzaka"];
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Tab {
@@ -479,6 +482,110 @@ pub(crate) fn apply_style(s: &mut Settings, id: &str) {
 
 fn tint_dot(v: &str) -> Rgba {
     theme::tint_palette(v).map_or([0.92, 0.94, 0.97, 1.0], |p| [p[0][0], p[0][1], p[0][2], 1.0])
+}
+
+/// JAKIM e-Solat zones by state (« SGR01 » + its districts), checked against e-Solat on 2026-12-12.
+const JAKIM_STATES: &[&str] = &["JHR", "KDH", "KTN", "MLK", "NGS", "PHG", "PLS", "PNG", "PRK", "SBH", "SGR", "SWK", "TRG", "WLY"];
+const JAKIM_JHR: &[&str] = &["JHR01", "JHR02", "JHR03", "JHR04"];
+const JAKIM_KDH: &[&str] = &["KDH01", "KDH02", "KDH03", "KDH04", "KDH05", "KDH06", "KDH07"];
+const JAKIM_KTN: &[&str] = &["KTN01", "KTN02"];
+const JAKIM_MLK: &[&str] = &["MLK01"];
+const JAKIM_NGS: &[&str] = &["NGS01", "NGS02", "NGS03"];
+const JAKIM_PHG: &[&str] = &["PHG01", "PHG02", "PHG03", "PHG04", "PHG05", "PHG06", "PHG07"];
+const JAKIM_PLS: &[&str] = &["PLS01"];
+const JAKIM_PNG: &[&str] = &["PNG01"];
+const JAKIM_PRK: &[&str] = &["PRK01", "PRK02", "PRK03", "PRK04", "PRK05", "PRK06", "PRK07"];
+const JAKIM_SBH: &[&str] = &["SBH01", "SBH02", "SBH03", "SBH04", "SBH05", "SBH06", "SBH07", "SBH08", "SBH09"];
+const JAKIM_SGR: &[&str] = &["SGR01", "SGR02", "SGR03"];
+const JAKIM_SWK: &[&str] = &["SWK01", "SWK02", "SWK03", "SWK04", "SWK05", "SWK06", "SWK07", "SWK08", "SWK09"];
+const JAKIM_TRG: &[&str] = &["TRG01", "TRG02", "TRG03", "TRG04"];
+const JAKIM_WLY: &[&str] = &["WLY01", "WLY02"];
+
+fn jakim_state_name(code: &str) -> &'static str {
+    match code {
+        "JHR" => "Johor",
+        "KDH" => "Kedah",
+        "KTN" => "Kelantan",
+        "MLK" => "Melaka",
+        "NGS" => "Negeri Sembilan",
+        "PHG" => "Pahang",
+        "PLS" => "Perlis",
+        "PNG" => "Pulau Pinang",
+        "PRK" => "Perak",
+        "SBH" => "Sabah",
+        "SGR" => "Selangor",
+        "SWK" => "Sarawak",
+        "TRG" => "Terengganu",
+        "WLY" => "Wilayah Persekutuan",
+        _ => "",
+    }
+}
+
+/// « SGR01 · Gombak, Petaling… »: the zone code and its districts.
+fn jakim_zone_name(code: &str) -> &'static str {
+    match code {
+        "JHR01" => "JHR01 · Pulau Aur, Pemanggil",
+        "JHR02" => "JHR02 · Johor Bahru, Kota Tinggi, Mersing, Kulai",
+        "JHR03" => "JHR03 · Kluang, Pontian",
+        "JHR04" => "JHR04 · Batu Pahat, Muar, Segamat, Tangkak",
+        "KDH01" => "KDH01 · Kota Setar, Kubang Pasu, Pokok Sena",
+        "KDH02" => "KDH02 · Kuala Muda, Yan, Pendang",
+        "KDH03" => "KDH03 · Padang Terap, Sik",
+        "KDH04" => "KDH04 · Baling",
+        "KDH05" => "KDH05 · Bandar Baharu, Kulim",
+        "KDH06" => "KDH06 · Langkawi",
+        "KDH07" => "KDH07 · Puncak Gunung Jerai",
+        "KTN01" => "KTN01 · Kota Bharu, Bachok, Machang, Pasir Mas, Tumpat, Kuala Krai",
+        "KTN02" => "KTN02 · Gua Musang, Jeli, Lojing",
+        "MLK01" => "MLK01 · Melaka",
+        "NGS01" => "NGS01 · Tampin, Jempol",
+        "NGS02" => "NGS02 · Jelebu, Kuala Pilah, Rembau",
+        "NGS03" => "NGS03 · Port Dickson, Seremban",
+        "PHG01" => "PHG01 · Pulau Tioman",
+        "PHG02" => "PHG02 · Kuantan, Pekan, Muadzam Shah",
+        "PHG03" => "PHG03 · Jerantut, Temerloh, Maran, Bera",
+        "PHG04" => "PHG04 · Bentong, Lipis, Raub",
+        "PHG05" => "PHG05 · Genting Sempah, Janda Baik, Bukit Tinggi",
+        "PHG06" => "PHG06 · Cameron Highlands, Genting Highlands, Bukit Fraser",
+        "PHG07" => "PHG07 · Rompin",
+        "PLS01" => "PLS01 · Kangar, Padang Besar, Arau",
+        "PNG01" => "PNG01 · Pulau Pinang",
+        "PRK01" => "PRK01 · Tapah, Slim River, Tanjung Malim",
+        "PRK02" => "PRK02 · Kuala Kangsar, Sg. Siput, Ipoh, Batu Gajah, Kampar",
+        "PRK03" => "PRK03 · Lenggong, Pengkalan Hulu, Grik",
+        "PRK04" => "PRK04 · Temengor, Belum",
+        "PRK05" => "PRK05 · Teluk Intan, Bagan Datuk, Seri Iskandar, Lumut, Sitiawan",
+        "PRK06" => "PRK06 · Selama, Taiping, Bagan Serai, Parit Buntar",
+        "PRK07" => "PRK07 · Bukit Larut",
+        "SBH01" => "SBH01 · Sandakan (Timur), Sukau",
+        "SBH02" => "SBH02 · Beluran, Telupid, Sandakan (Barat)",
+        "SBH03" => "SBH03 · Lahad Datu, Kunak, Semporna, Tawau (Timur)",
+        "SBH04" => "SBH04 · Tawau, Balong, Merotai, Kalabakan",
+        "SBH05" => "SBH05 · Kudat, Kota Marudu, Pitas, Pulau Banggi",
+        "SBH06" => "SBH06 · Gunung Kinabalu",
+        "SBH07" => "SBH07 · Kota Kinabalu, Ranau, Kota Belud, Tuaran, Papar",
+        "SBH08" => "SBH08 · Keningau, Tambunan, Nabawan, Pensiangan",
+        "SBH09" => "SBH09 · Beaufort, Kuala Penyu, Sipitang, Tenom",
+        "SGR01" => "SGR01 · Gombak, Petaling, Sepang, Hulu Langat, Hulu Selangor, Shah Alam",
+        "SGR02" => "SGR02 · Kuala Selangor, Sabak Bernam",
+        "SGR03" => "SGR03 · Klang, Kuala Langat",
+        "SWK01" => "SWK01 · Limbang, Lawas, Sundar, Trusan",
+        "SWK02" => "SWK02 · Miri, Niah, Bekenu, Sibuti, Marudi",
+        "SWK03" => "SWK03 · Bintulu, Belaga, Tatau, Sebauh",
+        "SWK04" => "SWK04 · Sibu, Mukah, Dalat, Song, Kanowit, Kapit",
+        "SWK05" => "SWK05 · Sarikei, Matu, Julau, Daro, Bintangor",
+        "SWK06" => "SWK06 · Sri Aman, Lubok Antu, Betong, Saratok",
+        "SWK07" => "SWK07 · Serian, Simunjan, Samarahan, Sebuyau",
+        "SWK08" => "SWK08 · Kuching, Bau, Lundu, Sematan",
+        "SWK09" => "SWK09 · Kampung Patarikan",
+        "TRG01" => "TRG01 · Kuala Terengganu, Marang, Kuala Nerus",
+        "TRG02" => "TRG02 · Besut, Setiu",
+        "TRG03" => "TRG03 · Hulu Terengganu",
+        "TRG04" => "TRG04 · Dungun, Kemaman",
+        "WLY01" => "WLY01 · Kuala Lumpur, Putrajaya",
+        "WLY02" => "WLY02 · Labuan",
+        _ => "",
+    }
 }
 
 /// Aladhan methods offered for a city (`PRAYER_METHODS`).
@@ -932,6 +1039,22 @@ fn build() -> Table {
     );
     b.row(Label::None, None, Ctl::Custom(Custom::Prayer));
     b.row(K("prayer.method"), None, seg(&["3", "12", "2", "4", "17"], |s| s.prayer.method.to_string(), |s, v| s.prayer.method = v.parse().unwrap_or(3), |_, v| method_name(v).into())).show = |s| s.prayer.source == "city";
+    // JAKIM (Malaysia): the official zone, read from e-Solat; a state first, then its zones.
+    b.row(K("prayer.jakimZone"), Some("prayer.jakimZoneHint"), seg(JAKIM_STATES, |s| s.prayer.jakim_zone.get(..3).unwrap_or("").into(), |s, v| if !s.prayer.jakim_zone.starts_with(v) { s.prayer.jakim_zone = format!("{v}01") }, |_, v| jakim_state_name(v).into())).show = |s| s.prayer.source == "city" && s.prayer.method == 17;
+    b.row(Label::None, None, seg(JAKIM_JHR, |s| s.prayer.jakim_zone.clone(), |s, v| s.prayer.jakim_zone = v.into(), |_, v| jakim_zone_name(v).into())).show = |s| s.prayer.source == "city" && s.prayer.method == 17 && s.prayer.jakim_zone.starts_with("JHR");
+    b.row(Label::None, None, seg(JAKIM_KDH, |s| s.prayer.jakim_zone.clone(), |s, v| s.prayer.jakim_zone = v.into(), |_, v| jakim_zone_name(v).into())).show = |s| s.prayer.source == "city" && s.prayer.method == 17 && s.prayer.jakim_zone.starts_with("KDH");
+    b.row(Label::None, None, seg(JAKIM_KTN, |s| s.prayer.jakim_zone.clone(), |s, v| s.prayer.jakim_zone = v.into(), |_, v| jakim_zone_name(v).into())).show = |s| s.prayer.source == "city" && s.prayer.method == 17 && s.prayer.jakim_zone.starts_with("KTN");
+    b.row(Label::None, None, seg(JAKIM_MLK, |s| s.prayer.jakim_zone.clone(), |s, v| s.prayer.jakim_zone = v.into(), |_, v| jakim_zone_name(v).into())).show = |s| s.prayer.source == "city" && s.prayer.method == 17 && s.prayer.jakim_zone.starts_with("MLK");
+    b.row(Label::None, None, seg(JAKIM_NGS, |s| s.prayer.jakim_zone.clone(), |s, v| s.prayer.jakim_zone = v.into(), |_, v| jakim_zone_name(v).into())).show = |s| s.prayer.source == "city" && s.prayer.method == 17 && s.prayer.jakim_zone.starts_with("NGS");
+    b.row(Label::None, None, seg(JAKIM_PHG, |s| s.prayer.jakim_zone.clone(), |s, v| s.prayer.jakim_zone = v.into(), |_, v| jakim_zone_name(v).into())).show = |s| s.prayer.source == "city" && s.prayer.method == 17 && s.prayer.jakim_zone.starts_with("PHG");
+    b.row(Label::None, None, seg(JAKIM_PLS, |s| s.prayer.jakim_zone.clone(), |s, v| s.prayer.jakim_zone = v.into(), |_, v| jakim_zone_name(v).into())).show = |s| s.prayer.source == "city" && s.prayer.method == 17 && s.prayer.jakim_zone.starts_with("PLS");
+    b.row(Label::None, None, seg(JAKIM_PNG, |s| s.prayer.jakim_zone.clone(), |s, v| s.prayer.jakim_zone = v.into(), |_, v| jakim_zone_name(v).into())).show = |s| s.prayer.source == "city" && s.prayer.method == 17 && s.prayer.jakim_zone.starts_with("PNG");
+    b.row(Label::None, None, seg(JAKIM_PRK, |s| s.prayer.jakim_zone.clone(), |s, v| s.prayer.jakim_zone = v.into(), |_, v| jakim_zone_name(v).into())).show = |s| s.prayer.source == "city" && s.prayer.method == 17 && s.prayer.jakim_zone.starts_with("PRK");
+    b.row(Label::None, None, seg(JAKIM_SBH, |s| s.prayer.jakim_zone.clone(), |s, v| s.prayer.jakim_zone = v.into(), |_, v| jakim_zone_name(v).into())).show = |s| s.prayer.source == "city" && s.prayer.method == 17 && s.prayer.jakim_zone.starts_with("SBH");
+    b.row(Label::None, None, seg(JAKIM_SGR, |s| s.prayer.jakim_zone.clone(), |s, v| s.prayer.jakim_zone = v.into(), |_, v| jakim_zone_name(v).into())).show = |s| s.prayer.source == "city" && s.prayer.method == 17 && s.prayer.jakim_zone.starts_with("SGR");
+    b.row(Label::None, None, seg(JAKIM_SWK, |s| s.prayer.jakim_zone.clone(), |s, v| s.prayer.jakim_zone = v.into(), |_, v| jakim_zone_name(v).into())).show = |s| s.prayer.source == "city" && s.prayer.method == 17 && s.prayer.jakim_zone.starts_with("SWK");
+    b.row(Label::None, None, seg(JAKIM_TRG, |s| s.prayer.jakim_zone.clone(), |s, v| s.prayer.jakim_zone = v.into(), |_, v| jakim_zone_name(v).into())).show = |s| s.prayer.source == "city" && s.prayer.method == 17 && s.prayer.jakim_zone.starts_with("TRG");
+    b.row(Label::None, None, seg(JAKIM_WLY, |s| s.prayer.jakim_zone.clone(), |s, v| s.prayer.jakim_zone = v.into(), |_, v| jakim_zone_name(v).into())).show = |s| s.prayer.source == "city" && s.prayer.method == 17 && s.prayer.jakim_zone.starts_with("WLY");
     b.row(
         K("prayer.reminder"),
         None,
@@ -1097,6 +1220,7 @@ fn build() -> Table {
     // The server holds every wallpaper seen in the Lucent video.
     b.row(Label::Discord, None, Ctl::Actions(&[(Raw("discord.gg/y2U57CQ5CC"), Cmd::Url(DISCORD_URL))]));
     b.row(Raw("GitHub"), None, Ctl::Actions(&[(Raw("github.com/Ayoub-Yone/Lucent-Obsidian"), Cmd::Url(GITHUB_URL))]));
+    b.row(K("settings.thanks"), None, Ctl::Info(|_| BUG_REPORTERS.join(" · "), Some((K("report.open"), Cmd::Url(THANKS_URL)))));
     b.row(Native(Text::Credits), None, Ctl::Info(|_| "Orchard Core · BSD 3-Clause".into(), Some((K("report.open"), Cmd::Url(CREDITS_URL)))));
     b.t
 }

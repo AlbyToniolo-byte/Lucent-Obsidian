@@ -146,6 +146,8 @@ pub struct PrayerConfig {
     pub alerts: Vec<String>,
     pub chime: bool,
     pub native_toasts: bool,
+    /// Official JAKIM zone (« SGR01 »): with method 17, the timetable comes from JAKIM's e-Solat instead of Aladhan.
+    pub jakim_zone: String,
 }
 impl Default for PrayerConfig {
     fn default() -> Self {
@@ -161,6 +163,7 @@ impl Default for PrayerConfig {
             alerts: ["fajr", "dhuhr", "asr", "maghrib", "isha"].map(String::from).to_vec(),
             chime: true,
             native_toasts: true,
+            jakim_zone: String::new(),
         }
     }
 }

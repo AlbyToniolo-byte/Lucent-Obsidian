@@ -153,9 +153,11 @@ pub enum Act {
     LoadNote(String),
     /// Every indexed app, A to Z (`apps:all`, the Start menu list).
     AllApps,
-    /// Pin (target, name) / unpin an app on the dock. main.rs runs these: the app list refreshes after.
+    /// Pin (target, name) an app on the dock. main.rs runs it: the app list refreshes after.
     Pin(String, String),
-    Unpin(String),
+    /// Pin (target, name) / unpin on the Start menu's « Pinned » grid only (any app, file or folder). main.rs runs these.
+    PinStart(String, String),
+    UnpinStart(String),
     /// Run an app's uninstaller (launch target, name); a Store app is removed.
     Uninstall(String, String),
     /// Profiles: an operation (main.rs), or a read into the data key `profiles` ({ active, names }).
@@ -794,7 +796,7 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
             emit("profiles", serde_json::json!({ "active": ps.active, "names": ps.names() }));
         }
         Act::Profile(_) => {}
-        Act::Pin(..) | Act::Unpin(_) | Act::LucentSettings | Act::Toast(_) => {}
+        Act::Pin(..) | Act::PinStart(..) | Act::UnpinStart(_) | Act::LucentSettings | Act::Toast(_) => {}
         Act::Secret(name, v) => {
             report("secret", secrets::set(host.db(), name, &v));
             emit("secrets", value(&secrets::names(host.db())));

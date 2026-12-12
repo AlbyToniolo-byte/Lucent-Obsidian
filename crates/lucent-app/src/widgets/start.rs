@@ -254,6 +254,12 @@ fn is_pinned(cx: &Cx, target: &str) -> bool {
     cx.data.get("dock:pins").as_array().is_some_and(|l| l.iter().any(|p| text(p, "path").eq_ignore_ascii_case(target)))
 }
 
+/// True for a target Explorer can show (`X:\…` or `\\?\…` paths), false for `shell:AppsFolder\…` ids and links.
+fn has_location(target: &str) -> bool {
+    let b = target.as_bytes();
+    b.len() > 2 && b[0].is_ascii_alphabetic() && b[1] == b':' && (b[2] == b'\\' || b[2] == b'/')
+}
+
 fn hit(h: &Value) -> App {
     let path = text(h, "path").to_string();
     App { name: text(h, "name").into(), icon: path.clone(), target: path }
@@ -579,10 +585,33 @@ impl StartMenu {
             return 28.0;
         }
         if let Some(app) = self.pin_bar.clone() {
+            // The grid shows Lucent's Start pins (or the dock pins until the user picks any): `is_pinned` reads it.
             let pinned = is_pinned(cx, &app.target);
-            let label = i18n::dock(cx.lang, if pinned { Dock::Unpin } else { Dock::Pin });
+            let label = i18n::ui(cx.lang, if pinned { "menu.unpinStart" } else { "menu.pinStart" });
             let end = if cx.rtl { r[0] + 28.0 } else { r[0] + r[2] - 28.0 };
-            let (b, go) = ui.pill_button(end, cy, label, 12.0, !cx.rtl);
+            let (b0, go) = ui.pill_button(end, cy, label, 12.0, !cx.rtl);
+            // « Ouvrir l'emplacement du fichier »: a shortcut, exe, file or folder on disk (not a Store app id).
+            let local = has_location(&app.target);
+            // « Épingler au dock » stays here (pinning twice is a no-op: `apps_enum::with_pin`); Jeux lives in Start only.
+            let dock_x = if cx.rtl { b0[0] + b0[2] + 8.0 } else { b0[0] - 8.0 };
+            let games = app.target == super::act::GAMES_APP;
+            let (db, to_dock) = if games { ([dock_x, cy, 0.0, 0.0], false) } else { ui.pill_button(dock_x, cy, i18n::dock(cx.lang, Dock::Pin), 12.0, !cx.rtl) };
+            if to_dock {
+                ui.act(Act::Pin(app.target.clone(), app.name.clone()));
+                self.pin_bar = None;
+                return 28.0;
+            }
+            let b0 = if games { b0 } else if cx.rtl { [b0[0], b0[1], db[0] + db[2] - b0[0], b0[3]] } else { [db[0], db[1], b0[0] + b0[2] - db[0], b0[3]] };
+            let loc_x = if cx.rtl { b0[0] + b0[2] + 8.0 } else { b0[0] - 8.0 };
+            let (lb, loc) = if local { ui.pill_button(loc_x, cy, i18n::ui(cx.lang, "apps.openLocation"), 12.0, !cx.rtl) } else { ([loc_x, cy, 0.0, 0.0], false) };
+            if loc {
+                ui.act(Act::OpenPath(app.target.clone()));
+                self.pin_bar = None;
+                ui.close_flyout = true;
+                return 28.0;
+            }
+            // The rest of the row lines up after both pills.
+            let b = if local { if cx.rtl { [b0[0], b0[1], lb[0] + lb[2] - b0[0], b0[3]] } else { [lb[0], lb[1], b0[0] + b0[2] - lb[0], b0[3]] } } else { b0 };
             // « Désinstaller », then « Oui, désinstaller X » on a second click.
             let un_label = if self.uninstall_armed {
                 i18n::ui_fill(cx.lang, "apps.uninstallConfirm", &[("name", &app.name)])
@@ -613,7 +642,7 @@ impl StartMenu {
                 self.uninstall_armed = false;
             }
             if go {
-                ui.act(if pinned { Act::Unpin(app.target.clone()) } else { Act::Pin(app.target.clone(), app.name.clone()) });
+                ui.act(if pinned { Act::UnpinStart(app.target.clone()) } else { Act::PinStart(app.target.clone(), app.name.clone()) });
                 self.pin_bar = None;
             }
             return 28.0;
@@ -1444,5 +1473,17 @@ mod tests {
         assert_eq!(ordered(vec![a("a"), a("b"), a("c")], &order, &[]), [a("c"), a("a"), a("b")]);
         let old = vec!["app:x".to_string(), "app:a".to_string()];
         assert_eq!(new_order(&["app:a".into(), "app:b".into()], &old), ["app:a", "app:b", "app:x"]);
+    }
+}
+
+#[cfg(test)]
+mod location_tests {
+    #[test]
+    fn only_disk_paths_have_a_file_location() {
+        assert!(super::has_location(r"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Steam.lnk"));
+        assert!(super::has_location("D:/Games"));
+        assert!(!super::has_location(r"shell:AppsFolder\Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"));
+        assert!(!super::has_location("https://example.com"));
+        assert!(!super::has_location("C:"));
     }
 }

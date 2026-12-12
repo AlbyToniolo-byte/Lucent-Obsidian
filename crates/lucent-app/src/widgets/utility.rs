@@ -28,7 +28,7 @@ pub fn make(id: &str) -> Option<Box<dyn DockWidget>> {
 }
 
 /// A two-line tile body (title + muted line) after a glyph, as most utility tiles draw it.
-fn two_lines(ui: &mut Ui, r: [f32; 4], x: f32, w: f32, title: &str, sub: &str) {
+pub(super) fn two_lines(ui: &mut Ui, r: [f32; 4], x: f32, w: f32, title: &str, sub: &str) {
     let cx = ui.cx;
     let cy = r[1] + r[3] / 2.0;
     ui.label(title, cx.size.font, 600, ui.at(r, x, w), w, cy - crate::widgets::ls(7.0), Align::Start, cx.theme.text);

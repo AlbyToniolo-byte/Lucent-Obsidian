@@ -1696,7 +1696,8 @@ impl Dock {
         // The glass tile's rim is a picture: its corners follow in steps, one picture each.
         let glass = is_glass(t) && self.media.is_none();
         let (rim, rim_radius) = rim_step(start_radius(r[2], r[3]) / r[2].min(r[3]).max(1.0));
-        let radius = if glass { rim_radius * r[2].min(r[3]) } else { radius };
+        // The user's own picture: round (as in WinGlass, where the bar's rounding made it a circle), not a squircle.
+        let radius = if glass { rim_radius * r[2].min(r[3]) } else if self.media.is_some() { r[2].min(r[3]) / 2.0 } else { radius };
         let hover = hovered == Some(&Key::Start);
         // The user's own picture sits on the plain card with its track border in every theme, like WinGlass's `.lb-winbtn`.
         let base = if t.icon_theme && self.media.is_none() {

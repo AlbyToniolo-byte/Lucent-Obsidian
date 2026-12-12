@@ -705,6 +705,9 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
         Act::Search(q) => {
             let (hits, files) = if app_search::looks_like_path(&q) {
                 (value(&app_search::complete_path(&q)), Value::Array(Vec::new()))
+            } else if let Some(name) = q.trim().strip_prefix('/') {
+                // « /name »: only files and folders (as in WinGlass).
+                (Value::Array(Vec::new()), value(&lucent_core::win32::file_search::search(name.trim(), 8)))
             } else {
                 let mut hits = app_search::search(&q);
                 let own = games_app(host);

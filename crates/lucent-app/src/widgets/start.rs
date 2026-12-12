@@ -1077,11 +1077,12 @@ impl StartMenu {
                 Opt::Flag(_, v) => v,
                 Opt::Link(_) | Opt::Bin => false,
             };
-            ui.quad(lucent_render::Quad::new(b[0], b[1], b[2], b[3], [1.0, 1.0, 1.0, 0.05]).radius(12.0));
+            // No box around the row (minimal): only the hover shows it. On: the text colour, not the accent (dark with
+            // some accents, it stood out among the light icons); the switch already shows the state.
             if ui.hovered(b) {
-                ui.quad(lucent_render::Quad::new(b[0], b[1], b[2], b[3], [1.0, 1.0, 1.0, 0.04]).radius(12.0));
+                ui.quad(lucent_render::Quad::new(b[0], b[1], b[2], b[3], [1.0, 1.0, 1.0, 0.06]).radius(12.0));
             }
-            ui.glyph(g, 14.0, ui.at(b, 12.0, 16.0) + 8.0, cy, if on { cx.theme.accent } else { cx.theme.muted });
+            ui.glyph(g, 14.0, ui.at(b, 12.0, 16.0) + 8.0, cy, if on { cx.theme.text } else { cx.theme.muted });
             let more = matches!(opt, Opt::Radio(_));
             let tw = w - 40.0 - 48.0 - if more { 26.0 } else { 0.0 };
             ui.label(cx.t(key), 12.0, 500, ui.at(b, 36.0, tw), tw, cy, Align::Start, cx.theme.text);

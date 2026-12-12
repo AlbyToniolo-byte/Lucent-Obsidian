@@ -188,6 +188,8 @@ struct Options {
 
 /// Start, closing the running copy first (see `quit_running`).
 const RESTART_FLAG: &str = "--restart";
+/// How long « Visible dans les captures » stays on.
+const CAPTURE_VISIBLE_FOR: Duration = Duration::from_secs(5 * 60);
 
 fn parse_args() -> Result<Options, String> {
     // Lucent replaces the taskbar: it hides it unless told not to (live checks, benchmarks).
@@ -1018,6 +1020,8 @@ struct App {
     rebuild_at: Option<Instant>,
     /// A copy that takes over was started (GPU device lost).
     restarting: bool,
+    /// « Visible dans les captures » turns itself off then (`CAPTURE_VISIBLE_FOR` after it was turned on or Lucent started).
+    capture_off_at: Option<Instant>,
     /// The bar Settings › Appearance edits: 0 = all bars, n = the bar on screen n.
     settings_target: usize,
     /// The bar whose widget layout edits land on (0 = the shared layout, n = the bar on screen n's own).
@@ -1932,6 +1936,12 @@ impl App {
                         let _ = std::process::Command::new(exe).arg(RESTART_FLAG).spawn();
                     }
                 }
+                // « Visible dans les captures » is for a screenshot or a recording: it goes back to live glass by itself.
+                if self.settings.capture_visible && Instant::now() >= *self.capture_off_at.get_or_insert_with(|| Instant::now() + CAPTURE_VISIBLE_FOR) {
+                    let mut s = self.settings.clone();
+                    s.capture_visible = false;
+                    self.apply_settings(event_loop, s, true);
+                }
                 // After sleep the windows and their surfaces may be gone while Lucent still runs: the bars are made again.
                 if self.rebuild_at.is_some_and(|t| Instant::now() >= t) {
                     self.rebuild_at = None;
@@ -2526,6 +2536,9 @@ impl App {
             self.remember();
         }
         let old = std::mem::replace(&mut self.settings, new.clone());
+        if new.capture_visible != old.capture_visible {
+            self.capture_off_at = new.capture_visible.then(|| Instant::now() + CAPTURE_VISIBLE_FOR);
+        }
         if new.launch_at_login != old.launch_at_login {
             set_autostart(new.launch_at_login);
         }
@@ -3992,6 +4005,7 @@ fn main() {
         screen_settings: host.db().kv_get("screen_settings").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
         rebuild_at: None,
         restarting: false,
+        capture_off_at: None,
         settings_target: 0,
         edit_bar: 0,
         picker_bar: 0,

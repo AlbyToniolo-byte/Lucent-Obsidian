@@ -177,7 +177,7 @@ pub const MAX_DRAG_OFFSET: f64 = 4000.0;
 pub const MAX_CUSTOM_CSS: usize = 32 * 1024;
 
 /// Current settings document revision.
-pub const SCHEMA: u32 = 9;
+pub const SCHEMA: u32 = 10;
 /// Start button width in tiles: 4 in Lucent, five times that here (edge drag or the slider).
 pub const MAX_START_WIDTH: f64 = 20.0;
 /// The bar height a drag of its end may reach (CSS px).
@@ -513,6 +513,11 @@ impl Settings {
             // Revision 9 (3.0.6): simulation mode is turned off for everyone once; widgets show real data or their setup state.
             settings.simulation = false;
         }
+        if stored < 10 {
+            // Revision 10 (3.0.7): the Windows taskbar is hidden on the first start of this version, settings copied
+            // from Lucent 2.x included. A choice made after that is kept.
+            settings.taskbar_mode = "completely_hidden".into();
+        }
         settings.glass_frost_level = if settings.glass_frost_level.is_finite() { settings.glass_frost_level.clamp(0.0, 1.0) } else { DEFAULT_FROST_LEVEL };
         settings.dock_radius = if settings.dock_radius.is_finite() { settings.dock_radius.clamp(8.0, 34.0) } else { 22.0 };
         settings.glass_refraction = if settings.glass_refraction.is_finite() { settings.glass_refraction.clamp(0.5, 2.0) } else { 1.0 };
@@ -694,6 +699,10 @@ mod tests {
         // Revision 8 hides it for everyone once, an older "native" included.
         let (s, _) = Settings::parse(r#"{"schema":7,"taskbarMode":"native"}"#);
         assert_eq!(s.taskbar_mode, "completely_hidden");
+        // Revision 10 does it again on the first start of 3.0.7 (a Lucent 2.x profile included).
+        let (s, changed) = Settings::parse(r#"{"schema":9,"taskbarMode":"native"}"#);
+        assert!(changed);
+        assert_eq!(s.taskbar_mode, "completely_hidden");
         // A current document keeps whatever the user picked, auto-hide and native (emergency hotkey) included.
         for mode in ["auto_hide", "native"] {
             let current = serde_json::to_string(&Settings { taskbar_mode: mode.into(), ..Settings::default() }).unwrap();
@@ -758,7 +767,7 @@ mod tests {
         let (s, _) = Settings::parse(r#"{"schema":5,"glassFrostLevel":0.45}"#);
         assert_eq!(s.glass_frost_level, 0.45);
         // A current document keeps its level (clamped) and theme.
-        let (s, changed) = Settings::parse(r#"{"schema":9,"theme":"rose","glassFrostLevel":3.0}"#);
+        let (s, changed) = Settings::parse(r#"{"schema":10,"theme":"rose","glassFrostLevel":3.0}"#);
         assert!(!changed);
         assert_eq!((s.theme.as_str(), s.glass_frost_level), ("rose", 1.0));
         // The removed Frost White theme loads as Frost.

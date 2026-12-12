@@ -243,19 +243,28 @@ pub fn window_title(hwnd: HWND) -> String {
     }
 }
 
-fn is_cloaked(hwnd: HWND) -> bool {
+/// DWM_CLOAKED_* bits of a window (0 = drawn).
+fn cloak(hwnd: HWND) -> u32 {
     let mut cloaked: u32 = 0;
     unsafe {
-        DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &mut cloaked as *mut u32 as *mut _, std::mem::size_of::<u32>() as u32)
-            .is_ok()
-            && cloaked != 0
+        let _ = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &mut cloaked as *mut u32 as *mut _, std::mem::size_of::<u32>() as u32);
     }
+    cloaked
+}
+
+/// DWM_CLOAKED_APP: the app cloaked the window itself.
+const CLOAKED_APP: u32 = 0x1;
+
+/// Hidden like Windows' taskbar hides it: cloaked by the shell (another virtual desktop) or through its owner. A window
+/// its own app cloaked stays listed, as on the taskbar: a browser window restored in the background, never opened yet.
+fn hidden_by_cloak(cloak: u32) -> bool {
+    cloak & !CLOAKED_APP != 0
 }
 
 /// Taskbar-eligible: visible, unowned (or WS_EX_APPWINDOW), not a tool window, not cloaked, titled.
 fn is_taskbar_window(hwnd: HWND) -> bool {
     unsafe {
-        if !IsWindowVisible(hwnd).as_bool() || is_cloaked(hwnd) {
+        if !IsWindowVisible(hwnd).as_bool() || hidden_by_cloak(cloak(hwnd)) {
             return false;
         }
         let ex_style = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
@@ -355,6 +364,10 @@ unsafe extern "system" fn enum_windows_proc(hwnd: HWND, lparam: LPARAM) -> BOOL 
     let mut pid = pid;
     let mut exe = process_image_path(pid).unwrap_or_default();
     if exe.to_ascii_lowercase().ends_with("applicationframehost.exe") {
+        // A cloaked UWP frame is a suspended or closed app (Settings, Calculator): the taskbar does not list it.
+        if cloak(hwnd) != 0 {
+            return BOOL(1);
+        }
         if let Some(real_pid) = resolve_uwp_pid(hwnd, pid) {
             if let Some(real) = process_image_path(real_pid) {
                 exe = real;
@@ -692,7 +705,15 @@ fn pin_exe(pin: &Pin) -> Option<String> {
 
 #[cfg(test)]
 mod claim_tests {
-    use super::exe_matches;
+    use super::{exe_matches, hidden_by_cloak};
+
+    #[test]
+    fn only_shell_or_inherited_cloaking_hides_a_window() {
+        assert!(!hidden_by_cloak(0));
+        assert!(!hidden_by_cloak(0x1), "a window its app cloaked is still on the taskbar");
+        assert!(hidden_by_cloak(0x2), "another virtual desktop");
+        assert!(hidden_by_cloak(0x4) && hidden_by_cloak(0x3));
+    }
 
     #[test]
     fn squirrel_apps_match_their_versioned_exe_only() {

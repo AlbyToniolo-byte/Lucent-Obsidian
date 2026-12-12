@@ -87,6 +87,9 @@ fn walk(dir: &Path, depth: usize, out: &mut Vec<Entry>) {
 fn build() {
     let mut entries = Vec::new();
     for r in roots() {
+        // The root itself too, so « /Documents » finds the folder and not only what is in it.
+        let name = r.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        entries.push(Entry { folded: fold(&name), hit: FileHit { name, path: r.to_string_lossy().into_owned(), is_dir: true } });
         walk(&r, 0, &mut entries);
     }
     if let Ok(mut i) = INDEX.lock() {

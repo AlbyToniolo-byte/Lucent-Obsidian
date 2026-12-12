@@ -2808,22 +2808,34 @@ impl State {
                         p.changed = true;
                     }
                 }
-                for (n, &(id, key, g)) in opts.iter().enumerate() {
-                    // The dragged tile follows the pointer, its slot (where it will land) left empty.
-                    let b = if drag.is_some() && over == Some(n) { [cur.0 - tw / 2.0, cur.1 - OPT_TILE_H / 2.0, tw, OPT_TILE_H] } else { cells[n] };
+                // The dragged tile is drawn last (over the others); its landing slot is an accent-ringed hole.
+                let lifted = over.filter(|_| drag.is_some());
+                if let Some(k) = lifted {
+                    let c = cells[k];
+                    ui.quad(Quad::new(c[0], c[1], c[2], c[3], with_alpha(t.accent, 0.08)).radius(12.0).border(1.5, with_alpha(t.accent, 0.6)));
+                }
+                for n in (0..opts.len()).filter(|&n| Some(n) != lifted).chain(lifted) {
+                    let (id, key, g) = opts[n];
+                    let b = if lifted == Some(n) { [cur.0 - tw / 2.0, cur.1 - OPT_TILE_H / 2.0, tw, OPT_TILE_H] } else { cells[n] };
                     let on = !s.sysmenu_hidden.iter().any(|h| h == id);
                     // The pills' look (`pills`): shown = lighter and ringed in text ink, hidden = faint with muted ink.
                     let fill = if on { with_alpha(t.text, 0.16) } else if ui.hovered(b) { with_alpha(t.text, 0.09) } else { with_alpha(t.text, 0.04) };
                     let mut q = Quad::new(b[0], b[1], b[2], b[3], fill).radius(12.0);
-                    if on {
+                    if lifted == Some(n) {
+                        // Lifted: opaque enough to read over the tiles under it, ringed in the accent.
+                        q = Quad::new(b[0], b[1], b[2], b[3], t.card_hover).radius(12.0).border(1.5, t.accent);
+                    } else if on {
                         q = q.border(1.0, with_alpha(t.text, 0.24));
                     }
                     ui.quad(q);
                     let ink = if on { t.text } else { t.muted };
                     let cy = b[1] + OPT_TILE_H / 2.0;
                     ui.glyph(g, 14.0, ui.at(b, 12.0, 16.0) + 8.0, cy, ink);
-                    let lw = tw - 44.0;
+                    let lw = tw - 64.0;
                     ui.label(tr(lang, key), 12.0, if on { 600 } else { 450 }, ui.at(b, 36.0, lw), lw, cy, Align::Start, ink);
+                    // The grip says the tile moves (GripperBarHorizontal), brighter under the pointer.
+                    let grip = if ui.hovered(b) || lifted == Some(n) { with_alpha(t.text, 0.7) } else { with_alpha(t.text, 0.3) };
+                    ui.glyph('\u{E76F}', 12.0, ui.at(b, tw - 24.0, 14.0) + 7.0, cy, grip);
                     if ui.clicked(b) && !moved {
                         s.sysmenu_hidden.retain(|h| h != id);
                         if on {

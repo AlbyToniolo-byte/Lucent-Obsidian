@@ -48,8 +48,13 @@ The UI follows the **WinGlass** fork's look. Upstream restyles of these areas ar
   that menu we take only the Start button shapes and « lock widgets ».
 - « Desktop only » visibility is gone: WinGlass's « Stay visible on the desktop » replaces it.
 - An always-visible bar does not follow the cursor to another screen (only with auto-hide).
+- No « a different bar on each screen » (`bars_per_screen`): the row is gone and the setting is forced off on load,
+  since one dock follows the cursor (PR #27).
 
 ## Widgets
+- Search results: right click opens the bar's glass context menu (run as admin, open location), not pills over the results (PR #27).
+- Widget tiles can show a hover label over the bar (`Ui::hint`); device batteries name the hovered device, 1x1 lists them all (PR #27).
+- Music bubble strength goes down to 5 %; wheel volume replaces the title on the music tile; 1x1 shelf is 46 px (PR #26).
 - Device batteries (mouse): glyph + percentage in the charge colour, tile only as wide as that; **1x1 shows the
   percentage alone** (PR #24). Razer / standard-HID mice read (fed31d2). Upstream's ring design (3.0.4) is not taken;
   its data is: Xbox pads, known charges first, « ~70% » for rough levels.

@@ -67,6 +67,9 @@ pub enum Act {
     Launch(String),
     /// « Exécuter en tant qu'administrateur » on a search result (UAC prompt).
     LaunchAdmin(String),
+    /// Right click on a search result's app: the dock opens its glass context menu for this path (dock.rs takes
+    /// it out of the frame's acts, it never runs here).
+    PathMenu(String),
     /// A URI or folder through the shell.
     Open(String),
     /// A typed local path (folder -> Explorer, file -> revealed).
@@ -845,6 +848,7 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
         Act::Launch(t) if t == GAMES_APP => emit("open:games", Value::Null),
         Act::Launch(t) if t == ACCOUNTS => emit("open:accounts", Value::Null),
         Act::Launch(t) => slow("launch", move || report("launch", apps_enum::launch(&t))),
+        Act::PathMenu(_) => {}
         Act::LaunchAdmin(t) => slow("launch", move || report("launch as admin", apps_enum::launch_admin(&t))),
         Act::BatterySaver(on) => slow("saver", move || report("battery saver", lucent_core::win32::power::set_battery_saver(on))),
         Act::Open(t) => slow("open", move || report("open", apps_enum::shell_open(&t, None))),

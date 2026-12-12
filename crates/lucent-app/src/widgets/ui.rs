@@ -376,11 +376,13 @@ pub struct Ui<'a> {
     pub icons: Vec<String>,
     /// Pictures drawn this frame: key and source (empty once loaded).
     pub pictures: Vec<(String, String)>,
+    /// A tile's text for the label the bar shows over it after a short hover (like an app's name).
+    pub hint: Option<String>,
 }
 
 impl<'a> Ui<'a> {
     pub fn new(p: &'a mut Painter, m: &'a mut dyn Measure, input: &'a mut Input, acts: &'a mut Vec<Act>, cx: &'a Cx<'a>, alpha: f32) -> Ui<'a> {
-        Ui { kb_n: Default::default(), kb_last: std::cell::Cell::new([f32::NAN; 4]), kb_rect: Default::default(), a11y: Default::default(), a11y_name: Default::default(), a11y_kind: std::cell::Cell::new(Kind::Button), p, m, input, acts, cx, alpha, enabled: true, id_base: 0, open: false, toggle_flyout: false, close_flyout: false, moving: false, wake: None, icons: Vec::new(), pictures: Vec::new() }
+        Ui { kb_n: Default::default(), kb_last: std::cell::Cell::new([f32::NAN; 4]), kb_rect: Default::default(), a11y: Default::default(), a11y_name: Default::default(), a11y_kind: std::cell::Cell::new(Kind::Button), p, m, input, acts, cx, alpha, enabled: true, id_base: 0, open: false, toggle_flyout: false, close_flyout: false, moving: false, wake: None, icons: Vec::new(), pictures: Vec::new(), hint: None }
     }
 
     pub fn id(&self, n: u64) -> u64 {

@@ -201,8 +201,6 @@ pub(super) struct Search {
     rates_asked: bool,
     /// Ctrl+Shift+Enter: the next run is as administrator (« > command »).
     pub(super) admin: bool,
-    /// The app result right-clicked (path, name): its actions show above the results.
-    menu: Option<(String, String)>,
 }
 
 /// The clipboard history's texts, while the Clipboard module is on (its widget keeps the history).
@@ -426,7 +424,6 @@ impl Search {
         self.query = q;
         self.selected = 0;
         self.armed = None;
-        self.menu = None;
         if !self.query.trim().is_empty() {
             ui.act(Act::Search(self.query.clone()));
             // Money: the day's rates, once per run (they change once a day).
@@ -545,27 +542,6 @@ impl DockWidget for Search {
             y += 24.0;
         }
         self.selected = self.selected.min(items.len().saturating_sub(1));
-        // A right-clicked app (as WinGlass's context menu): run it as administrator, or show it in Explorer.
-        if let Some((path, name)) = self.menu.clone() {
-            let cy = y + 14.0;
-            let end = if ui.rtl() { r[0] + 28.0 } else { r[0] + r[2] - 28.0 };
-            let (b, admin) = ui.pill_button(end, cy, cx.t("apps.runAsAdmin"), 12.0, !ui.rtl());
-            let next = if ui.rtl() { b[0] + b[2] + 8.0 } else { b[0] - 8.0 };
-            let (lb, reveal) = ui.pill_button(next, cy, cx.t("apps.openLocation"), 12.0, !ui.rtl());
-            let name_w = (r[2] - b[2] - lb[2] - 48.0).max(0.0);
-            ui.label(&name, font, 600, ui.at(r, 0.0, name_w), name_w, cy, Align::Start, cx.theme.text);
-            let close = [ui.at(r, r[2] - 24.0, 24.0), cy - crate::widgets::ls(12.0), 24.0, 24.0];
-            if ui.icon_button(close, glyph::CLOSE, 10.0, muted_c, None) {
-                self.menu = None;
-            }
-            if admin || reveal {
-                ui.act(if admin { Act::LaunchAdmin(path) } else { Act::OpenPath(path) });
-                self.menu = None;
-                self.query.clear();
-                ui.close_flyout = true;
-            }
-            y += 34.0;
-        }
         let row_h = 40.0;
         let list_h = (items.len() as f32 * row_h).min(row_h * 8.0);
         let mut clicked = None;
@@ -581,15 +557,16 @@ impl DockWidget for Search {
                 if self.draw_item(ui, item, b, i == sel) {
                     clicked = Some(i);
                 }
-                if let Item::App { path, name, .. } = item {
+                // Right click on an app: the bar's glass context menu (run as administrator, open its location).
+                if let Item::App { path, .. } = item {
                     if ui.clicked_with(b, Button::Right) {
-                        menu = Some((path.clone(), name.clone()));
+                        menu = Some(path.clone());
                     }
                 }
             }
         });
-        if menu.is_some() {
-            self.menu = menu;
+        if let Some(path) = menu {
+            ui.act(Act::PathMenu(path));
         }
         if let Some(i) = clicked {
             self.selected = i;

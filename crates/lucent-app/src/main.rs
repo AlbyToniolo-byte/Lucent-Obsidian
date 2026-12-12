@@ -492,6 +492,8 @@ fn run(cmd: Command, icon: Option<[i32; 4]>, wake: Sender<()>) {
     let _ = std::thread::Builder::new().name("lucent-action".into()).spawn(move || {
         let result = match &cmd {
             Command::Launch(target) => apps_enum::launch(target),
+            Command::LaunchAdmin(target) => apps_enum::launch_admin(target),
+            Command::Reveal(path) => lucent_core::win32::app_search::open_path(path),
             Command::NewWindow(target) => apps_enum::launch_new_window(target),
             Command::Activate(hwnd) => genie::activate_window(*hwnd, icon.filter(|_| !motion::reduced())),
             Command::Focus(hwnd) => window_previews::focus(*hwnd),

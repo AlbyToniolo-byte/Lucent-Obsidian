@@ -440,6 +440,8 @@ pub struct Widgets {
     pub side: bool,
     /// Acts of a flyout opened outside a frame (the Start menu from the Win key), sent with the next frame.
     pending: Vec<Act>,
+    /// The hovered tile's label text and the tile (`Ui::hint`), this frame.
+    pub hint: Option<(String, [f32; 4])>,
 }
 
 /// The Start menu: the last instance of every dock, never on the strip; its anchor is the Start button.
@@ -450,7 +452,7 @@ impl Widgets {
         let (mut items, mut inst): (Vec<Item>, Vec<Box<dyn DockWidget>>) = items.into_iter().filter(|i| i.widget != "apps").filter_map(|i| make(&i.widget).map(|w| (i, w))).unzip();
         items.push(Item { instance: MENU.into(), widget: MENU.into(), span: Span::Auto });
         inst.push(start::make());
-        Widgets { tile_clip: None, widths: vec![0.0; items.len()], tiles: vec![[0.0; 4]; items.len()], items, inst, data: Data::default(), input: Input::default(), flyout: None, want_icons: Vec::new(), want_pictures: Vec::new(), side: false, pending: Vec::new() }
+        Widgets { tile_clip: None, widths: vec![0.0; items.len()], tiles: vec![[0.0; 4]; items.len()], items, inst, data: Data::default(), input: Input::default(), flyout: None, want_icons: Vec::new(), want_pictures: Vec::new(), side: false, pending: Vec::new(), hint: None }
     }
 
     /// A new layout from the picker: instances that stay are kept (a running Pomodoro keeps running), the others
@@ -594,6 +596,7 @@ impl Widgets {
         let from = (out.painter.quads.len(), out.painter.texts.len());
         // Tiles of a resized bar: their line offsets grow with its font (flyouts keep theirs).
         set_line_scale((cx.size.font / 13.0).max(1.0));
+        self.hint = None;
         for &(i, r) in tiles {
             self.tiles[i] = r;
             let c = cx.cx(&self.data, &self.items[i].instance);
@@ -604,6 +607,9 @@ impl Widgets {
             out.moving |= ui.moving;
             self.want_icons.append(&mut ui.icons);
             self.want_pictures.append(&mut ui.pictures);
+            if let Some(h) = ui.hint.take() {
+                self.hint = Some((h, r));
+            }
             if ui.toggle_flyout {
                 toggles.push(i);
             }

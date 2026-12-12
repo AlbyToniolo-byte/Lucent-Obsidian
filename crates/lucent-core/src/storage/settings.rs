@@ -448,7 +448,9 @@ impl Default for Settings {
 impl Settings {
     pub fn load(db: &Db) -> Settings {
         let Some(json) = db.kv_get("settings") else { return Settings::default() };
-        let (settings, migrated) = Settings::parse(&json);
+        let (mut settings, migrated) = Settings::parse(&json);
+        // This fork keeps one dock that follows the cursor: a look per screen is not offered (docs/FORK.md).
+        settings.bars_per_screen = false;
         if migrated {
             let _ = settings.save(db);
         }

@@ -4128,7 +4128,16 @@ fn main() {
         settings.glass_frost_level = frost;
     }
     let lang = Lang::parse(options.lang.as_deref().unwrap_or(&settings.language));
-    let options = Options { setup_wizard: options.setup_wizard || !settings.has_completed_setup, ..options };
+    // The first start of a new version (not a fresh install) opens Settings on its notes, once.
+    let updated = settings.has_completed_setup && settings.last_seen_version != update::VERSION;
+    if settings.last_seen_version != update::VERSION {
+        settings.last_seen_version = update::VERSION.into();
+        if let Err(e) = settings.save(&db) {
+            eprintln!("lucent-obsidian: {e} (last seen version)");
+        }
+    }
+    let open_settings = options.open_settings.or(updated.then_some(settings::Tab::About));
+    let options = Options { setup_wizard: options.setup_wizard || !settings.has_completed_setup, open_settings, ..options };
     settings.language = lang.code().into();
     lucent_render::set_font(&settings.font);
     let probe = Dock::new(settings.clone(), lang);

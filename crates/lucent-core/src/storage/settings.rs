@@ -292,6 +292,8 @@ pub struct Settings {
     pub sysmenu_hidden: Vec<String>,
     /// The option rows' order, by id (Settings > Lucent menu, dragged); ids missing here follow in `MENU_OPTS` order.
     pub sysmenu_order: Vec<String>,
+    /// The version that last started: a newer one opens Settings on its release notes once.
+    pub last_seen_version: String,
     /// Win+1 … Win+0 open the dock's apps, as on the Windows taskbar (on by default).
     pub app_hotkeys: bool,
     /// Unread counts from app window titles ("(3) WhatsApp") as a badge on the dock icon (on by default).
@@ -412,6 +414,7 @@ impl Default for Settings {
             alt_tab: true,
             sysmenu_hidden: Vec::new(),
             sysmenu_order: Vec::new(),
+            last_seen_version: String::new(),
             app_hotkeys: true,
             unread_badges: true,
             alt_tab_hover: true,

@@ -278,6 +278,8 @@ enum Custom {
     Motions,
     /// The Lucent menu's options (`MENU_OPTS`), each a tile that shows or hides it.
     MenuOpts,
+    /// This version's notes from CHANGELOG.md.
+    Changelog,
 }
 
 #[derive(Clone, Copy)]
@@ -1392,6 +1394,7 @@ fn build() -> Table {
     b.tab = Tab::About;
     b.sec(Native(Text::UpdatesTitle), None);
     b.row(Label::None, None, Ctl::Custom(Custom::Update));
+    b.row(Label::None, None, Ctl::Custom(Custom::Changelog));
     b.sec(Native(Text::DiagTitle), Some("report.snapshotHint"));
     b.row(Label::None, None, Ctl::Custom(Custom::Diagnostics));
     b.sec(Raw("Lucent Obsidian"), None);
@@ -1412,6 +1415,24 @@ fn row_title(lang: Lang, i: usize) -> String {
         Label::None => tb.secs[tb.rows[i].sec].title.text(lang),
         l => l.text(lang),
     }
+}
+
+/// The fork's release notes, shipped in the app (Italian, like the GitHub releases).
+const CHANGELOG: &str = include_str!("../../../CHANGELOG.md");
+
+/// The « - » lines of `version`'s « ## » section in `log`, without the dash. Pure.
+fn changelog(log: &str, version: &str) -> Vec<String> {
+    log.lines()
+        .skip_while(|l| l.strip_prefix("## ").map(str::trim) != Some(version))
+        .skip(1)
+        .take_while(|l| !l.starts_with("## "))
+        .filter_map(|l| l.trim().strip_prefix("- ").map(str::to_string))
+        .collect()
+}
+
+/// This version's notes as « • » lines wrapped to `w`.
+fn changelog_rows(ui: &mut Ui, w: f32) -> Vec<String> {
+    changelog(CHANGELOG, crate::update::VERSION).iter().flat_map(|b| wrap_lines(ui, &format!("• {b}"), 12.0, w)).collect()
 }
 
 /// The release notes of the `update` topic: its first 6 non-empty lines (Markdown bullets as « • »), each ellipsized
@@ -2172,6 +2193,10 @@ impl State {
             Ctl::Custom(Custom::Themes(old)) => theme_grid(theme_ids(old).len(), w).2,
             Ctl::Custom(Custom::Motions) => theme_grid(MOTIONS.len(), w).2,
             Ctl::Custom(Custom::MenuOpts) => opt_grid(w).2,
+            Ctl::Custom(Custom::Changelog) => match changelog_rows(ui, w).len() {
+                0 => 0.0,
+                n => 30.0 + n as f32 * 18.0,
+            },
             Ctl::Custom(k) => self.custom_h(k, s, c),
             _ => self.natural(ui, row, s, c).1,
         }
@@ -2201,6 +2226,8 @@ impl State {
             Custom::Themes(old) => theme_grid(theme_ids(old).len(), 480.0).2,
             Custom::Motions => theme_grid(MOTIONS.len(), 480.0).2,
             Custom::MenuOpts => opt_grid(480.0).2,
+            // Measured in `below_h` (it needs the text width).
+            Custom::Changelog => 0.0,
             Custom::Weather | Custom::Prayer => {
                 let mut h = 22.0 + FIELD_H;
                 if self.focus == Some(Focus::Place(k)) {
@@ -2752,6 +2779,17 @@ impl State {
                 }
             }
             Custom::Update => self.update_block(ui, r, c, p),
+            Custom::Changelog => {
+                let t = ui.t().clone();
+                let rows = changelog_rows(ui, r[2]);
+                if !rows.is_empty() {
+                    let title = format!("{} · {}", lucent_core::i18n::bi(c.lang, "Nouveautés", "What's new"), crate::update::VERSION);
+                    ui.label(&title, 13.0, 600, ui.at(r, 0.0, r[2]), r[2], r[1] + 12.0, Align::Start, t.text);
+                    for (n, line) in rows.iter().enumerate() {
+                        ui.label(line, 12.0, 400, ui.at(r, 0.0, r[2]), r[2], r[1] + 39.0 + n as f32 * 18.0, Align::Start, t.text);
+                    }
+                }
+            }
             Custom::Themes(old) => {
                 let ids = theme_ids(old);
                 let (cols, tw, _) = theme_grid(ids.len(), r[2]);
@@ -3126,6 +3164,15 @@ mod tests {
         // A pill wider than the line still gets one of its own.
         assert_eq!(wrap(&[150.0, 20.0], 100.0).1, 2);
         assert_eq!(wrap(&[], 100.0).1, 1);
+    }
+
+    #[test]
+    fn changelog_takes_one_version_section() {
+        let log = "# T\n\n## 3.0.2\n- b\n- c\n\n## 3.0.1\n- a\n";
+        assert_eq!(changelog(log, "3.0.2"), ["b", "c"]);
+        assert_eq!(changelog(log, "3.0.1"), ["a"]);
+        assert!(changelog(log, "9.9.9").is_empty());
+        assert!(!changelog(CHANGELOG, crate::update::VERSION).is_empty(), "CHANGELOG.md has no section for this version");
     }
 
     #[test]

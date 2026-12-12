@@ -41,15 +41,22 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           PUBLISH: ${{ inputs.publish }}
+          NOTES: ${{ inputs.notes }}
         run: |
           $meta = cargo metadata --format-version 1 --no-deps | ConvertFrom-Json
           $version = ($meta.packages | Where-Object name -eq "lucent-app").version
           $dir = Join-Path $meta.target_directory "dist\bundle\nsis"
           $files = @("LucentObsidian_${version}_x64-setup.exe", "LucentObsidian_${version}_x64-setup.exe.sig", "LucentObsidian_${version}_x64-setup.exe.sha256", "latest.json") | ForEach-Object { Join-Path $dir $_ }
           $draft = if ($env:PUBLISH -eq "true") { @() } else { @("--draft") }
-          # The tag first, on the commit built: `--target <sha>` was refused (« no matches found »).
-          git tag "v$version" $env:GITHUB_SHA
-          git push origin "v$version"
-          if ($LASTEXITCODE -ne 0) { throw "tag push failed" }
-          gh release create "v$version" @files --title "Lucent Obsidian $version" --notes "$env:NOTES" --verify-tag @draft
+          # The tag first, on the commit built (kept when a failed run already pushed it).
+          git ls-remote --exit-code --tags origin "refs/tags/v$version" | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+            git tag "v$version" $env:GITHUB_SHA
+            git push origin "v$version"
+            if ($LASTEXITCODE -ne 0) { throw "tag push failed" }
+          }
+          # Notes from a file: Windows PowerShell drops an empty "--notes" value, and the flag then ate the next one.
+          $notes = Join-Path $env:RUNNER_TEMP "notes.md"
+          [IO.File]::WriteAllText($notes, "$env:NOTES")
+          gh release create "v$version" @files --title "Lucent Obsidian $version" --notes-file $notes --verify-tag @draft
           if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }

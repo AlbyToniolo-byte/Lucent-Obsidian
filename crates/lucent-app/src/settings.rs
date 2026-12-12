@@ -2792,8 +2792,25 @@ impl State {
             }
             Custom::MenuOpts => {
                 let (cols, tw, _) = opt_grid(r[2]);
-                for (n, &(id, key, g)) in crate::widgets::start::MENU_OPTS.iter().enumerate() {
-                    let b = [ui.at(r, (n % cols) as f32 * (tw + OPT_GAP), tw), r[1] + (n / cols) as f32 * (OPT_TILE_H + OPT_GAP), tw, OPT_TILE_H];
+                let mut opts = crate::widgets::start::ordered_opts(&s.sysmenu_order);
+                let cells: Vec<[f32; 4]> = (0..opts.len()).map(|n| [ui.at(r, (n % cols) as f32 * (tw + OPT_GAP), tw), r[1] + (n / cols) as f32 * (OPT_TILE_H + OPT_GAP), tw, OPT_TILE_H]).collect();
+                // A press on a tile that moves 6 px drags it: the others make room live, the release saves the order.
+                let (cur, input) = (ui.input.cursor, &ui.input);
+                let from = input.press_at.filter(|p| p.2 == crate::dock::Button::Left).and_then(|(x, y, _)| cells.iter().position(|c| inside(*c, (x, y))));
+                let moved = input.press_at.is_some_and(|(x, y, _)| (cur.0 - x).hypot(cur.1 - y) > 6.0);
+                let drag = from.filter(|_| ui.enabled && moved && (input.down || input.release.is_some()));
+                let over = drag.map(|a| cells.iter().position(|c| inside(*c, cur)).unwrap_or(a));
+                if let (Some(a), Some(b)) = (drag, over) {
+                    let o = opts.remove(a);
+                    opts.insert(b, o);
+                    if ui.input.release.is_some() && a != b {
+                        s.sysmenu_order = opts.iter().map(|o| o.0.to_string()).collect();
+                        p.changed = true;
+                    }
+                }
+                for (n, &(id, key, g)) in opts.iter().enumerate() {
+                    // The dragged tile follows the pointer, its slot (where it will land) left empty.
+                    let b = if drag.is_some() && over == Some(n) { [cur.0 - tw / 2.0, cur.1 - OPT_TILE_H / 2.0, tw, OPT_TILE_H] } else { cells[n] };
                     let on = !s.sysmenu_hidden.iter().any(|h| h == id);
                     // The pills' look (`pills`): shown = lighter and ringed in text ink, hidden = faint with muted ink.
                     let fill = if on { with_alpha(t.text, 0.16) } else if ui.hovered(b) { with_alpha(t.text, 0.09) } else { with_alpha(t.text, 0.04) };
@@ -2807,7 +2824,7 @@ impl State {
                     ui.glyph(g, 14.0, ui.at(b, 12.0, 16.0) + 8.0, cy, ink);
                     let lw = tw - 44.0;
                     ui.label(tr(lang, key), 12.0, if on { 600 } else { 450 }, ui.at(b, 36.0, lw), lw, cy, Align::Start, ink);
-                    if ui.clicked(b) {
+                    if ui.clicked(b) && !moved {
                         s.sysmenu_hidden.retain(|h| h != id);
                         if on {
                             s.sysmenu_hidden.push(id.into());

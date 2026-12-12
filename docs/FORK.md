@@ -45,6 +45,8 @@ The UI follows the **WinGlass** fork's look. Upstream restyles of these areas ar
 - Past 4 rows the options scroll, so the menu stays on screen (PR #24).
 - Settings > « Menu Lucent » is its own page under General, a grid of tiles (glyph + name, lit = shown) rather
   than one switch per option (PR #24).
+- The option rows' order is the user's: drag a tile in Settings > « Menu Lucent » (`sysmenuOrder`, ids; the
+  others follow in `MENU_OPTS` order). Upstream has a fixed order.
 - Right-click on an app opens the dock's glass context menu (pin / unpin, pin to dock, run as administrator,
   open location, uninstall) instead of upstream's bar of pill buttons in the header. A pin's tile colour is
   « Tile colour » in that menu, which turns into the colour list (upstream: a swatch row in the header).

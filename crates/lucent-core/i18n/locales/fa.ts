@@ -802,6 +802,7 @@ export const fa: Dictionary = {
   "sysmenu.darkTheme": "پوستهٔ تیره",
   "sysmenu.emptyBin": "خالی کردن سطل بازیافت",
   "sysmenu.screenshot": "عکس صفحه",
+  "sysmenu.nightLight": "نور شب",
   "settings.sysmenuTools": "منوی Lucent",
   "settings.sysmenuToolsHint": "انتخاب کنید منوی Lucent کدام کنترل‌ها را زیر برنامه‌های سنجاق‌شده نشان دهد",
   "sysmenu.power": "انرژی",

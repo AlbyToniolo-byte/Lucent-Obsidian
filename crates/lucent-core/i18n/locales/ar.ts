@@ -802,6 +802,7 @@ export const ar: Dictionary = {
   "sysmenu.darkTheme": "السمة الداكنة",
   "sysmenu.emptyBin": "إفراغ سلة المحذوفات",
   "sysmenu.screenshot": "لقطة شاشة",
+  "sysmenu.nightLight": "الإضاءة الليلية",
   "settings.sysmenuTools": "قائمة Lucent",
   "settings.sysmenuToolsHint": "اختر عناصر التحكم التي تعرضها قائمة Lucent أسفل التطبيقات المثبتة",
   "sysmenu.power": "الطاقة",

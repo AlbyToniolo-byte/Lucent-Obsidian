@@ -802,6 +802,7 @@ export const tr: Dictionary = {
   "sysmenu.darkTheme": "Koyu tema",
   "sysmenu.emptyBin": "Geri dönüşüm kutusunu boşalt",
   "sysmenu.screenshot": "Ekran görüntüsü",
+  "sysmenu.nightLight": "Gece ışığı",
   "settings.sysmenuTools": "Lucent menüsü",
   "settings.sysmenuToolsHint": "Lucent menüsünün sabitlenmiş uygulamaların altında hangi denetimleri göstereceğini seçin",
   "sysmenu.power": "Güç",

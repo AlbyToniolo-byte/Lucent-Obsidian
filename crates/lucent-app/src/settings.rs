@@ -973,6 +973,10 @@ fn build() -> Table {
     menu_opt!(9);
     menu_opt!(10);
     menu_opt!(11);
+    menu_opt!(12);
+    menu_opt!(13);
+    menu_opt!(14);
+    menu_opt!(15);
 
     // ------------------------------------------------ Appearance
     b.tab = Tab::Appearance;

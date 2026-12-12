@@ -802,6 +802,7 @@ export const ja: Dictionary = {
   "sysmenu.darkTheme": "ダークテーマ",
   "sysmenu.emptyBin": "ごみ箱を空にする",
   "sysmenu.screenshot": "スクリーンショット",
+  "sysmenu.nightLight": "夜間モード",
   "settings.sysmenuTools": "Lucent メニュー",
   "settings.sysmenuToolsHint": "Lucent メニューのピン留めアプリの下に表示するコントロールを選びます",
   "sysmenu.power": "電源",

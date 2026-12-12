@@ -815,6 +815,7 @@ export const nl: Dictionary = {
   "sysmenu.darkTheme": "Donker thema",
   "sysmenu.emptyBin": "Prullenbak legen",
   "sysmenu.screenshot": "Schermafbeelding",
+  "sysmenu.nightLight": "Nachtlampje",
   "settings.sysmenuTools": "Lucent-menu",
   "settings.sysmenuToolsHint": "Kies welke knoppen het Lucent-menu onder de vastgemaakte apps toont",
   "sysmenu.power": "Aan/uit",

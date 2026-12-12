@@ -1054,6 +1054,11 @@ impl StartMenu {
                 "wifi" if ethernet => (glyph::ETHERNET, "sysmenu.ethernet", Opt::Link("ms-settings:network-ethernet")),
                 "wifi" => (glyph::WIFI, key, Opt::Radio(0)),
                 "bluetooth" => (glyph::BLUETOOTH, key, Opt::Radio(1)),
+                "hotspot" => (glyph::HOTSPOT, key, Opt::Flag("hotspot", cx.data.sample().and_then(|s| s.get("radios")).and_then(|r| r.get("hotspot")).and_then(Value::as_bool).unwrap_or(false))),
+                // On = the sound plays / the mic listens (WinGlass's switches), off = muted.
+                "sound" => (glyph::VOLUME[3], key, Opt::Flag("sound", !flag(cx.data.get("audio:state"), "muted"))),
+                "mic" => (glyph::MIC, key, Opt::Flag("mic", cx.data.get("mic").get("muted").and_then(Value::as_bool) == Some(false))),
+                "nightlight" => (glyph::SUNRISE, key, Opt::Link("ms-settings:nightlight")),
                 "clear" => (glyph::SUN, key, Opt::Flag("clear", st.clear_mode)),
                 "ambiance" => (glyph::MUSIC, key, Opt::Flag("ambiance", st.music_ambiance)),
                 "dnd" => (glyph::BELL_OFF, key, Opt::Flag("dnd", st.do_not_disturb)),
@@ -1108,6 +1113,9 @@ impl StartMenu {
                         }
                     }
                     Opt::Flag("dnd", v) => ui.act(Act::Dnd(!v)),
+                    Opt::Flag("hotspot", v) => ui.act(Act::Hotspot(!v)),
+                    Opt::Flag("sound", v) => ui.act(Act::Mute(v)),
+                    Opt::Flag("mic", v) => ui.act(Act::MicMute(v)),
                     Opt::Flag("awake", v) => ui.act(Act::KeepAwake(!v)),
                     Opt::Flag("dark", v) => {
                         self.dark = Some((!v, Instant::now()));
@@ -1249,9 +1257,13 @@ enum Opt {
 }
 
 /// The option rows, in order (id, label): each can be hidden in Settings (`sysmenu_hidden`).
-pub const MENU_OPTS: [(&str, &str); 12] = [
+pub const MENU_OPTS: [(&str, &str); 16] = [
     ("wifi", "sysmenu.wifi"),
     ("bluetooth", "sysmenu.bluetooth"),
+    ("hotspot", "toggle.hotspot"),
+    ("sound", "volume.title"),
+    ("mic", "widget.mic.name"),
+    ("nightlight", "sysmenu.nightLight"),
     ("clear", "sysmenu.clear"),
     ("ambiance", "sysmenu.ambiance"),
     ("dnd", "sysmenu.dnd"),
@@ -1464,9 +1476,9 @@ impl DockWidget for StartMenu {
     fn needs(&self, open: bool) -> Vec<Need> {
         match (open, self.radio_list) {
             (false, _) => Vec::new(),
-            (true, Some(0)) => vec![Need::Telemetry, Need::AppIndex, Need::Wifi],
-            (true, Some(_)) => vec![Need::Telemetry, Need::AppIndex, Need::Bluetooth],
-            (true, None) => vec![Need::Telemetry, Need::AppIndex],
+            (true, Some(0)) => vec![Need::Telemetry, Need::AppIndex, Need::Audio, Need::Mic, Need::Wifi],
+            (true, Some(_)) => vec![Need::Telemetry, Need::AppIndex, Need::Audio, Need::Mic, Need::Bluetooth],
+            (true, None) => vec![Need::Telemetry, Need::AppIndex, Need::Audio, Need::Mic],
         }
     }
 

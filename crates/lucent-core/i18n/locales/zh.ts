@@ -802,6 +802,7 @@ export const zh: Dictionary = {
   "sysmenu.darkTheme": "深色主题",
   "sysmenu.emptyBin": "清空回收站",
   "sysmenu.screenshot": "截图",
+  "sysmenu.nightLight": "夜间模式",
   "settings.sysmenuTools": "Lucent 菜单",
   "settings.sysmenuToolsHint": "选择 Lucent 菜单在固定应用下方显示哪些控件",
   "sysmenu.power": "电源",

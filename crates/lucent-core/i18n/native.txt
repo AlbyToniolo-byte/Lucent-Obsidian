@@ -143,3 +143,13 @@ One capsule|Una cápsula|Eine Kapsel|Tek kapsül|كبسولة واحدة|1つの
 Separate capsules|Cápsulas separadas|Getrennte Kapseln|Ayrı kapsüller|كبسولات منفصلة|個別のカプセル|Cápsulas separadas|Capsule separate|Отдельные капсулы|개별 캡슐|独立胶囊|Losse capsules|کپسول‌های جدا
 The dock shows in screenshots and streams, over a still of the desktop. Turns itself off after 5 minutes.|El dock aparece en capturas y directos, sobre una imagen fija del escritorio. Se desactiva solo tras 5 minutos.|Das Dock erscheint in Screenshots und Streams, über einem Standbild des Desktops. Schaltet sich nach 5 Minuten selbst aus.|Dock, ekran görüntülerinde ve yayınlarda masaüstünün sabit bir görüntüsü üzerinde görünür. 5 dakika sonra kendiliğinden kapanır.|يظهر الشريط في لقطات الشاشة والبث فوق صورة ثابتة لسطح المكتب. يتوقف تلقائيًا بعد 5 دقائق.|ドックはデスクトップの静止画の上でスクリーンショットや配信に表示されます。5分後に自動でオフになります。|O dock aparece em capturas e transmissões, sobre uma imagem fixa da área de trabalho. Desliga-se sozinho após 5 minutos.|Il dock appare negli screenshot e nelle dirette, su un'immagine fissa del desktop. Si disattiva da sola dopo 5 minuti.|Док виден на снимках экрана и в трансляциях поверх неподвижного изображения рабочего стола. Отключается сам через 5 минут.|독이 바탕 화면 정지 이미지 위에서 스크린샷과 방송에 표시됩니다. 5분 후 자동으로 꺼집니다.|程序坞会以桌面静态图为背景出现在截图和直播中。5 分钟后自动关闭。|Het dock verschijnt in schermafbeeldingen en streams, over een stilstaand beeld van het bureaublad. Schakelt zichzelf na 5 minuten uit.|داک روی تصویری ثابت از دسکتاپ در اسکرین‌شات‌ها و پخش زنده دیده می‌شود. پس از ۵ دقیقه خودکار خاموش می‌شود.
 Custom|Personalizado|Eigene|Özel|مخصص|カスタム|Personalizado|Personalizzato|Свой|사용자 지정|自定义|Aangepast|سفارشی
+Tile colour|Color del mosaico|Kachelfarbe|Kutucuk rengi|لون المربع|タイルの色|Cor do bloco|Colore del riquadro|Цвет плитки|타일 색|磁贴颜色|Tegelkleur|رنگ کاشی
+Blue|Azul|Blau|Mavi|أزرق|青|Azul|Blu|Синий|파랑|蓝色|Blauw|آبی
+Teal|Verde azulado|Blaugrün|Deniz mavisi|أزرق مخضر|ティール|Azul-petróleo|Verde acqua|Бирюзовый|청록|青色|Blauwgroen|سبزآبی
+Green|Verde|Grün|Yeşil|أخضر|緑|Verde|Verde|Зелёный|초록|绿色|Groen|سبز
+Amber|Ámbar|Bernstein|Kehribar|كهرماني|アンバー|Âmbar|Ambra|Янтарный|호박색|琥珀色|Amber|کهربایی
+Orange|Naranja|Orange|Turuncu|برتقالي|オレンジ|Laranja|Arancione|Оранжевый|주황|橙色|Oranje|نارنجی
+Raspberry|Frambuesa|Himbeere|Ahududu|توتي|ラズベリー|Framboesa|Lampone|Малиновый|라즈베리|覆盆子色|Framboos|تمشکی
+Purple|Morado|Lila|Mor|بنفسجي|紫|Roxo|Viola|Фиолетовый|보라|紫色|Paars|بنفش
+Grey|Gris|Grau|Gri|رمادي|グレー|Cinza|Grigio|Серый|회색|灰色|Grijs|خاکستری
+None|Ninguno|Keine|Yok|بلا|なし|Nenhuma|Nessuno|Нет|없음|无|Geen|هیچ

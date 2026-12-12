@@ -521,7 +521,7 @@ fn run(cmd: Command, icon: Option<[i32; 4]>, wake: Sender<()>) {
             Command::Start(_) => Ok(()),
             Command::Quit | Command::AddWidgets | Command::Settings | Command::Undo => Ok(()),
             Command::Apply(_) | Command::RemoveWidget(_) | Command::FloatWidget(..) | Command::MoveWidget(..) | Command::PickStartPicture | Command::ResetStartPicture => Ok(()),
-            Command::PinStart { .. } | Command::UnpinStart(_) => Ok(()),
+            Command::PinStart { .. } | Command::UnpinStart(_) | Command::StartPinColor(..) => Ok(()),
             Command::PickFramePicture(_) | Command::PickAppIcon(_) | Command::ResetAppIcon(_) | Command::FloatPicture(_) | Command::FloatNew | Command::SaveNote(..) | Command::SetSpan(..) => Ok(()),
         };
         if let Err(e) = result {
@@ -1968,6 +1968,7 @@ impl App {
                 list.retain(|p| p.get("path").and_then(|v| v.as_str()) != Some(target));
                 return self.set_start_list(Some(list));
             }
+            Command::StartPinColor(target, color) => return self.set_start_pin_color(target, color),
             Command::Activate(hwnd) => {
                 note_foreground(unsafe { GetCurrentProcessId() });
                 // « Animation de fenêtre » off: Windows' own minimize / restore (no icon, no genie).
@@ -3636,10 +3637,6 @@ impl ApplicationHandler<UserEvent> for App {
                         Act::LucentSettings => Command::Settings,
                         Act::Profile(op) => {
                             self.profile(op, event_loop);
-                            continue;
-                        }
-                        Act::StartPinColor(target, color) => {
-                            self.set_start_pin_color(&target, &color);
                             continue;
                         }
                         Act::Toast(t) => {

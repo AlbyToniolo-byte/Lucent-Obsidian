@@ -169,8 +169,6 @@ pub enum Act {
     LoadNote(String),
     /// Every indexed app, A to Z (`apps:all`, the Start menu list).
     AllApps,
-    /// A Start pin's tile colour (target, `#rrggbb`, or "" for none). main.rs saves it in the pin list.
-    StartPinColor(String, String),
     /// Profiles: an operation (main.rs), or a read into the data key `profiles` ({ active, names }).
     Profile(ProfileOp),
     LoadProfiles,
@@ -882,7 +880,7 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
             emit("profiles", serde_json::json!({ "active": ps.active, "names": ps.names() }));
         }
         Act::Profile(_) => {}
-        Act::StartPinColor(..) | Act::LucentSettings | Act::Toast(_) => {}
+        Act::LucentSettings | Act::Toast(_) => {}
         Act::Secret(name, v) => {
             report("secret", secrets::set(host.db(), name, &v));
             emit("secrets", value(&secrets::names(host.db())));

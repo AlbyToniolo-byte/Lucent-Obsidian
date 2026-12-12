@@ -46,8 +46,8 @@ The UI follows the **WinGlass** fork's look. Upstream restyles of these areas ar
 - Settings > « Menu Lucent » is its own page under General, a grid of tiles (glyph + name, lit = shown) rather
   than one switch per option (PR #24).
 - Right-click on an app opens the dock's glass context menu (pin / unpin, pin to dock, run as administrator,
-  open location, uninstall) instead of upstream's bar of pill buttons in the header; a pinned app's tile
-  colours stay in the header meanwhile.
+  open location, uninstall) instead of upstream's bar of pill buttons in the header. A pin's tile colour is
+  « Tile colour » in that menu, which turns into the colour list (upstream: a swatch row in the header).
 
 ## Dock and bar
 - One dock at a time, following the cursor (no « dock on every screen »), 75cec24. Upstream's multi-screen

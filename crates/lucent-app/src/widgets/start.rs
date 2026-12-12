@@ -5,7 +5,7 @@
 //!
 //! The open menu takes the keyboard: typing searches, arrows move through the grid, Enter launches, Esc steps back
 //! (pin bar, power confirmation, query) and then closes. A right-click on an app opens the dock's glass context menu
-//! (drawn by the dock as the top layer); a pinned app's tile colours take the section header's place meanwhile.
+//! (drawn by the dock as the top layer), a pinned app's tile colour included.
 
 use std::time::Instant;
 
@@ -218,8 +218,6 @@ struct StartMenu {
     selected: usize,
     picked: bool,
     all_apps: bool,
-    /// The pinned app a right-click picked: the header becomes its tile colour row.
-    pin_bar: Option<App>,
     /// A right-clicked folder (and its cell): the header becomes its Rename / Delete bar.
     folder_bar: Option<(usize, [f32; 4])>,
     power_open: bool,
@@ -249,9 +247,6 @@ fn pins(cx: &Cx) -> Vec<App> {
         .map(|p| App { name: text(p, "name").into(), target: text(p, "path").into(), icon: text(p, "iconKey").into() })
         .collect()
 }
-
-/// Tile colours offered for a Start pin (#41), in the order of the swatch row.
-const PIN_COLORS: [&str; 8] = ["#4f7cff", "#2bb39a", "#3fae5a", "#e0a030", "#e5673b", "#e04d6a", "#9a63e0", "#7d8590"];
 
 /// A Start pin's saved tile colour (`color` in its pin entry), as `#rrggbb`.
 fn pin_color(cx: &Cx, target: &str) -> Option<String> {
@@ -445,10 +440,9 @@ impl StartMenu {
         self.dark.is_some_and(|(v, _)| v)
     }
 
-    /// Right click on an app: the dock's glass menu with its actions; a pinned one also shows its tile colours above.
+    /// Right click on an app: the dock's glass menu with its actions (a pin's tile colour included).
     fn app_menu(&mut self, ui: &mut Ui, app: &App) {
         let pinned = is_pinned(ui.cx, &app.target);
-        self.pin_bar = pinned.then(|| app.clone());
         ui.act(Act::StartAppMenu { target: app.target.clone(), name: app.name.clone(), pinned, local: has_location(&app.target) });
     }
 
@@ -462,7 +456,6 @@ impl StartMenu {
         self.query = q;
         self.selected = 0;
         self.picked = false;
-        self.pin_bar = None;
         self.cmds.set_query(ui, self.query.clone());
     }
 
@@ -548,7 +541,7 @@ impl StartMenu {
                     }
                 }
                 KeyIn::Escape => {
-                    let stepped_back = self.pin_bar.take().is_some() || self.folder_bar.take().is_some() || self.profile_bar.take().is_some() || self.armed.take().is_some();
+                    let stepped_back = self.folder_bar.take().is_some() || self.profile_bar.take().is_some() || self.armed.take().is_some();
                     if stepped_back {
                         continue;
                     }
@@ -609,45 +602,6 @@ impl StartMenu {
                 self.save(ui, gs);
             }
             return 28.0;
-        }
-        if let Some(app) = self.pin_bar.clone() {
-            // A right-clicked pinned app: its name and tile colours. Its actions are in the glass menu (`Act::StartAppMenu`).
-            let pinned = is_pinned(cx, &app.target);
-            if !pinned {
-                self.pin_bar = None;
-                return 28.0;
-            }
-            let name_w = r[2] - 48.0;
-            ui.label(&app.name, 13.0, 600, ui.at(r, 0.0, name_w), name_w, cy, Align::Start, text_c);
-            if ui.icon_button([ui.at(r, r[2] - 24.0, 24.0), cy - crate::widgets::ls(12.0), 24.0, 24.0], glyph::CLOSE, 10.0, muted, None) {
-                self.pin_bar = None;
-            }
-            // Pinned: a second row of tile colours, then « none ».
-            if pinned {
-                let current = pin_color(cx, &app.target);
-                let sy = cy + 26.0;
-                for k in 0..=PIN_COLORS.len() {
-                    let x = ui.at(r, k as f32 * 26.0, 20.0);
-                    let sw = [x, sy - 10.0, 20.0, 20.0];
-                    let chosen = PIN_COLORS.get(k).map(|c| c.to_string());
-                    let on = current == chosen;
-                    let hover = ui.hovered(sw);
-                    match chosen.as_deref().and_then(crate::ui::theme::hex) {
-                        Some(c) => ui.quad(lucent_render::Quad::new(sw[0], sw[1], 20.0, 20.0, c).radius(10.0)),
-                        None => {
-                            ui.quad(lucent_render::Quad::new(sw[0], sw[1], 20.0, 20.0, [0.0; 4]).radius(10.0).border(1.0, muted));
-                            ui.glyph(glyph::CLOSE, 8.0, sw[0] + 10.0, sy, muted);
-                        }
-                    }
-                    if on || hover {
-                        ui.quad(lucent_render::Quad::new(sw[0] - 3.0, sw[1] - 3.0, 26.0, 26.0, [0.0; 4]).radius(13.0).border(if on { 2.0 } else { 1.0 }, text_c));
-                    }
-                    if !on && ui.clicked(sw) {
-                        ui.act(Act::StartPinColor(app.target.clone(), chosen.unwrap_or_default()));
-                    }
-                }
-            }
-            return 56.0;
         }
         let title = if self.all_apps && !searching {
             tr(cx.lang, Text::AllApps)
@@ -722,7 +676,6 @@ impl StartMenu {
                     self.open_folder(ui, *i, b);
                 }
                 if !dragging && ui.clicked_with(b, Button::Right) {
-                    self.pin_bar = None;
                     self.folder_bar = Some((*i, b));
                 }
                 // A drag hovering the folder swells it, like it is about to take the app.

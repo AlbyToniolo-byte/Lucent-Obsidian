@@ -48,7 +48,14 @@ pub enum Action {
     /// A search result's app: run it as administrator, or show it in Explorer.
     RunAsAdmin,
     OpenLocation,
+    /// A Start pin: « Couleur de la tuile » turns the menu into the colour list (`pin_color_entries`).
+    TileColor,
+    /// One colour of that list: an index in `PIN_COLORS`, past its end « none ».
+    PinColor(u8),
 }
+
+/// Tile colours offered for a Start pin (#41), in the order of the colour list.
+pub const PIN_COLORS: [&str; 8] = ["#4f7cff", "#2bb39a", "#3fae5a", "#e0a030", "#e5673b", "#e04d6a", "#9a63e0", "#7d8590"];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Entry {
@@ -109,7 +116,8 @@ impl Action {
             Action::TaskManager => "activity",
             Action::Undo => "undo-2",
             Action::OpenLocation => "folder",
-            Action::StartSquare | Action::StartCircle | Action::StartOval | Action::RunAsAdmin => return None,
+            Action::TileColor => "palette",
+            Action::StartSquare | Action::StartCircle | Action::StartOval | Action::RunAsAdmin | Action::PinColor(_) => return None,
         })
     }
 }
@@ -212,6 +220,9 @@ pub fn start_app_entries(lang: Lang, pinned: bool, games: bool, local: bool) -> 
     } else {
         entry(Action::PinStart, i18n::ui(lang, "menu.pinStart"), '\u{E840}', true, false)
     }];
+    if pinned {
+        e.push(entry(Action::TileColor, i18n::bi(lang, "Couleur de la tuile", "Tile colour"), '\u{E790}', true, false));
+    }
     if !games {
         e.push(entry(Action::Pin, i18n::dock(lang, Dock::Pin), '\u{E718}', true, false));
     }
@@ -223,6 +234,12 @@ pub fn start_app_entries(lang: Lang, pinned: bool, games: bool, local: bool) -> 
         e.push(entry(Action::Uninstall, i18n::ui(lang, "apps.uninstall"), '\u{E74D}', true, true));
     }
     e
+}
+
+/// The tile colours of a Start pin (its menu after « Couleur de la tuile »), then « none ». The row's icon is the colour.
+pub fn pin_color_entries(lang: Lang) -> Vec<Entry> {
+    let names = [("Bleu", "Blue"), ("Sarcelle", "Teal"), ("Vert", "Green"), ("Ambre", "Amber"), ("Orange", "Orange"), ("Framboise", "Raspberry"), ("Violet", "Purple"), ("Gris", "Grey"), ("Aucune", "None")];
+    names.iter().enumerate().map(|(k, (fr, en))| entry(Action::PinColor(k as u8), i18n::bi(lang, fr, en), ' ', true, k == PIN_COLORS.len())).collect()
 }
 
 pub fn dock_entries(lang: Lang) -> Vec<Entry> {
@@ -309,7 +326,10 @@ mod tests {
         assert_eq!(actions(app_entries(Lang::En, 0, true, false)), [Action::Open, Action::Pin, Action::Uninstall]);
         assert_eq!(actions(app_entries(Lang::En, 2, true, true)), [Action::NewWindow, Action::Close, Action::Unpin, Action::Uninstall]);
         assert_eq!(actions(start_app_entries(Lang::En, false, false, true)), [Action::PinStart, Action::Pin, Action::RunAsAdmin, Action::OpenLocation, Action::Uninstall]);
-        assert_eq!(actions(start_app_entries(Lang::En, true, true, false)), [Action::UnpinStart]);
+        assert_eq!(actions(start_app_entries(Lang::En, true, true, false)), [Action::UnpinStart, Action::TileColor]);
+        let colors = pin_color_entries(Lang::It);
+        assert_eq!(colors.len(), PIN_COLORS.len() + 1);
+        assert_eq!(colors[0].label, "Blu");
         assert_eq!(app_entries(Lang::En, 2, true, true)[1].label, "Close all windows");
         assert_eq!(app_entries(Lang::Fr, 0, true, false)[0].label, "Ouvrir");
         // Nothing can start it again (web app with no Start entry): Open and Pin are greyed out.

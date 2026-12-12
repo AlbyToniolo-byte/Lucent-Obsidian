@@ -141,6 +141,8 @@ pub enum Command {
     /// A search result's app, from its context menu.
     LaunchAdmin(String),
     Reveal(String),
+    /// A Start pin's tile colour (target, `#rrggbb`, or "" for none).
+    StartPinColor(String, String),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -2092,7 +2094,14 @@ impl Dock {
             let color = if e.enabled { t.text } else { t.faint };
             let cy = r[1] + r[3] / 2.0;
             // Row: 8 px, a 16 px icon box, 8 px, the label; mirrored in right-to-left languages.
-            if let Some(layer) = e.action.lucide().and_then(|n| self.icons.peek(&crate::ui::icons::lucide_key(n))) {
+            if let menu::Action::PinColor(k) = e.action {
+                // The colour itself as the icon; « none » an empty ring.
+                let gx = if rtl { r[0] + r[2] - 23.0 } else { r[0] + 9.0 };
+                match menu::PIN_COLORS.get(k as usize).and_then(|c| crate::ui::theme::hex(c)) {
+                    Some(c) => p.quad(Quad::new(gx, cy - 7.0, 14.0, 14.0, c).radius(7.0)),
+                    None => p.quad(Quad::new(gx, cy - 7.0, 14.0, 14.0, [0.0; 4]).radius(7.0).border(1.0, t.muted)),
+                }
+            } else if let Some(layer) = e.action.lucide().and_then(|n| self.icons.peek(&crate::ui::icons::lucide_key(n))) {
                 // ContextMenu.tsx: a 14 px icon at 80 % of the label colour, centred in the 16 px box.
                 let gx = if rtl { r[0] + r[2] - 23.0 } else { r[0] + 9.0 };
                 p.quad(Quad::new(gx, cy - 7.0, 14.0, 14.0, with_alpha(color, 0.8)).mask(layer));
@@ -2546,6 +2555,14 @@ impl Dock {
                 let row = menu.row_at(p)?;
                 let (target, action) = (menu.target.clone(), menu.entries[row].action);
                 // First click on Â« DÃ©sinstaller Â»: the row asks for confirmation and the menu stays open.
+                // « Couleur de la tuile »: the same menu becomes the colour list, its bottom (top dock: its top) where it was.
+                if action == menu::Action::TileColor {
+                    let r = menu.rect;
+                    let (rtl, below) = (self.rtl(), self.top());
+                    let anchor = (if rtl { r[0] + r[2] } else { r[0] }, if below { r[1] - 4.0 } else { r[1] + r[3] + 4.0 });
+                    self.menu = Some(Menu::placed(target, menu::pin_color_entries(self.lang), 0.0, anchor, self.window, rtl, below));
+                    return None;
+                }
                 if action == menu::Action::Uninstall {
                     let name = match &target {
                         Target::App(id) => self.apps.iter().find(|a| &a.id == id).map(|a| a.name.clone()).unwrap_or_default(),
@@ -2835,6 +2852,7 @@ impl Dock {
                 Action::RunAsAdmin => Some(Command::LaunchAdmin(target)),
                 Action::OpenLocation => Some(Command::Reveal(target)),
                 Action::UninstallConfirm => Some(Command::Uninstall(target, name)),
+                Action::PinColor(k) => Some(Command::StartPinColor(target, menu::PIN_COLORS.get(k as usize).map_or(String::new(), |c| c.to_string()))),
                 _ => None,
             };
         }

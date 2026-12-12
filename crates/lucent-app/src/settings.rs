@@ -515,10 +515,11 @@ fn theme_ids(_old: bool) -> &'static [&'static str] {
 const OPT_TILE_H: f32 = 40.0;
 const OPT_GAP: f32 = 8.0;
 
-/// Columns, tile width and total height of the Lucent menu's option tiles in `w` px (at least 150 px each, 4 at most).
+/// Columns, tile width and total height of the Lucent menu's option tiles in `w` px: two columns, like the menu
+/// itself, so a tile's place here is its place there.
 fn opt_grid(w: f32) -> (usize, f32, f32) {
     let n = crate::widgets::start::MENU_OPTS.len();
-    let cols = (((w + OPT_GAP) / (150.0 + OPT_GAP)).floor() as usize).clamp(1, 4);
+    let cols = 2;
     let rows = n.div_ceil(cols) as f32;
     (cols, (w - (cols - 1) as f32 * OPT_GAP) / cols as f32, rows * OPT_TILE_H + (rows - 1.0) * OPT_GAP)
 }
@@ -2792,22 +2793,51 @@ impl State {
             }
             Custom::MenuOpts => {
                 let (cols, tw, _) = opt_grid(r[2]);
-                for (n, &(id, key, g)) in crate::widgets::start::MENU_OPTS.iter().enumerate() {
-                    let b = [ui.at(r, (n % cols) as f32 * (tw + OPT_GAP), tw), r[1] + (n / cols) as f32 * (OPT_TILE_H + OPT_GAP), tw, OPT_TILE_H];
+                let mut opts = crate::widgets::start::ordered_opts(&s.sysmenu_order);
+                let cells: Vec<[f32; 4]> = (0..opts.len()).map(|n| [ui.at(r, (n % cols) as f32 * (tw + OPT_GAP), tw), r[1] + (n / cols) as f32 * (OPT_TILE_H + OPT_GAP), tw, OPT_TILE_H]).collect();
+                // A press on a tile that moves 6 px drags it: the others make room live, the release saves the order.
+                let (cur, input) = (ui.input.cursor, &ui.input);
+                let from = input.press_at.filter(|p| p.2 == crate::dock::Button::Left).and_then(|(x, y, _)| cells.iter().position(|c| inside(*c, (x, y))));
+                let moved = input.press_at.is_some_and(|(x, y, _)| (cur.0 - x).hypot(cur.1 - y) > 6.0);
+                let drag = from.filter(|_| ui.enabled && moved && (input.down || input.release.is_some()));
+                let over = drag.map(|a| cells.iter().position(|c| inside(*c, cur)).unwrap_or(a));
+                if let (Some(a), Some(b)) = (drag, over) {
+                    let o = opts.remove(a);
+                    opts.insert(b, o);
+                    if ui.input.release.is_some() && a != b {
+                        s.sysmenu_order = opts.iter().map(|o| o.0.to_string()).collect();
+                        p.changed = true;
+                    }
+                }
+                // The dragged tile is drawn last (over the others); its landing slot is an accent-ringed hole.
+                let lifted = over.filter(|_| drag.is_some());
+                if let Some(k) = lifted {
+                    let c = cells[k];
+                    ui.quad(Quad::new(c[0], c[1], c[2], c[3], with_alpha(t.accent, 0.08)).radius(12.0).border(1.5, with_alpha(t.accent, 0.6)));
+                }
+                for n in (0..opts.len()).filter(|&n| Some(n) != lifted).chain(lifted) {
+                    let (id, key, g) = opts[n];
+                    let b = if lifted == Some(n) { [cur.0 - tw / 2.0, cur.1 - OPT_TILE_H / 2.0, tw, OPT_TILE_H] } else { cells[n] };
                     let on = !s.sysmenu_hidden.iter().any(|h| h == id);
                     // The pills' look (`pills`): shown = lighter and ringed in text ink, hidden = faint with muted ink.
                     let fill = if on { with_alpha(t.text, 0.16) } else if ui.hovered(b) { with_alpha(t.text, 0.09) } else { with_alpha(t.text, 0.04) };
                     let mut q = Quad::new(b[0], b[1], b[2], b[3], fill).radius(12.0);
-                    if on {
+                    if lifted == Some(n) {
+                        // Lifted: opaque enough to read over the tiles under it, ringed in the accent.
+                        q = Quad::new(b[0], b[1], b[2], b[3], t.card_hover).radius(12.0).border(1.5, t.accent);
+                    } else if on {
                         q = q.border(1.0, with_alpha(t.text, 0.24));
                     }
                     ui.quad(q);
                     let ink = if on { t.text } else { t.muted };
                     let cy = b[1] + OPT_TILE_H / 2.0;
                     ui.glyph(g, 14.0, ui.at(b, 12.0, 16.0) + 8.0, cy, ink);
-                    let lw = tw - 44.0;
+                    let lw = tw - 64.0;
                     ui.label(tr(lang, key), 12.0, if on { 600 } else { 450 }, ui.at(b, 36.0, lw), lw, cy, Align::Start, ink);
-                    if ui.clicked(b) {
+                    // The grip says the tile moves (GripperBarHorizontal), brighter under the pointer.
+                    let grip = if ui.hovered(b) || lifted == Some(n) { with_alpha(t.text, 0.7) } else { with_alpha(t.text, 0.3) };
+                    ui.glyph('\u{E76F}', 12.0, ui.at(b, tw - 24.0, 14.0) + 7.0, cy, grip);
+                    if ui.clicked(b) && !moved {
                         s.sysmenu_hidden.retain(|h| h != id);
                         if on {
                             s.sysmenu_hidden.push(id.into());

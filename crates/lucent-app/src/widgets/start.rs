@@ -1021,10 +1021,10 @@ impl StartMenu {
         let ethernet = cx.data.sample().is_some_and(|s| text(s, "networkType") == "ethernet");
         let st = &cx.settings;
         let dark = self.dark();
-        let opts: Vec<(char, &str, Opt)> = MENU_OPTS
-            .iter()
+        let opts: Vec<(char, &str, Opt)> = ordered_opts(&st.sysmenu_order)
+            .into_iter()
             .filter(|(id, ..)| !st.sysmenu_hidden.iter().any(|h| h == id))
-            .map(|&(id, key, g)| match id {
+            .map(|(id, key, g)| match id {
                 "wifi" if ethernet => (glyph::ETHERNET, "sysmenu.ethernet", Opt::Link("ms-settings:network-ethernet")),
                 "wifi" => (g, key, Opt::Radio(0)),
                 "bluetooth" => (g, key, Opt::Radio(1)),
@@ -1262,6 +1262,17 @@ pub const MENU_OPTS: [(&str, &str, char); 16] = [
     ("windows-settings", "sysmenu.windowsSettings", glyph::SETTINGS),
 ];
 
+/// `MENU_OPTS` in the user's order (`sysmenu_order`): the ids it names first, then the others in their default order.
+pub fn ordered_opts(order: &[String]) -> Vec<(&'static str, &'static str, char)> {
+    let mut v: Vec<(&'static str, &'static str, char)> = Vec::with_capacity(MENU_OPTS.len());
+    for o in order.iter().filter_map(|id| MENU_OPTS.iter().find(|o| o.0 == id)).chain(MENU_OPTS.iter()) {
+        if !v.iter().any(|x| x.0 == o.0) {
+            v.push(*o);
+        }
+    }
+    v
+}
+
 /// An option row's height.
 const OPT_H: f32 = 40.0;
 /// Option rows shown at once; more scroll.
@@ -1493,6 +1504,11 @@ mod tests {
         use lucent_core::i18n::Lang;
         let ids: std::collections::HashSet<_> = MENU_OPTS.iter().map(|o| o.0).collect();
         assert_eq!(ids.len(), MENU_OPTS.len());
+        // A saved order puts its ids first (unknown ones and repeats ignored), the rest keep the default order.
+        let order: Vec<String> = ["dark", "wifi", "gone", "dark"].map(String::from).to_vec();
+        let o = ordered_opts(&order);
+        assert_eq!(o.len(), MENU_OPTS.len());
+        assert_eq!([o[0].0, o[1].0, o[2].0], ["dark", "wifi", "bluetooth"]);
         for l in [Lang::En, Lang::Fr, Lang::Es, Lang::Pt, Lang::De, Lang::Nl, Lang::It, Lang::Ru, Lang::Tr, Lang::Ar, Lang::Fa, Lang::Ja, Lang::Ko, Lang::Zh] {
             for k in MENU_OPTS.iter().map(|o| o.1).chain(["settings.sysmenuTools", "settings.sysmenuToolsHint"]) {
                 assert!(lucent_core::i18n::ui_dyn(l, k).is_some_and(|v| !v.is_empty()), "{k} in {}", l.code());

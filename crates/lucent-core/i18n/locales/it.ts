@@ -804,7 +804,7 @@ export const it: Dictionary = {
   "sysmenu.screenshot": "Screenshot",
   "sysmenu.nightLight": "Luce notturna",
   "settings.sysmenuTools": "Menu Lucent",
-  "settings.sysmenuToolsHint": "Scegli quali controlli mostra il menu Lucent sotto le app fissate",
+  "settings.sysmenuToolsHint": "Scegli quali controlli mostra il menu Lucent sotto le app fissate; trascina un riquadro per cambiarne l'ordine",
   "sysmenu.power": "Alimentazione",
   "sysmenu.lock": "Blocca",
   "sysmenu.sleep": "Sospendi",

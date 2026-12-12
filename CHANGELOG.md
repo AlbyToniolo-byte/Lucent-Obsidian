@@ -2,6 +2,9 @@
 
 Ogni sezione `## <versione>` è mostrata nell'app (Impostazioni › Info) al primo avvio dopo l'aggiornamento a quella versione. Una voce per riga, con il trattino.
 
+## 3.0.15
+- Scrivere nella ricerca non fa più il suono di sistema a ogni lettera.
+
 ## 3.0.14
 - Dopo ogni aggiornamento Impostazioni si apre una volta su queste novità.
 - Nel menu Lucent « /Documents » (e Desktop, Download, Immagini…) trova la cartella stessa, non solo quello che contiene.

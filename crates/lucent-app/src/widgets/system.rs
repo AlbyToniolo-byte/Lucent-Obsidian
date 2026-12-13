@@ -22,7 +22,8 @@ pub fn make(id: &str) -> Option<Box<dyn DockWidget>> {
         "gpu" => metric(Kind::Gpu),
         "cpu-temp" => metric(Kind::Temp),
         "network" => metric(Kind::Network),
-        "battery" => metric(Kind::Battery),
+        // A desktop has none: the tile would read "Plugged in" forever, so it never exists there.
+        "battery" if lucent_core::win32::power::has_battery() => metric(Kind::Battery),
         "storage" => metric(Kind::Storage),
         "top-cpu" => Some(Box::new(Top { cpu: true, clear: ClearRam::default() })),
         "top-ram" => Some(Box::new(Top { cpu: false, clear: ClearRam::default() })),
@@ -511,7 +512,7 @@ impl DockWidget for Top {
             let w3 = (w * 0.4).min(text_w(ui.m, name, small, 400).max(text_w(ui.m, v, small, 400)) + 9.0);
             let x3 = ui.at(r, r[2] - pad - w3, w3);
             let line = if cx.rtl { x3 + w3 - 1.0 } else { x3 };
-            ui.quad(lucent_render::Quad::new(line, cy - crate::widgets::ls(12.0), 1.0, 24.0, [1.0, 1.0, 1.0, 0.12]));
+            ui.quad(lucent_render::Quad::new(line, cy - crate::widgets::ls(12.0), 1.0, 24.0, cx.theme.track));
             let inner = if cx.rtl { x3 } else { x3 + 8.0 };
             ui.label(name, small, 400, inner, w3 - 8.0, cy - small * 0.6, Align::Start, muted);
             ui.label_ltr(v, small, 400, ui.at([inner, 0.0, w3 - 8.0, 0.0], 0.0, w3 - 8.0), w3 - 8.0, cy + small * 0.6, if cx.rtl { Align::End } else { Align::Start }, muted);
@@ -929,7 +930,7 @@ pub(super) fn radio_list(ui: &mut Ui, r: [f32; 4], start: f32, i: usize, on: Opt
             ui.act(Act::Open(if i == 0 { "ms-settings:network-wifi" } else { "ms-settings:bluetooth" }.into()));
             ui.close_flyout = true;
         }
-        let label = cx.t(if i == 0 { "sysmenu.openSettings" } else { "bt.manage" });
-        ui.label(label, 12.0, 600, more[0] + 8.0, more[2] - 16.0, more[1] + 14.0, Align::Start, cx.theme.accent);
+        let label = if i == 0 { cx.tf("sysmenu.openSettings", &[("label", "Wi-Fi")]) } else { cx.t("bt.manage").to_string() };
+        ui.label(&label, 12.0, 600, more[0] + 8.0, more[2] - 16.0, more[1] + 14.0, Align::Start, cx.theme.accent);
         y + 36.0
 }

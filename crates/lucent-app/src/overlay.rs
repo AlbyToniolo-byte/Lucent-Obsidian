@@ -128,9 +128,11 @@ fn clear_foreign_blur(hwnd: HWND) {
             let mut accent = [0u32; 4];
             let _ = set(hwnd, &mut Attribute { id: WCA_ACCENT_POLICY, data: accent.as_mut_ptr().cast(), size: std::mem::size_of_val(&accent) });
         }
-        // Refused before Windows 11 22H2, which has no such backdrop.
-        let none = DWMSBT_NONE;
-        let _ = DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, (&raw const none).cast(), std::mem::size_of_val(&none) as u32);
+        // Refused before Windows 11 22H2 (build 22621), which has no such backdrop.
+        if lucent_core::win32::os::version().build >= 22621 {
+            let none = DWMSBT_NONE;
+            let _ = DwmSetWindowAttribute(hwnd, DWMWA_SYSTEMBACKDROP_TYPE, (&raw const none).cast(), std::mem::size_of_val(&none) as u32);
+        }
         let _ = DwmExtendFrameIntoClientArea(hwnd, &MARGINS::default());
         let _ = DwmEnableBlurBehindWindow(hwnd, &DWM_BLURBEHIND { dwFlags: DWM_BB_ENABLE, ..Default::default() });
     }
@@ -240,10 +242,30 @@ pub fn set_focusable(hwnd: HWND, on: bool) {
         let bit = WS_EX_NOACTIVATE.0 as isize;
         SetWindowLongPtrW(hwnd, GWL_EXSTYLE, if on { ex & !bit } else { ex | bit });
         if on {
-            let _ = SetForegroundWindow(hwnd);
-            // Active without keyboard focus, Windows sends keys as WM_SYSKEYDOWN / WM_SYSCHAR: winit still reads
-            // them, but DefWindowProc finds no menu for the letter and plays the default beep at each one.
-            let _ = windows::Win32::UI::Input::KeyboardAndMouse::SetFocus(Some(hwnd));
+            take_foreground(hwnd);
+        }
+    }
+}
+
+/// Windows refuses SetForegroundWindow when no click of ours came first (Start opened with the Windows key):
+/// the keys then go to the previous window, which beeps at each one. Sharing that window's input state for the
+/// call lets it through.
+pub fn take_foreground(hwnd: HWND) {
+    use windows::Win32::System::Threading::{AttachThreadInput, GetCurrentThreadId};
+    use windows::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+    use windows::Win32::UI::WindowsAndMessaging::{BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId};
+    unsafe {
+        if SetForegroundWindow(hwnd).as_bool() && GetForegroundWindow() == hwnd {
+            return;
+        }
+        let fg = GetForegroundWindow();
+        let (me, them) = (GetCurrentThreadId(), GetWindowThreadProcessId(fg, None));
+        let attached = them != 0 && them != me && AttachThreadInput(me, them, true).as_bool();
+        let _ = BringWindowToTop(hwnd);
+        let _ = SetForegroundWindow(hwnd);
+        let _ = SetFocus(Some(hwnd));
+        if attached {
+            let _ = AttachThreadInput(me, them, false);
         }
     }
 }

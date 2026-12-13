@@ -2,6 +2,14 @@
 
 Ogni sezione `## <versione>` è mostrata nell'app (Impostazioni › Info) al primo avvio dopo l'aggiornamento a quella versione. Una voce per riga, con il trattino.
 
+## 3.0.16
+- Da upstream 3.0.11–3.0.16: « Esegui come amministratore » e « Termina attività » sulle app del dock, app fissate trascinando file e cartelle sul dock.
+- Icone nascoste e spegnimento del menu Lucent in menu di vetro; la lista Wi-Fi si aggiorna da sola.
+- Scelta della GPU, altezza del dock regolabile al pixel, icone ferme sotto il cursore, trasparenza delle app ridotte a icona.
+- Ambiance Musique sfuma da una copertina all'altra; testi da Spotifast; i testi sfumano in pausa.
+- Scorciatoie Ctrl su ogni layout di tastiera e modifica per parole nei campi di testo.
+- Nuove lingue: ucraino e polacco.
+
 ## 3.0.15
 - Scrivere nella ricerca non fa più il suono di sistema a ogni lettera.
 

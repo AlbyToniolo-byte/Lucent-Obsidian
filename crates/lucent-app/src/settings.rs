@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use lucent_core::graphics;
 use lucent_core::i18n::{Lang, Text, tr as native, ui as tr, ui_dyn, ui_fill};
 use lucent_core::providers::prayer_times;
-use lucent_core::storage::settings::{Settings, WorldClock};
+use lucent_core::storage::settings::{MAX_BAR_HEIGHT, MIN_BAR_HEIGHT, Settings, WorldClock};
 use lucent_render::{Gpu, Quad, Rgba};
 use windows::Win32::Foundation::RECT;
 use winit::event::{ElementState, MouseButton, WindowEvent};
@@ -198,10 +198,12 @@ fn screens_text(lang: Lang, which: usize) -> &'static str {
         Lang::Pt => ["Barras por ecrã", "Uma barra diferente em cada ecrã", "Todas as barras", "Ecrã"],
         Lang::It => ["Barre per schermo", "Una barra diversa su ogni schermo", "Tutte le barre", "Schermo"],
         Lang::Ru => ["Панели по экранам", "Своя панель на каждом экране", "Все панели", "Экран"],
+        Lang::Uk => ["Панелі за екранами", "Окрема панель на кожному екрані", "Усі панелі", "Екран"],
         Lang::Ko => ["화면별 바", "화면마다 다른 바", "모든 바", "화면"],
         Lang::Zh => ["每个屏幕的栏", "每个屏幕使用不同的栏", "所有栏", "屏幕"],
         Lang::Nl => ["Balken per scherm", "Een andere balk op elk scherm", "Alle balken", "Scherm"],
         Lang::Fa => ["نوار برای هر صفحه", "نواری متفاوت روی هر صفحه", "همهٔ نوارها", "صفحه"],
+        Lang::Pl => ["Paski na ekran", "Inny pasek na każdym ekranie", "Wszystkie paski", "Ekran"],
         _ => ["Bars per screen", "A different bar on each screen", "All bars", "Screen"],
     };
     t[which]
@@ -220,10 +222,12 @@ fn discord_label(lang: Lang) -> &'static str {
         Lang::Pt => "Discord · todos os papéis de parede do vídeo",
         Lang::It => "Discord · tutti gli sfondi del video",
         Lang::Ru => "Discord · все обои из видео",
+        Lang::Uk => "Discord · усі шпалери з відео",
         Lang::Ko => "Discord · 영상 속 모든 배경화면",
         Lang::Zh => "Discord · 视频中的所有壁纸",
         Lang::Nl => "Discord · alle achtergronden uit de video",
         Lang::Fa => "دیسکورد · همهٔ تصاویر پس‌زمینهٔ ویدیو",
+        Lang::Pl => "Discord · wszystkie tapety z filmu",
     }
 }
 
@@ -356,6 +360,22 @@ fn seg(values: &'static [&'static str], get: GetS, set: SetS, name: Name) -> Ctl
     Ctl::Seg { values, get, set, name, dot: None }
 }
 
+const DOCK_SIZE_PRESETS: &[&str] = &["xs", "compact", "medium", "large"];
+
+fn set_dock_size_preset(settings: &mut Settings, preset: &str) {
+    let extra = settings.dock_extra_height();
+    settings.size = preset.into();
+    settings.set_dock_extra_height(extra);
+}
+
+fn set_dock_height_from_dial(settings: &mut Settings, height: f64) {
+    if let Some(preset) = DOCK_SIZE_PRESETS.iter().copied().find(|id| f64::from(theme::size(id).height) == height) {
+        set_dock_size_preset(settings, preset);
+    } else {
+        settings.set_dock_content_height(height);
+    }
+}
+
 /// A key's text, or `fallback` when the dictionaries have no such key.
 fn dk(lang: Lang, key: &str, fallback: &str) -> String {
     ui_dyn(lang, key).unwrap_or(fallback).to_string()
@@ -404,7 +424,7 @@ fn pct(lang: Lang, v: f64) -> String {
     format::percent(lang, v * 100.0)
 }
 
-const LANG_CODES: [&str; 14] = ["fr", "en", "es", "de", "tr", "ar", "ja", "pt", "it", "ru", "ko", "zh", "nl", "fa"];
+const LANG_CODES: [&str; 16] = ["fr", "en", "es", "de", "tr", "ar", "ja", "pt", "it", "ru", "uk", "ko", "zh", "nl", "fa", "pl"];
 
 /// Each language in its own name (`LANGUAGES` in translations.ts).
 fn lang_name(code: &str) -> &'static str {
@@ -419,10 +439,12 @@ fn lang_name(code: &str) -> &'static str {
         "pt" => "Português",
         "it" => "Italiano",
         "ru" => "Русский",
+        "uk" => "Українська",
         "ko" => "한국어",
         "zh" => "简体中文",
         "nl" => "Nederlands",
         "fa" => "فارسی",
+        "pl" => "Polski",
         _ => "",
     }
 }
@@ -899,7 +921,8 @@ pub const RECIPES: [Recipe; 3] = [
         frost: Some(0.6),
         bulge: Some(false),
         auto_hide: false,
-        layout: &[("search", "2x1"), ("apps", "auto"), ("media", "2x1"), ("hidden-tray", "auto"), ("network", "1x1"), ("volume", "1x1"), ("battery", "1x1"), ("clock", "1x1")],
+        // No « Réseau » tile: live network speed is not a taskbar's job (Settings › Modules adds it back).
+        layout: &[("search", "2x1"), ("apps", "auto"), ("media", "2x1"), ("hidden-tray", "auto"), ("volume", "1x1"), ("battery", "1x1"), ("clock", "1x1")],
     },
 ];
 
@@ -928,10 +951,16 @@ impl Recipe {
         s.auto_hide_dock = self.auto_hide;
     }
 
-    /// Its layout with fresh instance ids.
+    /// Its layout with fresh instance ids; a desktop (no battery) gets no power tile.
     pub fn items(&self) -> Vec<Item> {
         let stamp = chrono::Utc::now().timestamp_millis();
-        self.layout.iter().enumerate().map(|(i, (w, span))| Item { instance: format!("{w}-{stamp:x}{i:x}"), widget: (*w).into(), span: picker::span_of(span) }).collect()
+        let battery = lucent_core::win32::power::has_battery();
+        self.layout
+            .iter()
+            .filter(|(w, _)| *w != "battery" || battery)
+            .enumerate()
+            .map(|(i, (w, span))| Item { instance: format!("{w}-{stamp:x}{i:x}"), widget: (*w).into(), span: picker::span_of(span) })
+            .collect()
     }
 }
 
@@ -958,6 +987,14 @@ fn calendar_status(c: &Ctx) -> String {
 fn build() -> Table {
     use Label::{Clock, Key as K, Native, Raw};
     let mut b = B { t: Table { rows: Vec::new(), secs: Vec::new() }, tab: Tab::General };
+    let dock_height = Ctl::Slider {
+        get: Settings::dock_content_height,
+        set: set_dock_height_from_dial,
+        min: MIN_BAR_HEIGHT,
+        max: MAX_BAR_HEIGHT,
+        step: 1.0,
+        fmt: px,
+    };
     macro_rules! toggle {
         ($($f:ident).+) => {
             Ctl::Toggle(|s| s.$($f).+, |s, v| s.$($f).+ = v)
@@ -992,7 +1029,23 @@ fn build() -> Table {
     b.row(
         K("settings.visibility"),
         Some("settings.autoHideDockHint"),
-        seg(&["always", "auto"], |s| (if s.auto_hide_dock { "auto" } else { "always" }).into(), |s, v| s.auto_hide_dock = v == "auto", |l, v| tr(l, if v == "auto" { "settings.autoHideShort" } else { "settings.alwaysVisible" }).into()),
+        seg(
+            &["always", "auto"],
+            |s| {
+                // Desktop-only has its own toggle below. Leave Always visible available to click.
+                if s.auto_hide_dock { "auto" } else if s.desktop_only { "desktop" } else { "always" }.into()
+            },
+            |s, v| {
+                // An auto-hiding bar keeps no band of the screen: picking it gives the reserve up, and the other way round.
+                s.auto_hide_dock = v == "auto";
+                if s.auto_hide_dock {
+                    s.window_overlap = "float".into();
+                } else {
+                    s.desktop_only = false;
+                }
+            },
+            |l, v| tr(l, if v == "auto" { "settings.autoHideShort" } else { "settings.alwaysVisible" }).into(),
+        ),
     );
     b.row(K("settings.visibleOnDesktop"), Some("settings.visibleOnDesktopHint"), toggle!(dock_visible_on_desktop)).show = |s| s.auto_hide_dock;
     b.row(
@@ -1012,7 +1065,12 @@ fn build() -> Table {
     b.row(
         K("settings.windowOverlap"),
         Some("settings.windowOverlapHint"),
-        seg(&["float", "reserve"], |s| s.window_overlap.clone(), |s, v| s.window_overlap = v.into(), |l, v| tr(l, if v == "reserve" { "settings.overlapReserve" } else { "settings.overlapFloat" }).into()),
+        seg(&["float", "reserve"], |s| s.window_overlap.clone(), |s, v| {
+            s.window_overlap = v.into();
+            if v == "reserve" {
+                s.auto_hide_dock = false;
+            }
+        }, |l, v| tr(l, if v == "reserve" { "settings.overlapReserve" } else { "settings.overlapFloat" }).into()),
     );
     b.row(
         K("settings.barStyle"),
@@ -1141,7 +1199,17 @@ fn build() -> Table {
     .show = glass_theme;
     b.sec(K("settings.shapeColor"), None);
     b.row(K("settings.dockRadius"), Some("settings.dockRadiusHint"), Ctl::Slider { get: |s| s.dock_radius, set: |s, v| s.dock_radius = v, min: 8.0, max: 34.0, step: 1.0, fmt: px });
-    b.row(K("settings.dockHeight"), None, seg(&["xs", "compact", "medium", "large"], |s| s.size.clone(), |s, v| s.size = v.into(), |l, v| dk(l, &format!("size.{v}"), v)));
+    b.row(
+        K("settings.size"),
+        None,
+        seg(
+            DOCK_SIZE_PRESETS,
+            |s| s.size.split_once('/').map_or(s.size.as_str(), |(size, _)| size).into(),
+            set_dock_size_preset,
+            |l, v| dk(l, &format!("size.{v}"), v),
+        ),
+    );
+    b.row(K("settings.dockHeight"), None, dock_height);
     b.row(
         K("settings.accent"),
         None,
@@ -1188,6 +1256,9 @@ fn build() -> Table {
     b.sec(K("settings.dock"), None);
     b.row(K("settings.lockWidgets"), Some("settings.lockWidgetsHint"), toggle!(lock_widgets));
     b.row(K("settings.lockBarSize"), Some("settings.lockBarSizeHint"), toggle!(lock_bar_size));
+    b.row(K("settings.iconMagnify"), Some("settings.iconMagnifyHint"), toggle!(icon_magnify));
+    b.row(K("settings.dimMinimized"), Some("settings.dimMinimizedHint"), toggle!(dim_minimized));
+    b.row(K("settings.minimizedOpacity"), None, Ctl::Slider { get: |s| s.minimized_opacity, set: |s, v| s.minimized_opacity = v, min: 0.2, max: 1.0, step: 0.04, fmt: pct }).show = |s| s.dim_minimized;
     b.row(K("settings.appsScope"), Some("settings.appsScopeHint"), seg(&["all", "monitor"], |s| s.apps_scope.clone(), |s, v| s.apps_scope = v.into(), |l, v| dk(l, &format!("settings.appsScope.{v}"), v)));
     b.row(
         K("settings.appsMax"),
@@ -1376,6 +1447,18 @@ fn build() -> Table {
 
     // ------------------------------------------------ Advanced
     b.tab = Tab::Advanced;
+    b.sec(K("settings.gpu"), Some("settings.gpuHint"));
+    b.row(
+        K("settings.gpuMode"),
+        None,
+        seg(
+            &["auto", "integrated", "discrete"],
+            |s| s.gpu_preference.clone(),
+            |s, v| s.gpu_preference = v.into(),
+            |l, v| tr(l, match v { "integrated" => "settings.gpuIntegrated", "discrete" => "settings.gpuDiscrete", _ => "settings.gpuAuto" }).into(),
+        ),
+    );
+    b.row(K("settings.gpuActive"), None, Ctl::Info(|_| crate::diag::gpu_line(), None));
     b.sec(K("settings.setupGuide"), Some("settings.setupGuideHint"));
     b.row(Label::None, None, Ctl::Actions(&[(K("settings.replaySetup"), Cmd::Wizard)]));
     b.sec(K("settings.testing"), None);
@@ -3019,6 +3102,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn choosing_always_visible_clears_desktop_only_without_changing_fullscreen() {
+        let row = table().rows.iter().find(|r| matches!(r.label, Label::Key("settings.visibility"))).unwrap();
+        let Ctl::Seg { get, set, .. } = row.ctl else { panic!("visibility selector missing") };
+        for hide_on_fullscreen in [false, true] {
+            for auto_hide_dock in [false, true] {
+                let mut s = Settings { desktop_only: true, auto_hide_dock, hide_on_fullscreen, ..Settings::default() };
+                assert_ne!(get(&s), "always");
+                set(&mut s, "always");
+                assert_eq!(get(&s), "always");
+                assert!(!s.auto_hide_dock && !s.desktop_only);
+                assert_eq!(s.hide_on_fullscreen, hide_on_fullscreen);
+            }
+        }
+    }
+
+    #[test]
     fn old_themes_have_their_own_colour_and_start_button() {
         for &id in THEMES.iter().filter(|id| id.starts_with("old-")) {
             let (old, new) = (theme::theme(id, "#0A84FF"), theme::theme(id.trim_start_matches("old-"), "#0A84FF"));
@@ -3185,13 +3284,40 @@ mod tests {
     }
 
     #[test]
+    fn glass_size_presets_and_dial_share_the_dock_height() {
+        let rows = &table().rows;
+        let preset_row = rows.iter().position(|row| row.tab == Tab::Appearance && matches!(row.label, Label::Key("settings.size"))).unwrap();
+        let Ctl::Seg { values, get: selected, set: select, .. } = rows[preset_row].ctl else { panic!("expected size presets") };
+        let Ctl::Slider { get: height, set: drag, min, max, step, .. } = rows[preset_row + 1].ctl else { panic!("expected size dial below presets") };
+        assert_eq!((min, max, step), (30.0, 96.0, 1.0));
+
+        let mut settings = Settings { size: "61/12".into(), ..Settings::default() };
+        assert_eq!(height(&settings), 61.0);
+        for (&preset, px) in values.iter().zip([34.0, 40.0, 48.0, 58.0]) {
+            select(&mut settings, preset);
+            assert_eq!(height(&settings), px);
+            assert_eq!(selected(&settings), preset);
+            assert_eq!(settings.dock_extra_height(), 12.0);
+
+            drag(&mut settings, px + step);
+            assert_eq!(height(&settings), px + step);
+            assert!(!values.contains(&selected(&settings).as_str()));
+            drag(&mut settings, px);
+            assert_eq!(selected(&settings), preset);
+            assert_eq!(settings.dock_extra_height(), 12.0);
+        }
+    }
+
+    #[test]
     fn recipes_use_known_widgets_and_sizes() {
         for r in &RECIPES {
             let items = r.items();
-            assert_eq!(items.len(), r.layout.len());
-            for (it, (w, span)) in items.iter().zip(r.layout) {
-                let d = picker::CATALOG.iter().find(|d| d.id == *w).unwrap_or_else(|| panic!("{w}"));
-                assert!(d.sizes.contains(span), "{w} {span}");
+            // A desktop has no battery: that tile never makes it out of the recipe.
+            let layout: Vec<(&str, &str)> = r.layout.iter().copied().filter(|(w, _)| *w != "battery" || lucent_core::win32::power::has_battery()).collect();
+            assert_eq!(items.len(), layout.len());
+            for (it, (w, span)) in items.iter().zip(layout) {
+                let d = picker::CATALOG.iter().find(|d| d.id == w).unwrap_or_else(|| panic!("{w}"));
+                assert!(d.sizes.contains(&span), "{w} {span}");
                 assert!(it.instance.starts_with(w));
             }
             let mut s = Settings::default();

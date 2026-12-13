@@ -62,6 +62,10 @@ The UI follows the **WinGlass** fork's look. Upstream restyles of these areas ar
   that menu we take only the Start button shapes and « lock widgets ».
 - « Desktop only » visibility is gone: WinGlass's « Stay visible on the desktop » replaces it.
 - An always-visible bar does not follow the cursor to another screen (only with auto-hide).
+- The bar's visibility rules (auto-hide, fullscreen, game mode, desktop, which screen) are the fork's: `watch.rs` is
+  kept as ours on upstream merges. Upstream 3.0.13–3.0.16 changes there are not taken (see « Not taken »). Taken,
+  since they live in core and fix Windows-side bugs: a live wallpaper (Wallpaper Engine, Lively) is never a fullscreen
+  app; reserve space survives the taskbar coming back; desktop icons kept when the taskbar comes back.
 - No « a different bar on each screen » (`bars_per_screen`): the row is gone and the setting is forced off on load,
   since one dock follows the cursor (PR #27).
 
@@ -73,6 +77,8 @@ The UI follows the **WinGlass** fork's look. Upstream restyles of these areas ar
   percentage alone** (PR #24). Razer / standard-HID mice read (fed31d2). Upstream's ring design (3.0.4) is not taken;
   its data is: Xbox pads, known charges first, « ~70% » for rough levels.
 - Fork-only widgets: Steam friends (with avatars), Tapo LED strip.
+- Upstream's « icons grow on hover », « dim minimized apps » and their opacity (3.0.11) sit in Widgets › Dock, not in the
+  glass page; the size presets + pixel height dial replace the old « Dock height » presets under « Shape and colour ».
 
 ## Search
 - WinGlass palette: `#` clipboard texts, `>` command (Ctrl+Shift+Enter elevated), `timer` / `remind`, `/` files
@@ -114,3 +120,13 @@ Decided 2026-12-12 while merging 3.0.2–3.0.8:
 - Moving the bar to another edge from its right-click menu.
 - The device-battery rings.
 - Unhinted text.
+
+Decided 2026-12-13 while merging 3.0.11–3.0.16 (the user keeps the fork's bar behaviour):
+- « Also hide over maximized windows » (`hide_on_maximized`): setting, row and watcher rule removed.
+- Game mode letting a still cursor at the edge bring the bar back over a windowed game (2c31690, watch.rs).
+- The reveal zone following the window's vertical span on left / right docks (c8924a8, watch.rs).
+- Docks placed again after a resolution change: monitor work areas watched, a dock moved by Windows put back
+  (7b0d3bf, watch.rs / main.rs / overlay.rs). Our `keep_on_screen` covers a dock left off screen.
+- The Start pin action pills rework (« Start actions wrap ») and boxed Start option cards: our glass context menu and
+  boxless, scrolling options stay. The glass lens switches stay flat. The floating player keeps our frosted pill
+  and transport ink (upstream's cover backdrop / lyric band and `media_ink` not taken).

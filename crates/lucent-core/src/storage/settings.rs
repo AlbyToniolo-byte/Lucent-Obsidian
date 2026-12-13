@@ -170,6 +170,8 @@ impl Default for PrayerConfig {
 
 /// Default « Clair ↔ Givré » level: clear enough for the desktop to read through the glass.
 pub const DEFAULT_FROST_LEVEL: f64 = 0.2;
+/// Opacity of the dock icon of an app whose windows are all minimized, on the Settings slider's 4 % grid.
+pub const DEFAULT_MINIMIZED_OPACITY: f64 = 0.72;
 /// The dock's distance from its screen edge until the user moves it (`window_manager::EDGE_MARGIN`).
 pub const DEFAULT_DOCK_OFFSET: f64 = 10.0;
 pub const MAX_DOCK_OFFSET: f64 = 48.0;
@@ -180,7 +182,7 @@ pub const MAX_DRAG_OFFSET: f64 = 4000.0;
 pub const MAX_CUSTOM_CSS: usize = 32 * 1024;
 
 /// Current settings document revision.
-pub const SCHEMA: u32 = 10;
+pub const SCHEMA: u32 = 11;
 /// Start button width in tiles: 4 in Lucent, five times that here (edge drag or the slider).
 pub const MAX_START_WIDTH: f64 = 20.0;
 /// The bar height a drag of its end may reach (CSS px).
@@ -204,6 +206,9 @@ pub struct Settings {
     /// « Seulement sur le bureau » (Lucent 2.1.5 key): the dock shows only while the desktop (or Lucent itself) is in
     /// front, hidden over every app window; the docked edge still reveals it. Off by default.
     pub desktop_only: bool,
+    /// Which GPU the docks render on: "auto" (the one scanning out each monitor) | "integrated" (force the iGPU) |
+    /// "discrete" (force the discrete card). Anything else loads as "auto".
+    pub gpu_preference: String,
     /// A fullscreen app or a game hides only the bar of its own screen, for as long as it covers it.
     pub keep_other_screens: bool,
     /// Widgets on the bar cannot be dragged, resized, pulled off or removed.
@@ -240,7 +245,7 @@ pub struct Settings {
     /// value (fresh install or an older settings document) starts on when the PC is low-end.
     pub eco_mode: bool,
     pub accent: String,
-    /// UI language: "fr" (default) | "en" | "es" | "de" | "pt" | "it" | "ru" | "tr" | "ar" | "ja" | "ko" | "zh" | "nl" | "fa".
+    /// UI language: "fr" (default) | "en" | "es" | "de" | "pt" | "it" | "ru" | "tr" | "ar" | "ja" | "ko" | "zh" | "nl" | "fa" | "pl".
     pub language: String,
     /// « Clair ↔ Givré »: 0.0 ultra-clear optical glass .. 1.0 deep matte frost (0.2 default).
     pub glass_frost_level: f64,
@@ -269,6 +274,12 @@ pub struct Settings {
     pub show_lyrics: bool,
     /// « Effet de bulle »: the capsule swells under the cursor (shader droplet + icon room).
     pub glass_bulge: bool,
+    /// App icons grow and make room under the cursor (macOS magnification). Off: they stay put, the bubble remains.
+    pub icon_magnify: bool,
+    /// An app whose windows are all minimized has its dock icon faded to `minimized_opacity`.
+    pub dim_minimized: bool,
+    /// 0.2..=1.0, clamped on load.
+    pub minimized_opacity: f64,
     /// « Visible dans les captures »: liquid glass refracts a still snapshot of the desktop so the dock
     /// can drop WDA_EXCLUDEFROMCAPTURE and show up in screenshots / streams.
     pub capture_visible: bool,
@@ -372,6 +383,7 @@ impl Default for Settings {
             taskbar_mode: "completely_hidden".into(),
             hide_on_fullscreen: true,
             desktop_only: false,
+            gpu_preference: "auto".into(),
             keep_other_screens: false,
             lock_widgets: false,
             lock_bar_size: false,
@@ -404,8 +416,12 @@ impl Default for Settings {
             music_ambiance: false,
             show_lyrics: false,
             glass_bulge: true,
+            icon_magnify: true,
+            dim_minimized: true,
+            minimized_opacity: DEFAULT_MINIMIZED_OPACITY,
             capture_visible: false,
-            disabled_modules: Vec::new(),
+            // « Réseau » (live network speed) is off on a fresh install: the bar is not a speedometer.
+            disabled_modules: vec!["network".into()],
             apps_scope: "all".into(),
             app_order: Vec::new(),
             apps_max: 0,
@@ -539,9 +555,17 @@ impl Settings {
             // from Lucent 2.x included. A choice made after that is kept.
             settings.taskbar_mode = "completely_hidden".into();
         }
+        if stored < 11 {
+            // Revision 11: a desktop PC (no battery at all) never shows the « plugged in » power tile. It stays one click
+            // away in Settings › Modules. « Réseau » is off only on a fresh install: a bar that already shows it keeps it.
+            if !crate::win32::power::has_battery() && !settings.disabled_modules.iter().any(|m| m == "battery") {
+                settings.disabled_modules.push("battery".into());
+            }
+        }
         settings.glass_frost_level = if settings.glass_frost_level.is_finite() { settings.glass_frost_level.clamp(0.0, 1.0) } else { DEFAULT_FROST_LEVEL };
         settings.dock_radius = if settings.dock_radius.is_finite() { settings.dock_radius.clamp(8.0, 34.0) } else { 22.0 };
         settings.glass_refraction = if settings.glass_refraction.is_finite() { settings.glass_refraction.clamp(0.5, 2.0) } else { 1.0 };
+        settings.minimized_opacity = if settings.minimized_opacity.is_finite() { settings.minimized_opacity.clamp(0.2, 1.0) } else { DEFAULT_MINIMIZED_OPACITY };
         settings.cap_custom_css();
         settings.dock_offset = if settings.dock_offset.is_finite() { settings.dock_offset.clamp(0.0, MAX_DRAG_OFFSET) } else { DEFAULT_DOCK_OFFSET };
         if !matches!(settings.time_format.as_str(), "12h" | "24h") {
@@ -549,6 +573,9 @@ impl Settings {
         }
         if !matches!(settings.date_format.as_str(), "dmy" | "mdy" | "ymd") {
             settings.date_format = "auto".into();
+        }
+        if !matches!(settings.gpu_preference.as_str(), "integrated" | "discrete") {
+            settings.gpu_preference = "auto".into();
         }
         if !matches!(settings.auto_hide_style.as_str(), "fade" | "scale") {
             settings.auto_hide_style = "slide".into();
@@ -631,22 +658,52 @@ impl Settings {
 
     /// Dock bar height in logical pixels for the size preset.
     pub fn dock_height(&self) -> f64 {
+        self.dock_content_height() + self.dock_extra_height()
+    }
+
+    pub fn dock_content_height(&self) -> f64 {
         // « 62/14 »: a scale dragged by its ends (62) plus room added by its top rim (14), CSS px.
-        let (scale, extra) = self.size.split_once('/').unwrap_or((self.size.as_str(), "0"));
-        let extra = extra.parse::<f64>().unwrap_or(0.0).clamp(0.0, MAX_BAR_EXTRA);
-        extra + match scale {
-            n if n.parse::<f64>().is_ok() => n.parse::<f64>().unwrap_or(48.0).clamp(MIN_BAR_HEIGHT, MAX_BAR_HEIGHT),
+        let (scale, _) = self.size.split_once('/').unwrap_or((self.size.as_str(), "0"));
+        match scale {
             "xs" => 34.0,
             "compact" => 40.0,
             "large" => 58.0,
-            _ => 48.0,
+            n => n.parse::<f64>().ok().filter(|v| !v.is_nan()).unwrap_or(48.0).clamp(MIN_BAR_HEIGHT, MAX_BAR_HEIGHT),
         }
+    }
+
+    pub fn dock_extra_height(&self) -> f64 {
+        self.size
+            .split_once('/')
+            .and_then(|(_, extra)| extra.parse::<f64>().ok())
+            .filter(|v| !v.is_nan())
+            .unwrap_or(0.0)
+            .clamp(0.0, MAX_BAR_EXTRA)
+    }
+
+    pub fn set_dock_content_height(&mut self, height: f64) {
+        let height = height.clamp(MIN_BAR_HEIGHT, MAX_BAR_HEIGHT);
+        if height.is_nan() || height == self.dock_content_height() {
+            return;
+        }
+        let scale = height.to_string();
+        let extra = self.dock_extra_height();
+        self.size = if extra > 0.0 { format!("{scale}/{extra}") } else { scale };
+    }
+
+    pub fn set_dock_extra_height(&mut self, extra: f64) {
+        let extra = extra.clamp(0.0, MAX_BAR_EXTRA);
+        if extra.is_nan() || extra == self.dock_extra_height() {
+            return;
+        }
+        let (scale, _) = self.size.split_once('/').unwrap_or((self.size.as_str(), "0"));
+        self.size = if extra > 0.0 { format!("{scale}/{extra}") } else { scale.to_owned() };
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{DEFAULT_FROST_LEVEL, MAX_CUSTOM_CSS, Settings};
+    use super::{DEFAULT_FROST_LEVEL, DEFAULT_MINIMIZED_OPACITY, MAX_CUSTOM_CSS, Settings};
 
     #[test]
     fn the_start_button_picture_is_only_ever_one_of_our_media_files() {
@@ -693,6 +750,20 @@ mod tests {
         assert_eq!(s.time_format, "24h");
         let (s, _) = Settings::parse(r#"{"schema":8,"timeFormat":"25h"}"#);
         assert_eq!((s.time_format.as_str(), d.time_format.as_str()), ("auto", "auto"));
+    }
+
+    #[test]
+    fn minimized_apps_fade_by_default_and_the_opacity_is_clamped() {
+        let d = Settings::default();
+        assert_eq!((d.dim_minimized, d.minimized_opacity), (true, DEFAULT_MINIMIZED_OPACITY));
+        let (s, _) = Settings::parse(r#"{"schema":8}"#);
+        assert_eq!((s.dim_minimized, s.minimized_opacity), (true, DEFAULT_MINIMIZED_OPACITY), "a file without the keys keeps the fade");
+        let (s, _) = Settings::parse(r#"{"schema":8,"dimMinimized":false,"minimizedOpacity":0.4}"#);
+        assert_eq!((s.dim_minimized, s.minimized_opacity), (false, 0.4));
+        assert_eq!(Settings::parse(r#"{"schema":8,"minimizedOpacity":0}"#).0.minimized_opacity, 0.2);
+        assert_eq!(Settings::parse(r#"{"schema":8,"minimizedOpacity":5}"#).0.minimized_opacity, 1.0);
+        // The Settings slider snaps to multiples of 0.04: the default is one of them, so it can be picked again.
+        assert_eq!((DEFAULT_MINIMIZED_OPACITY / 0.04).round() * 0.04, DEFAULT_MINIMIZED_OPACITY);
     }
 
     #[test]
@@ -794,7 +865,7 @@ mod tests {
         let (s, _) = Settings::parse(r#"{"schema":5,"glassFrostLevel":0.45}"#);
         assert_eq!(s.glass_frost_level, 0.45);
         // A current document keeps its level (clamped) and theme.
-        let (s, changed) = Settings::parse(r#"{"schema":10,"theme":"rose","glassFrostLevel":3.0}"#);
+        let (s, changed) = Settings::parse(r#"{"schema":11,"theme":"rose","glassFrostLevel":3.0}"#);
         assert!(!changed);
         assert_eq!((s.theme.as_str(), s.glass_frost_level), ("rose", 1.0));
         // The removed Frost White theme loads as Frost.
@@ -820,5 +891,26 @@ mod tests {
         assert!(!s.desktop_only && s.auto_hide_dock && s.dock_visible_on_desktop);
         let (s, _) = Settings::parse(r#"{"schema":8,"autoHideDock":false}"#);
         assert!(!s.auto_hide_dock && !s.dock_visible_on_desktop);
+    }
+
+    #[test]
+    fn revision_eleven_hides_a_desktops_power_tile() {
+        // A schema-10 document (what every install before this build has) gains both modules off, once.
+        let (s, changed) = Settings::parse(r#"{"schema":10,"disabledModules":[]}"#);
+        assert!(changed);
+        assert!(!s.disabled_modules.iter().any(|m| m == "network"), "{:?}", s.disabled_modules);
+        assert_eq!(s.disabled_modules.iter().any(|m| m == "battery"), !crate::win32::power::has_battery());
+        // A document already at revision 11 keeps exactly what the user turned on or off.
+        let (s, _) = Settings::parse(r#"{"schema":11,"disabledModules":["bluetooth"]}"#);
+        assert_eq!(s.disabled_modules, vec!["bluetooth".to_string()]);
+        assert_eq!(Settings::default().disabled_modules, vec!["network".to_string()]);
+    }
+
+    #[test]
+    fn the_gpu_preference_is_one_of_three_values() {
+        assert_eq!(Settings::default().gpu_preference, "auto");
+        assert_eq!(Settings::parse(r#"{"schema":11,"gpuPreference":"integrated"}"#).0.gpu_preference, "integrated");
+        assert_eq!(Settings::parse(r#"{"schema":11,"gpuPreference":"discrete"}"#).0.gpu_preference, "discrete");
+        assert_eq!(Settings::parse(r#"{"schema":11,"gpuPreference":"bogus"}"#).0.gpu_preference, "auto");
     }
 }

@@ -42,7 +42,7 @@ pub(crate) use lucent_core::win32::meter::{exe_key, same_app};
 fn source_name(aumid: &str) -> String {
     // The players people use most, by name (Deezer's AUMID ends in « Music », browsers in their exe).
     let low = aumid.to_ascii_lowercase();
-    for (needle, name) in [("liner", "Liner"), ("spotify", "Spotify"), ("deezer", "Deezer"), ("zunemusic", "Media Player"), ("msedge", "Edge"), ("chrome", "Chrome"), ("firefox", "Firefox"), ("opera", "Opera"), ("brave", "Brave")] {
+    for (needle, name) in [("liner", "Liner"), ("spotifast", "Spotifast"), ("spotify", "Spotify"), ("deezer", "Deezer"), ("zunemusic", "Media Player"), ("msedge", "Edge"), ("chrome", "Chrome"), ("firefox", "Firefox"), ("opera", "Opera"), ("brave", "Brave")] {
         if low.contains(needle) {
             return name.into();
         }
@@ -186,8 +186,9 @@ impl Media {
         let small = ui.cx.size.small;
         let w = ui.measure(&label, small, 600) + 14.0;
         let b = [r[0] + (r[2] - w) / 2.0, r[1] + 3.0, w, small + 8.0];
-        ui.quad(Quad::new(b[0], b[1], b[2], b[3], [0.0, 0.0, 0.0, 0.72]).radius(b[3] / 2.0));
-        ui.label_ltr(&label, small, 600, b[0], b[2], b[1] + b[3] / 2.0, Align::Center, [1.0; 4]);
+        let theme = ui.cx.theme;
+        ui.quad(Quad::new(b[0], b[1], b[2], b[3], theme.menu).radius(b[3] / 2.0).border(1.0, theme.border));
+        ui.label_ltr(&label, small, 600, b[0], b[2], b[1] + b[3] / 2.0, Align::Center, theme.text);
     }
 
     /// Prev / play / next, left to right whatever the language, the group at the reading end. True: one was hit.
@@ -203,20 +204,20 @@ impl Media {
         let mut x = x0;
         if full {
             let can = flag(m, "canPrevious");
-            if ui.icon_button([x, cy - small_b / 2.0, small_b, small_b], glyph::PREV, 12.0, if can { ui.media_ink() } else { faint }, None) && can {
+            if ui.icon_button([x, cy - small_b / 2.0, small_b, small_b], glyph::PREV, 12.0, if can { ui.media_ink(ink) } else { faint }, None) && can {
                 ui.act(Act::Media(MediaCommand::Previous));
                 hit = true;
             }
             x += small_b + gap;
         }
-        if ui.icon_button([x, cy - play_b / 2.0, play_b, play_b], if playing { glyph::PAUSE } else { glyph::PLAY }, 14.0, ui.media_ink(), None) {
+        if ui.icon_button([x, cy - play_b / 2.0, play_b, play_b], if playing { glyph::PAUSE } else { glyph::PLAY }, 14.0, ui.media_ink(ink), None) {
             ui.act(Act::Media(MediaCommand::TogglePlayPause));
             hit = true;
         }
         x += play_b + gap;
         if full {
             let can = flag(m, "canNext");
-            if ui.icon_button([x, cy - small_b / 2.0, small_b, small_b], glyph::NEXT, 12.0, if can { ui.media_ink() } else { faint }, None) && can {
+            if ui.icon_button([x, cy - small_b / 2.0, small_b, small_b], glyph::NEXT, 12.0, if can { ui.media_ink(ink) } else { faint }, None) && can {
                 ui.act(Act::Media(MediaCommand::Next));
                 hit = true;
             }
@@ -229,7 +230,7 @@ impl DockWidget for Media {
     fn expanded(&mut self, ui: &mut Ui, r: [f32; 4]) -> bool {
         let cx = ui.cx;
         let m = cx.data.get("media:state");
-        let (white, muted) = ([1.0; 4], [1.0, 1.0, 1.0, 0.62]);
+        let (text_c, muted) = (cx.theme.text, cx.theme.muted);
         // No card of its own: the window behind it (island backdrop, pinned glass) is the background.
         let card_click = ui.clicked(r);
         let pad = 14.0;
@@ -239,7 +240,7 @@ impl DockWidget for Media {
         ui.quad(Quad::new(art[0], art[1], side, side, cx.theme.card_hover).radius(12.0));
         // The floating player's own key: the one its small card already loaded.
         if thumb.is_empty() || !ui.picture(&crate::island::cover_key(thumb), thumb, art, true, 12.0) {
-            ui.music_note(art, white);
+            ui.music_note(art, text_c);
         }
         let tx = pad + side + 12.0;
         let tw = r[2] - tx - pad;
@@ -251,7 +252,7 @@ impl DockWidget for Media {
             "" => source_name(text(m, "sourceApp")),
             a => a.to_string(),
         };
-        ui.label(title, 15.0, 700, ui.at(r, tx, tw), tw, art[1] + 20.0, Align::Start, white);
+        ui.label(title, 15.0, 700, ui.at(r, tx, tw), tw, art[1] + 20.0, Align::Start, text_c);
         ui.label(&second, 12.0, 400, ui.at(r, tx, tw), tw, art[1] + 40.0, Align::Start, muted);
         // Seek bar with both times, then the transport centred under it.
         let sy = art[1] + side + 14.0;
@@ -265,7 +266,7 @@ impl DockWidget for Media {
         }
         let ty = r[1] + r[3] - 26.0;
         let mid = r[0] + r[2] / 2.0;
-        let ink = ui.media_ink();
+        let ink = ui.media_ink(text_c);
         let playing = text(m, "status") == "Playing";
         let mut hit = false;
         if ui.icon_button([mid - 66.0, ty - 16.0, 32.0, 32.0], glyph::PREV, 15.0, ink, None) {
@@ -340,7 +341,7 @@ impl DockWidget for Media {
         // The corner button only shows under the pointer: always there, it was clicked by mistake.
         let hit = self.transport(ui, r, m, full, on_cover) | ui.hovered(corner);
         if ui.hovered(r) {
-            open_source(ui, corner, m, ui.media_ink());
+            open_source(ui, corner, m, ui.media_ink(ink));
         }
         let lift = if seek { 3.0 } else { 0.0 };
         let x = if on_cover { 12.0 } else { art_side + 12.0 };
@@ -361,8 +362,8 @@ impl DockWidget for Media {
             let key = lyrics_key(text(m, "artist"), text(m, "title"));
             if key != self.asked {
                 self.asked = key.clone();
-                let dur = (num(m, "durationMs").unwrap_or(0.0) / 1000.0).round() as i64;
-                ui.act(Act::Lyrics(text(m, "artist").into(), text(m, "title").into(), text(m, "album").into(), dur));
+                let dur_ms = num(m, "durationMs").unwrap_or(0.0).round() as i64;
+                ui.act(Act::Lyrics(text(m, "artist").into(), text(m, "title").into(), text(m, "album").into(), dur_ms, text(m, "sourceApp").into()));
             }
             let ly = cx.data.get("lyrics");
             if ly.get("key").and_then(Value::as_str) == Some(key.as_str()) {
@@ -465,14 +466,15 @@ impl DockWidget for Media {
         let cyt = y + 22.0;
         let mid = r[0] + r[2] / 2.0;
         let faint = with_alpha(text_c, 0.3);
+        let ink = ui.media_ink(text_c);
         let (cp, cn) = (flag(m, "canPrevious"), flag(m, "canNext"));
-        if ui.icon_button([mid - 22.0 - 16.0 - 36.0, cyt - 18.0, 36.0, 36.0], glyph::PREV, 16.0, if cp { ui.media_ink() } else { faint }, None) && cp {
+        if ui.icon_button([mid - 22.0 - 16.0 - 36.0, cyt - 18.0, 36.0, 36.0], glyph::PREV, 16.0, if cp { ink } else { faint }, None) && cp {
             ui.act(Act::Media(MediaCommand::Previous));
         }
-        if ui.icon_button([mid - 22.0, cyt - 22.0, 44.0, 44.0], if playing { glyph::PAUSE } else { glyph::PLAY }, 20.0, ui.media_ink(), None) {
+        if ui.icon_button([mid - 22.0, cyt - 22.0, 44.0, 44.0], if playing { glyph::PAUSE } else { glyph::PLAY }, 20.0, ink, None) {
             ui.act(Act::Media(MediaCommand::TogglePlayPause));
         }
-        if ui.icon_button([mid + 22.0 + 16.0, cyt - 18.0, 36.0, 36.0], glyph::NEXT, 16.0, if cn { ui.media_ink() } else { faint }, None) && cn {
+        if ui.icon_button([mid + 22.0 + 16.0, cyt - 18.0, 36.0, 36.0], glyph::NEXT, 16.0, if cn { ink } else { faint }, None) && cn {
             ui.act(Act::Media(MediaCommand::Next));
         }
         y += 44.0;
@@ -723,6 +725,7 @@ mod tests {
         assert_eq!(exe_key("SpotifyAB.SpotifyMusic_zpdnekdrzrea0!Spotify"), "spotify");
         assert_eq!(exe_key(r"C:\Apps\MSEdge.exe"), "msedge");
         assert_eq!(source_name("Spotify.exe"), "Spotify");
+        assert_eq!(source_name("spotifast.exe"), "Spotifast");
         assert_eq!(source_name("Microsoft.ZuneMusic_8wekyb3d8bbwe!Microsoft.ZuneMusic"), "Media Player");
         assert_eq!(source_name("Deezer.62021768415AF_q7m17pa7q8kj0!Deezer.Music"), "Deezer");
         assert_eq!(source_name("Vlc.exe"), "Vlc");

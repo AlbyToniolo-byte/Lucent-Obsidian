@@ -87,6 +87,7 @@ pub enum Key {
 pub enum Command {
     Launch(String),
     NewWindow(String),
+    RunAsAdmin(String),
     /// Taskbar semantics on this window: focus, minimize when focused, restore when minimized.
     Activate(i64),
     /// From a preview card: bring that window to the front (restoring it).
@@ -374,6 +375,8 @@ pub struct Dock {
     hint: Option<(String, [f32; 4], std::time::Instant)>,
     press: Option<Press>,
     drag: Option<Drag>,
+    /// Gap in the app strip for an incoming Explorer drop.
+    pin_slot: Option<usize>,
     /// An app list that arrived mid-drag, applied on drop.
     pending: Option<Vec<AppEntry>>,
     /// The press that closed a menu: its release does nothing else.
@@ -432,6 +435,8 @@ pub struct Dock {
     pub placed: f32,
     /// A second command an action asked for (Â« Ã‰pingler au dock et au menu DÃ©marrer Â»).
     pub pending_cmd: Option<Command>,
+    /// Widget side effects chosen in the dock's own menu (hidden icons, Start power): sent with the next frame.
+    pending_acts: Vec<Act>,
 }
 
 fn approach(v: &mut f32, target: f32, k: f32, eps: f32) -> bool {
@@ -565,6 +570,7 @@ impl Dock {
             label_app: None,
             press: None,
             drag: None,
+            pin_slot: None,
             pending: None,
             swallow: false,
             slide: 0.0,
@@ -595,6 +601,7 @@ impl Dock {
             start_list: None,
             placed: 0.0,
             pending_cmd: None,
+            pending_acts: Vec::new(),
             fold: None,
             scroll: [0.0; 2],
             views: [None, None],
@@ -854,6 +861,11 @@ impl Dock {
     }
 
     /// The capsule as drawn now.
+    /// Auto-hide progress, 0 = at rest, 1 = fully away (the perf log and the tests read it).
+    pub fn slide_amount(&self) -> f32 {
+        self.slide
+    }
+
     pub fn pill(&self) -> [f32; 4] {
         self.pill_of(self.pill_w)
     }
@@ -880,7 +892,7 @@ impl Dock {
 
     /// Something open keeps an auto-hiding dock on screen: a menu, a preview card, a press or a drag.
     pub fn holds(&self) -> bool {
-        self.menu.is_some() || self.preview.is_some() || self.widgets.flyout.is_some() || self.holds_pointer()
+        self.menu.is_some() || self.preview.is_some() || self.widgets.flyout.is_some() || self.pin_slot.is_some() || self.holds_pointer()
     }
 
     /// Auto-hide: slide out (true) or back in.
@@ -913,6 +925,72 @@ impl Dock {
     /// Every listed window with its app's icon rect (`icon_rect`).
     pub fn window_icons(&self) -> Vec<(i64, [f32; 4])> {
         self.apps.iter().filter_map(|a| Some((a, self.icon_rect(&a.id)?))).flat_map(|(a, r)| a.windows.iter().map(move |w| (w.hwnd, r))).collect()
+    }
+
+    pub fn on_shelf(&self, p: (f32, f32)) -> bool {
+        let p = self.unfold(p);
+        let w = &self.widgets;
+        let open = w.open_index().filter(|&i| w.items[i].widget == "shelf").and(w.flyout_rect());
+        open.is_some_and(|r| inside(r, p)) || w.items.iter().zip(&w.tiles).any(|(it, r)| it.widget == "shelf" && inside(*r, p))
+    }
+
+    // Use resting positions so opening the gap cannot change its own hit test.
+    fn pin_center(&self, slot: &layout::Placed) -> Option<f32> {
+        if self.side() {
+            let r = self.to_window(self.rect_of(&self.key(slot.node), slot.w))?;
+            Some(r[1] + r[3] / 2.0)
+        } else {
+            let pill = self.pill();
+            Some(pill[0] + (pill[2] - self.layout.width) / 2.0 + slot.x + slot.w / 2.0)
+        }
+    }
+
+    pub fn pin_destination(&self, p: (f32, f32)) -> Option<usize> {
+        if !in_capsule(self.screen_pill(), self.radius(), p) || self.on_shelf(p) {
+            return None;
+        }
+        // A bar without the apps widget has nowhere to show pins.
+        self.layout.get(Node::Separator)?;
+        let at = if self.side() { p.1 } else { p.0 };
+        let index = self.layout.items.iter().filter(|s| matches!(s.node, Node::App(_)))
+            .filter_map(|s| self.pin_center(s))
+            .filter(|&c| if self.rtl() { c > at } else { c < at }).count();
+        let max = self.settings.apps_max as usize;
+        Some(if max > 0 { index.min(max - 1) } else { index })
+    }
+
+    pub fn preview_pin(&mut self, slot: Option<usize>) -> bool {
+        if self.pin_slot == slot {
+            return false;
+        }
+        self.pin_slot = slot;
+        if slot.is_some() {
+            self.close_preview();
+        }
+        true
+    }
+
+    /// Draw in screen coordinates after folding a side bar into its column.
+    fn pin_marker(&self) -> Option<[f32; 4]> {
+        let slot = self.pin_slot?;
+        let [x, y, w, h] = self.screen_pill();
+        let len = self.size.icon * 0.85;
+        let after = slot >= self.apps.len();
+        let mut at = if self.apps.is_empty() {
+            if self.side() { y + h / 2.0 } else { self.pin_center(&self.layout.get(Node::Empty)?)? }
+        } else {
+            let node = self.layout.get(Node::App(slot.min(self.apps.len() - 1)))?;
+            let step = if self.side() { self.tile() + self.size.gap.max(4.0) } else { node.w + layout::SLOT_GAP };
+            self.pin_center(&node)? + if after != self.rtl() { step / 2.0 } else { -step / 2.0 }
+        };
+        if self.side() {
+            Some([x + (w - len) / 2.0, at - 1.5, len, 3.0])
+        } else {
+            if let Some((left, width)) = self.strip_window(0) {
+                at = at.clamp(left + 2.0, left + width - 2.0);
+            }
+            Some([at - 1.5, y + (h - len) / 2.0, 3.0, len])
+        }
     }
 
     /// The app window a drag held over `p` brings forward: the icon's last active window.
@@ -1280,7 +1358,9 @@ impl Dock {
 
     /// The theme the tiles take over the cover backdrop (the floating widgets too); None = no backdrop playing.
     pub fn music_theme(&self) -> Option<Theme> {
-        self.backdrop_thumb()?;
+        if !self.has_music_backdrop() {
+            return None;
+        }
         let mut t = self.theme.clone();
         {
             let t = &mut t;
@@ -1369,10 +1449,13 @@ impl Dock {
     }
 
     /// The playing cover, when Â« Ambiance Musique Â» paints it behind a solid / matte theme's capsule.
+    pub fn has_music_backdrop(&self) -> bool {
+        self.ambient.is_some() && !matches!(self.theme.id.as_str(), "liquid-glass" | "matte-glass" | "transparent")
+    }
+
     pub fn backdrop_thumb(&self) -> Option<String> {
-        let solid = !matches!(self.theme.id.as_str(), "liquid-glass" | "matte-glass" | "transparent");
-        let thumb = self.widgets.data.get("media:state").get("thumbnail").and_then(serde_json::Value::as_str).unwrap_or_default().to_string();
-        (solid && self.ambient.is_some() && !thumb.is_empty()).then_some(thumb)
+        let thumb = widgets::data::text(self.widgets.data.get("media:state"), "thumbnail");
+        (self.has_music_backdrop() && !thumb.is_empty()).then(|| thumb.to_string())
     }
 
     fn frame_inner(&mut self, dt: f32, m: &mut dyn Measure, s: f32) -> Frame {
@@ -1445,6 +1528,11 @@ impl Dock {
                     target += if after != rtl { -aw } else { aw };
                 }
             }
+            if let (Some(slot), Node::App(i)) = (self.pin_slot, p.node) {
+                if !self.side() && !crate::motion::reduced() {
+                    target += if (i < slot) != rtl { -4.0 } else { 4.0 };
+                }
+            }
             if let (Some(d), Some((from, to)), Node::App(i)) = (&self.drag, drag_to, p.node) {
                 if i == from {
                     target = d.x - d.grab;
@@ -1483,8 +1571,12 @@ impl Dock {
         let bulge = if self.settings.glass_bulge { magnify::GLASS_BULGE } else { 0.0 };
         let cap = magnify::max_icon_scale(self.size.height / 2.0, self.size.icon / 2.0, 0.0, self.size.height, bulge, magnify::MAG_LIFT);
         let km = 1.0 - (-dt * magnify::SPRING).exp();
-        let calm = self.drag.is_none() && self.wdrag.is_none() && self.menu.is_none();
-        let st = self.mag.step(km, &strip, cx, over && calm && !crate::motion::reduced() && !self.side(), cap);
+        let calm = self.drag.is_none() && self.pin_slot.is_none() && self.wdrag.is_none() && self.menu.is_none();
+        let mut st = self.mag.step(km, &strip, cx, over && calm && !crate::motion::reduced() && !self.side(), cap);
+        if !self.settings.icon_magnify {
+            // « Icons grow on hover » off: the icons stay put, the name label and the droplet still follow the cursor.
+            st.slots.fill(SlotMotion { shift: 0.0, scale: 1.0, lift: 0.0 });
+        }
         moving |= st.moving;
         self.motion = st.slots;
         self.best = st.best;
@@ -1495,7 +1587,7 @@ impl Dock {
 
         // Window preview card: after `DELAY` on an app icon with windows, at once when moving from one card's icon to
         // another; closed once the pointer leaves the icon, the bridge and the card.
-        let hovered = if over && self.drag.is_none() { self.key_at(self.cursor) } else { None };
+        let hovered = if over && self.drag.is_none() && self.pin_slot.is_none() { self.key_at(self.cursor) } else { None };
         let mut wake = None;
         let quiet = calm && self.press.is_none() && self.slide_target == 0.0;
         let on_app = match &hovered {
@@ -1662,6 +1754,14 @@ impl Dock {
                 self.place_menu(Target::StartApp { target, name }, menu::start_app_entries(self.lang, pinned, games, local), at, m, s);
             }
         }
+        // A widget asked for the glass menu (a hidden icon's right click, Start's power button): opened at the cursor.
+        if let Some(req) = acts.iter().position(|a| matches!(a, Act::TrayMenu(..) | Act::PowerMenu)).map(|i| acts.remove(i)) {
+            self.open_popup(req, m, s);
+            // One more frame: its icons load on this one.
+            moving = true;
+        }
+        acts.retain(|a| !matches!(a, Act::TrayMenu(..) | Act::PowerMenu));
+        acts.append(&mut self.pending_acts);
         moving |= wmoving;
         if let Some(w) = wwake {
             wake = Some(wake.map_or(w, |o: f32| o.min(w)));
@@ -1705,6 +1805,9 @@ impl Dock {
             let screen = [0.0, 0.0, self.screen.0 * s, self.screen.1 * s];
             f.apply(&mut quads, &mut texts, s, vwin, screen);
             f.apply(&mut p.quads, &mut p.texts, s, vwin, screen);
+        }
+        if let Some([x, y, w, h]) = self.pin_marker() {
+            p.quad(Quad::new(x, y, w, h, self.theme.accent).radius(1.5));
         }
         let over = (quads.len(), texts.len());
         quads.append(&mut p.quads);
@@ -1851,7 +1954,7 @@ impl Dock {
                 }
             }
             let all_min = !app.windows.is_empty() && app.windows.iter().all(|w| w.is_minimized);
-            let icon = Quad::new(icx - size / 2.0, icy - size / 2.0, size, size, [0.0; 4]).opacity(a * if all_min { 0.72 } else { 1.0 });
+            let icon = Quad::new(icx - size / 2.0, icy - size / 2.0, size, size, [0.0; 4]).opacity(a * if all_min && self.settings.dim_minimized { self.settings.minimized_opacity as f32 } else { 1.0 });
             let layers = self.icons.peek(&app.icon_key);
             quads.push(match layers {
                 Some(layer) => icon.icon(layer),
@@ -1893,7 +1996,7 @@ impl Dock {
             p.quad(Quad::new(bx, by, w, h, RED).radius(h / 2.0).border(1.5, [0.0, 0.0, 0.0, 0.25]).opacity(a));
             p.text(m, &label, fs, 700, false, bx + (w - tw) / 2.0, by + h / 2.0, false, [1.0, 1.0, 1.0, a]);
         }
-        if let Some(node) = self.layout.get(Node::Empty) {
+        if let Some(node) = self.layout.get(Node::Empty).filter(|_| self.pin_slot.is_none()) {
             let r = self.rect_of(&Key::Empty, node.w);
             p.text(m, i18n::dock(self.lang, Str::NoApps), self.size.font, 400, false, r[0] + 8.0, pill_cy, false, t.muted);
         }
@@ -2577,6 +2680,15 @@ impl Dock {
                     }
                     return None;
                 }
+                // Restart / Shut down: the row asks first (« Restart now? »), the menu stays open.
+                if matches!(action, Action::Restart | Action::Shutdown) {
+                    let label = Self::confirm_label(self.lang, action);
+                    if let Some(m) = self.menu.as_mut() {
+                        m.entries[row].action = if action == Action::Restart { Action::RestartConfirm } else { Action::ShutdownConfirm };
+                        m.entries[row].label = label;
+                    }
+                    return None;
+                }
                 self.menu = None;
                 return self.act(target, action);
             }
@@ -2702,6 +2814,47 @@ impl Dock {
         // The focused window (minimizes), else the first one still on screen, else the first (restores).
         let w = app.windows.iter().find(|w| w.is_active).or_else(|| app.windows.iter().find(|w| !w.is_minimized)).unwrap_or(&app.windows[0]);
         Some(Command::Activate(w.hwnd))
+    }
+
+    /// The glass menu for a widget's own popup (`Act::TrayMenu`, `Act::PowerMenu`), at the cursor, over its flyout.
+    fn open_popup(&mut self, req: Act, m: &mut dyn Measure, s: f32) {
+        let ui = |key: &'static str| i18n::ui(self.lang, key);
+        let e = |action: Action, label: &'static str, sep: bool| menu::Entry { action, label, icon: ' ', enabled: true, separator_before: sep };
+        let (target, entries, extra) = match req {
+            Act::TrayMenu(id, pin, pinned, has_menu) => {
+                let mut v = vec![if pinned { e(Action::Unpin, ui("tray.unpin"), false) } else { e(Action::Pin, ui("tray.pin"), false) }];
+                if has_menu {
+                    v.push(e(Action::AppMenu, ui("tray.appMenu"), true));
+                }
+                v.push(e(Action::Open, ui("tray.open"), !has_menu));
+                v.push(e(Action::Settings, ui("tray.settings"), false));
+                v.push(e(Action::Quit, ui("tray.quit"), true));
+                (Target::Tray { id, pin }, v, Vec::new())
+            }
+            Act::PowerMenu => {
+                let v = vec![
+                    e(Action::Lock, ui("sysmenu.lock"), false),
+                    e(Action::Sleep, ui("sysmenu.sleep"), false),
+                    e(Action::Restart, ui("sysmenu.restart"), true),
+                    e(Action::Shutdown, ui("sysmenu.shutdown"), false),
+                ];
+                (Target::Power, v, vec![Self::confirm_label(self.lang, Action::Restart), Self::confirm_label(self.lang, Action::Shutdown)])
+            }
+            _ => return,
+        };
+        self.close_preview();
+        let style = TextStyle { size: MENU_FONT * s, weight: 400, icons: false };
+        let label_w = entries.iter().map(|e| e.label).chain(extra).map(|l| m.measure(l, style)[0] / s).fold(0.0, f32::max);
+        self.menu = Some(Menu::placed(target, entries, label_w, self.cursor, self.window, self.rtl(), self.top()));
+    }
+
+    /// The question a Restart / Shut down row turns into: « Restart now? » (the first sentence of the confirmation).
+    fn confirm_label(lang: Lang, action: Action) -> &'static str {
+        let full = i18n::ui(lang, if action == Action::Restart { "sysmenu.confirmRestart" } else { "sysmenu.confirmShutdown" });
+        match full.find(['?', '？', '؟']) {
+            Some(i) => menu::intern(full[..i + full[i..].chars().next().map_or(1, char::len_utf8)].to_string()),
+            None => full,
+        }
     }
 
     fn open_menu(&mut self, key: Option<Key>, at: (f32, f32), m: &mut dyn Measure, s: f32) {
@@ -2863,6 +3016,39 @@ impl Dock {
                 _ => None,
             };
         }
+        // A hidden icon's menu: run by the widgets' side effects, never the dock's own Open / Settings / Quit.
+        if let Target::Tray { id, pin } = &target {
+            use lucent_core::win32::tray_icons::Action as T;
+            let act = match action {
+                Action::Pin => Act::TrayPin(pin.clone(), true),
+                Action::Unpin => Act::TrayPin(pin.clone(), false),
+                Action::AppMenu => Act::Tray(id.clone(), T::Menu),
+                Action::Open => Act::Tray(id.clone(), T::Open),
+                Action::Settings => Act::Tray(id.clone(), T::Settings),
+                Action::Quit => Act::Tray(id.clone(), T::Quit),
+                _ => return None,
+            };
+            // The card stays open under the app's own menu (it closes with the next click elsewhere, as any menu), and
+            // after Quit (several apps can be quit in a row) or a pin change; Open / Settings are done with it.
+            if matches!(action, Action::Open | Action::Settings) {
+                self.widgets.close();
+            }
+            self.pending_acts.push(act);
+            return None;
+        }
+        if target == Target::Power {
+            use lucent_core::win32::power::PowerAction as P;
+            let a = match action {
+                Action::Lock => P::Lock,
+                Action::Sleep => P::Sleep,
+                Action::RestartConfirm => P::Restart,
+                Action::ShutdownConfirm => P::Shutdown,
+                _ => return None,
+            };
+            self.widgets.close();
+            self.pending_acts.push(Act::Power(a));
+            return None;
+        }
         if let Target::Widget(k) = &target {
             let inst = self.widgets.items.get(*k).map(|it| it.instance.clone());
             match action {
@@ -2895,7 +3081,9 @@ impl Dock {
         match (action, app) {
             (Action::Open, Some(a)) => a.launch_path.clone().map(Command::Launch),
             (Action::NewWindow, Some(a)) => a.launch_path.clone().map(Command::NewWindow),
+            (Action::RunAsAdmin, Some(a)) => a.launch_path.clone().map(Command::RunAsAdmin),
             (Action::Close, Some(a)) => Some(Command::Close(a.windows.iter().map(|w| w.hwnd).collect())),
+            (Action::EndTask, Some(a)) => (!a.windows.is_empty()).then(|| Command::Kill(a.windows.iter().map(|w| w.hwnd).collect())),
             (Action::Pin, Some(a)) => a.launch_path.clone().map(|target| Command::Pin { target, name: a.name.clone(), icon_key: a.icon_key.clone() }),
             (Action::Unpin, Some(a)) => a.pinned_path.clone().map(Command::Unpin),
             (Action::UninstallConfirm, Some(a)) => a.launch_path.clone().map(|t| Command::Uninstall(t, a.name.clone())),
@@ -3087,6 +3275,28 @@ mod tests {
     }
 
     #[test]
+    fn a_sideways_drag_lets_go_when_the_widget_is_pulled_off_the_bar() {
+        let mut d = dock(Lang::En);
+        // The default layout is all auto-width; make the first tile a widget that can stand alone.
+        d.widgets.items[0].span = Span::One;
+        d.frame(1.0 / 60.0, &mut Fixed, 1.0);
+        let k = 0;
+        let p = d.target_pill();
+        let at = (p[0] + p[2] / 2.0, p[1] + p[3] / 2.0);
+        d.press = Some(Press { key: Some(Key::Widget(k)), at, button: Button::Left });
+        // Along the bar first, then up and out: the pull takes over from the sideways drag.
+        d.pointer_move((at.0 + 40.0, at.1));
+        assert!(d.wdrag.is_some(), "the sideways drag starts");
+        d.pointer_move((at.0 + 40.0, at.1 - 100.0));
+        assert!(d.pull.is_some(), "dragging up pulls the widget off");
+        d.pointer_move((at.0 + 40.0, at.1 - 400.0));
+        assert!(d.pull.as_ref().is_some_and(|pl| pl.out), "past the rim it leaves the bar");
+        assert!(d.tear_off().is_some(), "the widget floats");
+        assert!(d.wdrag.is_none(), "the sideways drag went with it, it cannot keep the next widget");
+        assert!(!d.holds_pointer(), "nothing holds the bar open");
+    }
+
+    #[test]
     fn the_stone_covers_the_button_without_stretching() {
         for aspect in [1.0, 2.5, 20.0, 30.0] {
             let [u0, v0, u1, v1] = stone_uv(aspect);
@@ -3101,6 +3311,23 @@ mod tests {
         for id in ["beige", "obsidian", "cobalt", "purple", "teal", "frost", "rose", "orange", "cerulean", "black", "liquid-glass"] {
             let m = crate::ui::icons::load_media(widgets::brand::stone_image(id).unwrap(), 128).unwrap();
             assert!((m.w as f32 / m.h as f32 - STONE_ASPECT).abs() < 0.01, "{id}");
+        }
+    }
+
+    #[test]
+    fn weather_follows_the_dock_palette_when_switching_themes() {
+        let mut d = dock(Lang::En);
+        d.set_layout(vec![Item { instance: "weather".into(), widget: "weather".into(), span: Span::Two }]);
+        d.widgets.data.apply("provider:update", serde_json::json!({
+            "id": "weather", "status": "ok", "data": {"current": 23, "city": "Oslo", "isDay": true}
+        }));
+        for theme in ["frost", "obsidian", "liquid-glass"] {
+            d.apply_settings(Settings { theme: theme.into(), ..d.settings.clone() }, Lang::En);
+            let frame = d.frame(1.0, &mut Fixed, 1.0);
+            for (label, color) in [("23°", d.theme.text), ("Oslo", d.theme.muted)] {
+                let t = frame.texts.iter().find(|t| t.text.contains(label)).expect("weather label");
+                assert_eq!(&t.color[..3], &color[..3], "{theme} {label}");
+            }
         }
     }
 
@@ -3186,9 +3413,9 @@ mod tests {
         let mut d = dock(Lang::En);
         assert_eq!({ let p = centre(&d, "c"); click(&mut d, Button::Right, p) }, None);
         let menu = d.menu.clone().expect("open");
-        assert_eq!(menu.entries.iter().map(|e| e.action).collect::<Vec<_>>(), [Action::NewWindow, Action::Close, Action::Unpin, Action::PinStart, Action::AppIcon, Action::Uninstall]);
+        assert_eq!(menu.entries.iter().map(|e| e.action).collect::<Vec<_>>(), [Action::NewWindow, Action::RunAsAdmin, Action::Close, Action::EndTask, Action::Unpin, Action::PinStart, Action::AppIcon, Action::Uninstall]);
         // The Lucent menu keeps its own pins (as WinGlass): a dock pin is not in it until pinned there.
-        let row = menu.rows[1];
+        let row = menu.rows[2];
         assert_eq!(click(&mut d, Button::Left, (row[0] + 10.0, row[1] + 10.0)), Some(Command::Close(vec![8, 9])));
         assert!(d.menu.is_none());
         // Start button menu: its picture, then the dock entries (Â« Add Widgetsâ€¦ Â», Â« Restore and quit Â»).
@@ -3207,6 +3434,48 @@ mod tests {
         assert!(d.menu.is_none());
         { let p = centre(&d, "a"); click(&mut d, Button::Right, p) };
         assert!(d.dismiss() && d.menu.is_none());
+    }
+
+    #[test]
+    fn explorer_pin_marker_tracks_the_gap_on_every_edge() {
+        for lang in [Lang::En, Lang::Ar] {
+            for position in ["bottom", "top", "left", "right"] {
+                let mut d = dock(lang);
+                d.apply_settings(Settings { position: position.into(), ..d.settings.clone() }, lang);
+                d.set_window(if d.side() { SIDE_ACROSS } else { 1920.0 }, 960.0);
+                d.frame(1.0, &mut Fixed, 1.0);
+                let a = d.icon_rect("a").unwrap();
+                let b = d.icon_rect("b").unwrap();
+                let gap = ((a[0] + b[0] + a[2]) / 2.0, (a[1] + b[1] + a[3]) / 2.0);
+                assert_eq!(d.pin_destination(gap), Some(1), "{position} {lang:?}");
+                assert!(d.preview_pin(Some(1)));
+                d.frame(1.0, &mut Fixed, 1.0);
+                let [x, y, w, h] = d.pin_marker().unwrap();
+                assert!((x + w / 2.0 - gap.0).abs() < 1.0 && (y + h / 2.0 - gap.1).abs() < 1.0, "{position} {lang:?}");
+                assert_eq!(d.pin_destination(gap), Some(1));
+                assert_eq!(d.pin_destination((0.0, 0.0)), None);
+                assert!(d.preview_pin(None));
+                assert!(d.pin_marker().is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn explorer_pin_works_on_an_empty_strip_and_leaves_the_shelf_alone() {
+        let mut d = dock(Lang::En);
+        d.set_apps(vec![]);
+        let item = |widget: &str| Item { instance: widget.into(), widget: widget.into(), span: Span::One };
+        d.set_layout(vec![item("apps"), item("shelf")]);
+        d.frame(1.0, &mut Fixed, 1.0);
+        let center = |[x, y, w, h]: [f32; 4]| (x + w / 2.0, y + h / 2.0);
+        let p = center(d.rect_of(&Key::Empty, d.layout.get(Node::Empty).unwrap().w));
+        assert_eq!(d.pin_destination(p), Some(0));
+        let shelf = center(d.widgets.tiles[0]);
+        assert!(d.on_shelf(shelf));
+        assert_eq!(d.pin_destination(shelf), None);
+        d.set_layout(vec![item("clock")]);
+        d.frame(1.0, &mut Fixed, 1.0);
+        assert_eq!(d.pin_destination(center(d.pill())), None);
     }
 
     #[test]

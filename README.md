@@ -16,7 +16,8 @@ A glass bar that replaces the Windows 10 and 11 taskbar (x64). It is the next ve
 
 - **Music on the bar.** The bar takes the colours of the cover and moves with the sound. Pull the player off the bar to place it anywhere, stretch it, and show the synced lyrics.
 - **Volume by scrolling.** Turn the wheel over an app's icon or over the music to change that app's volume only.
-- **File Shelf.** Drop files on the bar to keep them one click away.
+- **Pin by dragging.** Drag shortcuts (`.lnk` or `.url`), programs (`.exe`) or folders from the desktop or Explorer onto the bar. Release at the insertion marker to pin them. Keep the originals in place so the pins can open them.
+- **File Shelf.** Drop files directly on the shelf to keep them one click away.
 - **Games.** The bar hides in front of a game and gives its memory back while you play.
 - **Your look.** Thirteen themes in glass, stone and plain colours, your own picture or GIF as the Start button or as an app's icon, a bar on any edge and on every screen.
 - Pinned and open apps, search, calendar, weather, prayer times, system stats, clipboard history and the other widgets of Lucent.
@@ -73,6 +74,12 @@ An unsigned installer is sometimes flagged by one or two antivirus heuristics. T
 | `AddClipboardFormatListener` | Clipboard history. Copies from password managers are ignored. |
 
 The app never reads or writes another program's memory and injects no code.
+
+## Contributors
+
+Code in Lucent Obsidian came from these people, through pull requests:
+
+[levox00](https://github.com/levox00) · [Torfiy](https://github.com/Torfiy) · [74benet](https://github.com/74benet) · [xzcrpw](https://github.com/xzcrpw) · [Rutra09](https://github.com/Rutra09) · [gomeslxy](https://github.com/gomeslxy) · [QJChen-CN](https://github.com/QJChen-CN)
 
 ## Thanks
 

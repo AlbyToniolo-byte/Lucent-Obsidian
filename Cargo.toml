@@ -3,11 +3,11 @@ resolver = "3"
 members = ["crates/lucent-core", "crates/lucent-render", "crates/lucent-app"]
 
 [workspace.package]
-version = "3.0.15"
+version = "3.0.16"
 edition = "2024"
 license = "MIT"
 authors = ["Ayoub-Yone"]
-repository = "https://github.com/AlbyToniolo-byte/lucent-obsidian"
+repository = "https://github.com/Ayoub-Yone/Lucent-Obsidian"
 
 [workspace.dependencies]
 # One feature list for the whole backend, identical to src-tauri/Cargo.toml (same windows-rs build for both apps).

@@ -250,7 +250,6 @@ enum Custom {
     Update,
     Diagnostics,
     Launcher,
-    /// « All bars · Screen 1 · Screen 2 »: which bar Appearance edits.
     /// The theme list as small bars (true: the old colours).
     Themes(bool),
     /// The window animation styles, each a small desktop whose window plays its motion when picked.

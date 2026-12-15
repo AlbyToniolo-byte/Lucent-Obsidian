@@ -6,6 +6,7 @@ Ogni sezione `## <versione>` è mostrata nell'app (Impostazioni › Info) al pri
 - Da upstream 3.0.17: widget Antigravity (quote di 5 ore e settimanali dalla CLI agy) e pulsanti « Accedi con… » per Claude, ChatGPT, Gemini e Antigravity.
 - Notch dinamico: un widget lasciato in alto al centro dello schermo resta appeso lì (anche il lettore musicale).
 - Widget sul desktop; la barra di avanzamento della musica si trascina tenendo premuto.
+- Le impostazioni del vecchio Lucent 2.x non possono più sostituire quelle di Obsidian all'avvio.
 
 ## 3.0.17
 - Il widget ChatGPT richiede a Codex il rinnovo dell'accesso quando il token scade.

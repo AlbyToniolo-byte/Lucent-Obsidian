@@ -4204,6 +4204,8 @@ fn main() {
     };
     apps_enum::load_pins(&db);
     let mut settings = Settings::load(&db);
+    // Where the settings came from, in exit.log: a start with the wrong ones can then be traced (2026-12-15).
+    lucent_core::win32::exit_log(&format!("lucent-obsidian: settings from {} (theme {})", lucent_core::storage::db::data_dir().display(), settings.theme));
     if let Some(theme) = &options.theme {
         settings.theme = theme.clone();
     }

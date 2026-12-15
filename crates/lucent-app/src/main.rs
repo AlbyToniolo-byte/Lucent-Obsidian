@@ -1073,24 +1073,14 @@ struct App {
     ambiance: ambiance::Ambiance,
     /// Keep the outgoing colors briefly while the media session publishes the next cover.
     ambient_cover_due: Option<Instant>,
-    /// Each screen's own bar look (`bars_per_screen`), by monitor name (`kv.screen_settings`).
-    screen_settings: std::collections::BTreeMap<String, Settings>,
     /// The PC woke from sleep: the bars are made again then, once the screens are back.
     rebuild_at: Option<Instant>,
     /// A copy that takes over was started (GPU device lost).
     restarting: bool,
     /// « Visible dans les captures » turns itself off then (`CAPTURE_VISIBLE_FOR` after it was turned on or Lucent started).
     capture_off_at: Option<Instant>,
-    /// The bar Settings › Appearance edits: 0 = all bars, n = the bar on screen n.
-    settings_target: usize,
-    /// The bar whose widget layout edits land on (0 = the shared layout, n = the bar on screen n's own).
-    edit_bar: usize,
-    /// The bar the open widget picker edits.
-    picker_bar: usize,
 }
 
-/// The settings that make a bar's look: what a screen's own bar may change (`bars_per_screen`). Position, size of the
-/// window, auto-hide and everything app-wide stay shared.
 /// Lucent's own Start pins: `kv.start_pins`, else the list WinGlass kept inside its settings (`startPins`, copied over
 /// with `%APPDATA%\lucent`), saved to `kv.start_pins` so the next settings save (which drops that field) cannot lose it.
 fn load_start_pins(db: &Db) -> Option<Vec<serde_json::Value>> {
@@ -1118,55 +1108,6 @@ fn winglass_start_pins(settings: &str) -> Option<Vec<serde_json::Value>> {
     )
 }
 
-fn copy_look(to: &mut Settings, from: &Settings) {
-    to.theme = from.theme.clone();
-    to.accent = from.accent.clone();
-    to.glass_tint = from.glass_tint.clone();
-    to.glass_frost_level = from.glass_frost_level;
-    to.clear_mode = from.clear_mode;
-    to.sound_wave = from.sound_wave;
-    to.music_bulge = from.music_bulge;
-    to.glass_bulge = from.glass_bulge;
-    to.icon_magnify = from.icon_magnify;
-    to.dim_minimized = from.dim_minimized;
-    to.minimized_opacity = from.minimized_opacity;
-    to.bar_outline = from.bar_outline;
-    to.dock_radius = from.dock_radius;
-    to.glass_refraction = from.glass_refraction;
-    to.start_button_width = from.start_button_width;
-    to.start_button_round = from.start_button_round;
-    to.start_slot = from.start_slot;
-    to.apps_max = from.apps_max;
-    to.apps_scope = from.apps_scope.clone();
-    to.position = from.position.clone();
-    to.size = from.size.clone();
-    to.dock_offset = from.dock_offset;
-}
-
-/// « All bars »: a screen's own look takes the settings that just changed and keeps its other ones.
-fn follow_look(own: &mut Settings, old: &Settings, new: &Settings) {
-    use serde_json::{Value, to_value};
-    let (Ok(Value::Object(mut mine)), Ok(Value::Object(old)), Ok(Value::Object(new))) = (to_value(&*own), to_value(old), to_value(new)) else { return };
-    mine.extend(new.into_iter().filter(|(k, v)| old.get(k) != Some(v)));
-    if let Ok(s) = serde_json::from_value(Value::Object(mine)) {
-        *own = s;
-    }
-}
-
-/// « All bars »: a screen's own widgets take what was just added, removed or resized and keep their own order.
-fn follow_layout(own: &mut Vec<widgets::Item>, old: &[widgets::Item], new: &[widgets::Item]) {
-    let find = |l: &[widgets::Item], id: &str| l.iter().find(|it| it.instance == id).cloned();
-    own.retain(|o| find(old, &o.instance).is_none() || find(new, &o.instance).is_some());
-    for it in new.iter().filter(|it| find(old, &it.instance).as_ref() != Some(*it)) {
-        match own.iter_mut().find(|o| o.instance == it.instance) {
-            Some(o) => *o = it.clone(),
-            None if find(old, &it.instance).is_none() => own.push(it.clone()),
-            None => {}
-        }
-    }
-}
-
-/// A bar's body: the shared one, unless its own look asks for a flat one (live glass needs the shared capture).
 /// Settings › Avancé › « GPU » -> the processor every dock asks for.
 fn gpu_choice(s: &Settings) -> lucent_render::GpuChoice {
     match s.gpu_preference.as_str() {
@@ -1176,8 +1117,8 @@ fn gpu_choice(s: &Settings) -> lucent_render::GpuChoice {
     }
 }
 
-fn own_body(shared: Body, own: &Settings) -> Body {
-    match dock::body_of(own, shared == Body::Live) {
+fn bar_body(shared: Body, settings: &Settings) -> Body {
+    match dock::body_of(settings, shared == Body::Live) {
         Body::Live => shared,
         b => b,
     }
@@ -1278,10 +1219,9 @@ impl App {
             self.set_start_list(snap.start_list);
         }
         if snap.layout != self.layout {
-            self.edit_bar = 0;
             self.apply_layout(&snap.layout);
         }
-        self.apply_for(event_loop, 0, snap.settings);
+        self.apply_settings(event_loop, snap.settings, true);
         self.undoing = false;
     }
 
@@ -1439,93 +1379,9 @@ impl App {
         self.bars.iter().position(|b| b.window.id() == id)
     }
 
-    /// Settings changed for bar `n` (0 = all bars): that screen keeps its own look, everything else is the app's.
-    fn apply_for(&mut self, event_loop: &ActiveEventLoop, n: usize, s: Settings) {
-        let s = match n {
-            0 => {
-                self.all_looks_follow(&s);
-                s
-            }
-            n => {
-                if let Some(name) = self.bars.get(n - 1).and_then(|b| b.monitor.name()) {
-                    self.screen_settings.insert(name, s.clone());
-                    self.save_screen_settings();
-                }
-                let mut g = s;
-                copy_look(&mut g, &self.settings);
-                g
-            }
-        };
-        self.apply_settings(event_loop, s, true);
-    }
-
-    fn save_screen_settings(&self) {
-        if let Ok(j) = serde_json::to_string(&self.screen_settings) {
-            let _ = self.host.db().kv_set("screen_settings", &j);
-        }
-    }
-
-    /// Before `new` replaces the shared settings: the screens with their own look take what changes.
-    fn all_looks_follow(&mut self, new: &Settings) {
-        if !self.settings.bars_per_screen || self.screen_settings.is_empty() {
-            return;
-        }
-        for own in self.screen_settings.values_mut() {
-            follow_look(own, &self.settings, new);
-        }
-        self.save_screen_settings();
-    }
-
-    /// The settings of the bar on `monitor`: the app's, with that screen's own look when bars differ per screen.
-    fn settings_for(&self, monitor: &MonitorHandle) -> Settings {
-        let mut s = self.settings.clone();
-        if s.bars_per_screen {
-            if let Some(own) = monitor.name().and_then(|n| self.screen_settings.get(&n)) {
-                copy_look(&mut s, own);
-            }
-        }
-        s
-    }
-
-    /// Where the bar on `monitor` keeps its own widget layout (`bars_per_screen` only).
-    fn layout_key(&self, monitor: &MonitorHandle) -> Option<String> {
-        self.settings.bars_per_screen.then(|| monitor.name()).flatten().map(|n| format!("layout:{n}"))
-    }
-
-    /// The stored layout (modules turned off included) of the bar on `monitor`: its own, else the shared one.
-    fn stored_layout_of(&self, monitor: &MonitorHandle) -> Vec<widgets::Item> {
-        let db = self.host.db();
-        let own = self.layout_key(monitor).and_then(|k| db.kv_get(&k));
-        widgets::layout(own.or_else(|| db.kv_get("layout")).as_deref(), &[])
-    }
-
-    /// The shown layout of the bar on `monitor`.
-    fn layout_of(&self, monitor: &MonitorHandle) -> Vec<widgets::Item> {
-        match self.layout_key(monitor).and_then(|k| self.host.db().kv_get(&k)) {
-            Some(j) => widgets::layout(Some(&j), &self.settings.disabled_modules),
-            None => self.layout.clone(),
-        }
-    }
-
-    /// The layout edits apply to right now (`edit_bar`).
-    /// The stored layout (modules turned off included) of the bar being edited.
-    fn edit_stored_layout(&self) -> Vec<widgets::Item> {
-        match self.edit_bar.checked_sub(1).and_then(|n| self.bars.get(n)) {
-            Some(b) => self.stored_layout_of(&b.monitor),
-            None => widgets::layout(self.host.db().kv_get("layout").as_deref(), &[]),
-        }
-    }
-
-    fn edit_layout(&self) -> Vec<widgets::Item> {
-        match self.edit_bar.checked_sub(1).and_then(|n| self.bars.get(n)) {
-            Some(b) => self.layout_of(&b.monitor),
-            None => self.layout.clone(),
-        }
-    }
-
     fn create_bar(&mut self, event_loop: &ActiveEventLoop, monitor: MonitorHandle, index: usize) -> Result<Bar, String> {
         let (base, full) = self.base(&monitor).ok_or("GetMonitorInfo failed")?;
-        let mut dock = Dock::new(self.settings_for(&monitor), self.lang);
+        let mut dock = Dock::new(self.settings.clone(), self.lang);
         dock.media = self.media.clone();
         dock.set_start_list(self.start_list.clone());
         let r = overlay::bar_rect(base, monitor.scale_factor(), dock.window_height() as f64, PAD as f64, dock.settings.edge_offset(), &dock.settings.position);
@@ -1555,7 +1411,7 @@ impl App {
         let hwnd = HWND(handle.hwnd.get() as *mut core::ffi::c_void);
         // Extra docks get live glass of their own only with « Verre liquide sur tous les écrans ».
         let shared = if index > 0 && self.body == Body::Live && (self.snapshot() || !self.settings.glass_all_monitors) { Body::Solid } else { self.body };
-        let body = own_body(shared, &dock.settings);
+        let body = bar_body(shared, &dock.settings);
         // The main dock is excluded right away (snapshot mode lets the core drop it once its still is taken); an
         // extra dock's capture thread sets its own exclusion before its first read.
         overlay::prepare(hwnd, index == 0 && body == Body::Live && !self.snapshot());
@@ -1629,7 +1485,7 @@ impl App {
             last_scene: 0,
             stone: None,
         };
-        bar.dock.set_layout(self.layout_of(&bar.monitor));
+        bar.dock.set_layout(self.layout.clone());
         if let Some(m) = &bar.dock.media {
             bar.renderer.set_media(m.w, m.h, &m.frames[self.media_due.map_or(0, |_| bar.dock.media_frame)].0);
         }
@@ -1874,7 +1730,7 @@ impl App {
         for (i, bar) in self.bars.iter_mut().enumerate() {
             // Same rule as `create_bar`: extra docks keep live glass only with their own capture.
             let shared = if i > 0 && body == Body::Live && !extras_live { Body::Solid } else { body };
-            bar.body = own_body(shared, &bar.dock.settings);
+            bar.body = bar_body(shared, &bar.dock.settings);
         }
         if body == Body::Live {
             if !self.capture_started {
@@ -1962,8 +1818,6 @@ impl App {
     }
 
     fn command(&mut self, i: usize, cmd: Option<Command>, event_loop: &ActiveEventLoop) {
-        // A bar's own widget edits stay on that bar when each screen has its own.
-        self.edit_bar = if self.settings.bars_per_screen && self.bars.len() > 1 { i + 1 } else { 0 };
         let Some(cmd) = cmd else { return };
         if matches!(cmd, Command::Pin { .. } | Command::Unpin(_) | Command::SaveOrder(_) | Command::PinStart { .. } | Command::UnpinStart(_) | Command::ResetAppIcon(_)) {
             self.remember();
@@ -1975,27 +1829,22 @@ impl App {
                 return self.quit(event_loop, concat!("main.rs:", line!()));
             }
             Command::AddWidgets => return self.open_picker(event_loop),
-            Command::Settings => {
-                // With a look per screen, a bar's Settings open on its own look.
-                if self.settings.bars_per_screen && self.bars.len() > 1 {
-                    self.settings_target = i + 1;
-                    return self.open_settings(event_loop, Some(settings::Tab::Appearance));
-                }
-                return self.open_settings(event_loop, None);
-            }
+            Command::Settings => return self.open_settings(event_loop, None),
             Command::Launch(t) if t == widgets::act::GAMES_APP => return self.open_settings(event_loop, Some(settings::Tab::Gaming)),
             Command::Undo => return self.undo(event_loop),
             Command::Apply(new) => {
                 let new = (*new.0).clone();
-                // A bar resized or moved by hand: with a bar per screen, only that one.
-                return self.apply_for(event_loop, self.edit_bar, new);
+                return self.apply_settings(event_loop, new, true);
             }
             Command::SetSpan(instance, span) => {
-                let items: Vec<widgets::Item> = self.edit_layout().iter().map(|it| if &it.instance == instance { widgets::Item { span: *span, ..it.clone() } } else { it.clone() }).collect();
+                let mut items = self.layout.clone();
+                for item in items.iter_mut().filter(|it| &it.instance == instance) {
+                    item.span = *span;
+                }
                 return self.apply_layout(&items);
             }
             Command::MoveWidget(inst, anchor, after) => {
-                let mut items = self.edit_layout();
+                let mut items = self.layout.clone();
                 let Some(from) = items.iter().position(|it| &it.instance == inst) else { return };
                 let moved = items.remove(from);
                 let Some(a) = items.iter().position(|it| &it.instance == anchor) else { return };
@@ -2008,7 +1857,7 @@ impl App {
             }
             Command::RemoveWidget(instance) => {
                 lucent_core::diagnostics::action("dock", "menu: remove widget");
-                let items: Vec<widgets::Item> = self.edit_layout().into_iter().filter(|it| &it.instance != instance).collect();
+                let items: Vec<widgets::Item> = self.layout.iter().filter(|it| &it.instance != instance).cloned().collect();
                 // The other docks lose it now; this one keeps its drop melting while the slot closes.
                 return self.apply_layout(&items);
             }
@@ -2340,8 +2189,7 @@ impl App {
         let Some(bar) = self.bars.first() else { return };
         let Some((work, _)) = overlay::areas(hmonitor(&bar.monitor)) else { return };
         // The stored layout, modules turned off included: the picker writes it back whole.
-        self.picker_bar = self.edit_bar;
-        let items = self.edit_stored_layout();
+        let items = widgets::layout(self.host.db().kv_get("layout").as_deref(), &[]);
         let (scale, exclude) = (bar.scale, self.panels_excluded());
         match picker::Picker::new(event_loop, &mut self.gpus, work, scale, items, self.lang, exclude) {
             Ok(p) => self.picker = Some(p),
@@ -2424,7 +2272,7 @@ impl App {
         let Some(bar) = self.bars.get(i) else { return };
         let r = bar.to_screen([at.0, at.1, 0.0, 0.0]);
         let pos = (r[0] as i32, r[1] as i32);
-        let items: Vec<widgets::Item> = self.edit_layout().into_iter().filter(|it| it.instance != item.instance).collect();
+        let items: Vec<widgets::Item> = self.layout.iter().filter(|it| it.instance != item.instance).cloned().collect();
         self.apply_layout(&items);
         if item.widget == "media" {
             let db = self.host.db();
@@ -2443,7 +2291,7 @@ impl App {
 
     /// A floating widget closed: it goes back to the end of the bar (its drop falls in).
     fn dock_widget_back(&mut self, item: widgets::Item) {
-        let mut items = self.edit_layout();
+        let mut items = self.layout.clone();
         if !items.iter().any(|it| it.instance == item.instance) {
             // Where it was let go: in front of the widget under the card, else at the end.
             let before = self.bars.iter().find_map(|b| b.dock.drop_before());
@@ -2657,7 +2505,6 @@ impl App {
             }
         }
         if let Some(items) = out.layout {
-            self.edit_bar = self.picker_bar;
             self.apply_layout(&items);
         }
         if out.close {
@@ -2701,23 +2548,8 @@ impl App {
                 return;
             }
         }
-        if !self.settings.bars_per_screen || self.settings_target > self.bars.len() {
-            self.settings_target = 0;
-        }
-        p.set_screens(self.bars.len(), self.settings_target);
         let Some(bar) = self.bars.first() else { return };
-        // Editing one screen's bar: its own settings are shown and changed.
-        let edited = match self.settings_target {
-            0 => self.settings.clone(),
-            n => {
-                let mut e = self.settings.clone();
-                if let Some(own) = self.bars[n - 1].monitor.name().and_then(|m| self.screen_settings.get(&m)) {
-                    copy_look(&mut e, own);
-                }
-                e
-            }
-        };
-        let style = panel::Style { settings: &edited, theme: &bar.dock.theme, size: &bar.dock.size, lang: self.lang };
+        let style = panel::Style { settings: &self.settings, theme: &bar.dock.theme, size: &bar.dock.size, lang: self.lang };
         let out = p.draw(&style, &bar.dock.widgets.data);
         // Its Lucide icons: rasterized once by the icon thread, shared through the cache.
         for key in &out.frame.icons {
@@ -2734,7 +2566,7 @@ impl App {
             self.runner.send(a);
         }
         if let Some(s) = out.changed {
-            self.apply_for(event_loop, self.settings_target, s);
+            self.apply_settings(event_loop, s, true);
         }
         for cmd in out.cmds {
             self.settings_do(event_loop, cmd);
@@ -2746,17 +2578,7 @@ impl App {
 
     fn settings_do(&mut self, event_loop: &ActiveEventLoop, cmd: settings::Do) {
         match cmd {
-            settings::Do::Target(n) => {
-                self.settings_target = n;
-                if let Some(p) = &mut self.settings_panel {
-                    p.panel.redraw();
-                }
-            }
-            settings::Do::Picker => {
-                // From Settings, the picker edits the bar picked there.
-                self.edit_bar = self.settings_target;
-                self.open_picker(event_loop)
-            }
+            settings::Do::Picker => self.open_picker(event_loop),
             settings::Do::Wizard => {
                 self.settings_panel = None;
                 self.open_wizard(event_loop);
@@ -2863,7 +2685,8 @@ impl App {
                 }
             }
         }
-        if new.disabled_modules != old.disabled_modules {
+        let modules_changed = new.disabled_modules != old.disabled_modules;
+        if modules_changed {
             self.layout = widgets::layout(self.host.db().kv_get("layout").as_deref(), &new.disabled_modules);
         }
 
@@ -2911,23 +2734,19 @@ impl App {
             let apps = new.apps_max != old.apps_max || new.app_order != old.app_order || new.apps_scope != old.apps_scope;
             let n_bars = self.bars.len();
             for i in 0..self.bars.len() {
-                let own = self.settings_for(&self.bars[i].monitor);
                 let bar = &mut self.bars[i];
-                // A screen with its own look may need another body (a matte theme over live glass).
                 let shared = if i > 0 && self.body == Body::Live && (self.options.snapshot || new.capture_visible || !new.glass_all_monitors) { Body::Solid } else { self.body };
                 let was = bar.body;
-                bar.body = own_body(shared, &own);
-                // The main bar left (or came back to) live glass on its own: its capture follows.
+                bar.body = bar_body(shared, &new);
+                // Follow whether the main bar actually renders live glass.
                 if i == 0 && was != bar.body && self.body == Body::Live && self.capture_started {
                     let extras = n_bars > 1 && !self.options.snapshot && !new.capture_visible && new.glass_all_monitors;
                     graphics::configure(Some(bar.hwnd.0 as isize), bar.body == Body::Live, self.options.snapshot || new.capture_visible, extras);
                 }
-                bar.dock.apply_settings(own, lang);
-                if new.disabled_modules != old.disabled_modules || new.bars_per_screen != old.bars_per_screen {
-                    let l = self.layout_of(&self.bars[i].monitor);
-                    self.bars[i].dock.reload_layout(l);
+                bar.dock.apply_settings(new.clone(), lang);
+                if modules_changed {
+                    bar.dock.reload_layout(self.layout.clone());
                 }
-                let bar = &mut self.bars[i];
                 let load = if apps { bar.dock.set_apps(self.apps.clone()) } else { Vec::new() };
                 let base = bar.base;
                 bar.layout(base);
@@ -2938,8 +2757,7 @@ impl App {
                     self.want_icon(i, key);
                 }
             }
-            // With a bar per screen, a screen's own edge may have moved: the watcher always hears it.
-            if new.bars_per_screen || (new.auto_hide_dock, new.hide_on_fullscreen, new.game_mode, new.desktop_only, &new.position, new.fullscreen_dwell_reveal, new.dock_visible_on_desktop) != (old.auto_hide_dock, old.hide_on_fullscreen, old.game_mode, old.desktop_only, &old.position, old.fullscreen_dwell_reveal, old.dock_visible_on_desktop) {
+            if (new.auto_hide_dock, new.hide_on_fullscreen, new.game_mode, new.desktop_only, &new.position, new.fullscreen_dwell_reveal, new.dock_visible_on_desktop) != (old.auto_hide_dock, old.hide_on_fullscreen, old.game_mode, old.desktop_only, &old.position, old.fullscreen_dwell_reveal, old.dock_visible_on_desktop) {
                 // A dock slid away while auto-hide goes off comes back now (desktop-only: the watcher decides).
                 if !new.auto_hide_dock && !new.desktop_only {
                     for bar in self.bars.iter_mut().filter(|b| b.auto_hidden) {
@@ -3054,7 +2872,7 @@ impl App {
             self.runner.send(a);
         }
         if let Some(s) = out.changed {
-            self.apply_for(event_loop, 0, s);
+            self.apply_settings(event_loop, s, true);
         }
         if let Some(items) = out.layout {
             self.apply_layout(&items);
@@ -3129,7 +2947,6 @@ impl App {
             let start = load_start_pins(db);
             apps_enum::load_pins(db);
             self.apply_settings(event_loop, new, false);
-            self.edit_bar = 0;
             self.apply_layout(&items);
             self.set_start_list(start);
             for k in profiles::NOTE_KEYS {
@@ -3146,8 +2963,7 @@ impl App {
     fn apply_layout(&mut self, items: &[widgets::Item]) {
         self.remember();
         // Widgets that join the bar drop into it (the melt in reverse).
-        let before = self.edit_layout();
-        let added: Vec<String> = items.iter().filter(|it| !before.iter().any(|o| o.instance == it.instance)).map(|it| it.instance.clone()).collect();
+        let added: Vec<String> = items.iter().filter(|it| !self.layout.iter().any(|o| o.instance == it.instance)).map(|it| it.instance.clone()).collect();
         // A module turned off in Settings that was just added (found by the gallery's search) is on again.
         let stored = widgets::layout(self.host.db().kv_get("layout").as_deref(), &[]);
         let on_again = |m: &String| items.iter().any(|it| it.widget == *m && !stored.iter().any(|o| o.instance == it.instance));
@@ -3156,30 +2972,16 @@ impl App {
             self.save_settings();
         }
         let json = widgets::layout_json(items);
-        // One screen's own layout, or the shared one.
-        let key = self.edit_bar.checked_sub(1).and_then(|n| self.bars.get(n)).and_then(|b| self.layout_key(&b.monitor)).unwrap_or_else(|| "layout".into());
-        if let Err(e) = self.host.db().kv_set(&key, &json) {
+        if let Err(e) = self.host.db().kv_set("layout", &json) {
             eprintln!("lucent-obsidian: layout: {e}");
         }
-        if key == "layout" {
-            for k in self.bars.iter().filter_map(|b| self.layout_key(&b.monitor)) {
-                let Some(j) = self.host.db().kv_get(&k) else { continue };
-                let mut own = widgets::layout(Some(&j), &[]);
-                follow_layout(&mut own, &stored, items);
-                let _ = self.host.db().kv_set(&k, &widgets::layout_json(&own));
-            }
-            self.layout = widgets::layout(Some(&json), &self.settings.disabled_modules);
-        }
+        self.layout = widgets::layout(Some(&json), &self.settings.disabled_modules);
         // An open picker follows changes made on the dock (a widget removed there), or its next add brought them back.
-        if self.picker.is_some() && self.picker_bar == self.edit_bar {
-            let stored = self.edit_stored_layout();
-            if let Some(p) = &mut self.picker {
-                p.set_items(stored);
-            }
+        if let Some(p) = &mut self.picker {
+            p.set_items(widgets::layout(self.host.db().kv_get("layout").as_deref(), &[]));
         }
-        let layouts: Vec<Vec<widgets::Item>> = self.bars.iter().map(|b| self.layout_of(&b.monitor)).collect();
-        for (bar, l) in self.bars.iter_mut().zip(layouts) {
-            bar.dock.reload_layout(l);
+        for bar in &mut self.bars {
+            bar.dock.reload_layout(self.layout.clone());
             if let [one] = added.as_slice() {
                 bar.dock.widget_added(one);
             }
@@ -3536,7 +3338,6 @@ impl ApplicationHandler<UserEvent> for App {
                     s.app_icons = w.app_icons;
                     s.game_mode = w.game_mode;
                     s.tray_pinned = w.tray_pinned;
-                    self.all_looks_follow(&s);
                     self.apply_settings(event_loop, s, false);
                 }
             }
@@ -3588,7 +3389,7 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Data(topic, v) if topic == "widget:add" => {
                 // From the search: the picker's « + », at the end of the dock in the widget's default size.
                 let Some(d) = v.as_str().and_then(picker::def) else { return };
-                let mut items = self.edit_layout();
+                let mut items = self.layout.clone();
                 let instance = format!("{}-{:x}", d.id, chrono::Utc::now().timestamp_millis());
                 let item = widgets::Item { instance, widget: d.id.into(), span: picker::span_of(picker::default_span(d)) };
                 if d.id == "apps" { items.insert(0, item) } else { items.push(item) }
@@ -4371,13 +4172,9 @@ fn main() {
         follow: None,
         proxy,
         settings,
-        screen_settings: host.db().kv_get("screen_settings").and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default(),
         rebuild_at: None,
         restarting: false,
         capture_off_at: None,
-        settings_target: 0,
-        edit_bar: 0,
-        picker_bar: 0,
         lang,
         media,
         body,
@@ -4509,26 +4306,6 @@ mod tests {
         assert!(insert_pins(pins, vec![pin("x")], &order, &apps, 0).is_none());
         let (_, order) = insert_pins(vec![], vec![pin("z")], &[], &apps, 1).unwrap();
         assert_eq!(order, ["c", "z"]);
-    }
-
-    #[test]
-    fn all_bars_changes_reach_a_screen_with_its_own_look() {
-        let old = Settings::default();
-        let mut own = Settings { theme: "black".into(), dock_offset: 7.0, ..old.clone() };
-        let new = Settings { size: "large".into(), dock_offset: 20.0, ..old.clone() };
-        assert_ne!(old.size, new.size);
-        follow_look(&mut own, &old, &new);
-        assert_eq!((own.size.as_str(), own.dock_offset), ("large", 20.0), "what changed for all bars");
-        assert_eq!(own.theme, "black", "its own theme stays");
-    }
-
-    #[test]
-    fn all_bars_widgets_reach_a_screen_with_its_own_layout() {
-        let full = widgets::layout(None, &[]);
-        let (a, b, c) = (full[0].clone(), full[1].clone(), full[2].clone());
-        let mut own = vec![b.clone(), a.clone()];
-        follow_layout(&mut own, &[a.clone(), b.clone()], &[a.clone(), c.clone()]);
-        assert_eq!(own, vec![a, c], "b removed, c added");
     }
 
     #[test]

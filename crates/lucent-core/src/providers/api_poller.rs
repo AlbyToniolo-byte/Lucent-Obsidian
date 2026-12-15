@@ -221,7 +221,20 @@ async fn fetch_chatgpt(ctx: &Ctx) -> R<Outcome> {
     if let Some(account) = account {
         req = req.header("ChatGPT-Account-Id", account);
     }
-    let v = send_json(req).await?;
+    let v = match send_json(req).await {
+        Err(err) if err.starts_with("HTTP 401") && ctx.secret("chatgpt_access_token").is_none()
+            && ctx.settings.providers.use_local_cli_credentials => {
+            accounts::refresh_codex_login().await?;
+            let auth = home_file(".codex\\auth.json").ok_or("Codex credentials unavailable")?;
+            let fresh = path(&auth, "tokens.access_token").and_then(Value::as_str).ok_or("Codex sign-in required")?;
+            let mut retry = CLIENT.get("https://chatgpt.com/backend-api/wham/usage").bearer_auth(fresh);
+            if let Some(id) = path(&auth, "tokens.account_id").and_then(Value::as_str) {
+                retry = retry.header("ChatGPT-Account-Id", id);
+            }
+            send_json(retry).await?
+        }
+        other => other?,
+    };
     let mut tiers = Vec::new();
     for key in ["primary_window", "secondary_window"] {
         let Some(w) = path(&v, &format!("rate_limit.{key}")).filter(|w| !w.is_null()) else { continue };

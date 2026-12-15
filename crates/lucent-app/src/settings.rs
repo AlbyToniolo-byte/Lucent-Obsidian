@@ -239,6 +239,8 @@ enum Cmd {
     ResetStartImage,
     /// Delete a stored secret.
     Forget(&'static str),
+    /// Open the provider's official CLI sign-in (`accounts::start_login`).
+    SignIn(&'static str),
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -814,14 +816,26 @@ fn set_clock_zone<const N: usize>(s: &mut Settings, v: &str) {
 type Account = (&'static str, &'static [(&'static str, &'static str)], Option<&'static str>);
 
 /// `AI_ACCOUNTS` / `OTHER_ACCOUNTS`: name, (secret, label) fields, note.
-const AI_ACCOUNTS: [Account; 6] = [
+const AI_ACCOUNTS: [Account; 7] = [
     ("Claude", &[("claude_session_key", "account.claude.session"), ("claude_oauth_token", "account.claude.oauth")], Some("account.claude.note")),
     ("ChatGPT", &[("chatgpt_access_token", "account.chatgpt.token"), ("chatgpt_account_id", "account.chatgpt.account")], Some("account.chatgpt.note")),
     ("Gemini", &[("gemini_oauth_token", "account.gemini.token"), ("gemini_project_id", "account.gemini.project")], None),
+    ("Antigravity", &[], Some("account.antigravity.note")),
     ("Grok (xAI)", &[("xai_management_key", "account.grok.key"), ("xai_team_id", "account.grok.team")], None),
     ("DeepSeek", &[("deepseek_api_key", "account.apiKey")], None),
     ("GLM (Z.ai)", &[("glm_api_key", "account.glm.key")], None),
 ];
+/// « Sign in with … » for the AI accounts whose official CLI can sign in (`accounts::AI_PROVIDERS`).
+fn sign_in_button(section: &str) -> Option<&'static [(Label, Cmd)]> {
+    Some(match section {
+        "Claude" => &[(Label::Key("account.signIn.claude"), Cmd::SignIn("claude"))],
+        "ChatGPT" => &[(Label::Key("account.signIn.chatgpt"), Cmd::SignIn("chatgpt"))],
+        "Gemini" => &[(Label::Key("account.signIn.gemini"), Cmd::SignIn("gemini"))],
+        "Antigravity" => &[(Label::Key("account.signIn.antigravity"), Cmd::SignIn("antigravity"))],
+        _ => return None,
+    })
+}
+
 const OTHER_ACCOUNTS: [Account; 11] = [
     ("Stripe", &[("stripe_api_key", "account.stripe.key")], None),
     ("Polar", &[("polar_access_token", "account.polar.token")], None),
@@ -1231,6 +1245,7 @@ fn build() -> Table {
     b.row(K("settings.iconMagnify"), Some("settings.iconMagnifyHint"), toggle!(icon_magnify));
     b.row(K("settings.dimMinimized"), Some("settings.dimMinimizedHint"), toggle!(dim_minimized));
     b.row(K("settings.minimizedOpacity"), None, Ctl::Slider { get: |s| s.minimized_opacity, set: |s, v| s.minimized_opacity = v, min: 0.2, max: 1.0, step: 0.04, fmt: pct }).show = |s| s.dim_minimized;
+    b.row(K("settings.dynamicNotch"), Some("settings.dynamicNotchHint"), toggle!(dynamic_notch));
     b.row(K("settings.appsScope"), Some("settings.appsScopeHint"), seg(&["all", "monitor"], |s| s.apps_scope.clone(), |s, v| s.apps_scope = v.into(), |l, v| dk(l, &format!("settings.appsScope.{v}"), v)));
     b.row(
         K("settings.appsMax"),
@@ -1336,6 +1351,9 @@ fn build() -> Table {
     b.row(K("settings.localCli"), Some("settings.localCliHint"), toggle!(providers.use_local_cli_credentials));
     for (name, fields, note) in AI_ACCOUNTS {
         b.sec(Raw(name), note);
+        if let Some(button) = sign_in_button(name) {
+            b.row(Label::None, None, Ctl::Actions(button));
+        }
         for (secret, label) in fields {
             b.row(K(label), None, Ctl::Secret(secret));
         }
@@ -2623,6 +2641,7 @@ impl State {
                 }
             }
             Cmd::Forget(name) => p.acts.push(Act::Secret(name, String::new())),
+            Cmd::SignIn(id) => p.acts.push(Act::SignIn(id)),
         }
     }
 

@@ -2,6 +2,11 @@
 
 Ogni sezione `## <versione>` è mostrata nell'app (Impostazioni › Info) al primo avvio dopo l'aggiornamento a quella versione. Una voce per riga, con il trattino.
 
+## 3.0.17
+- Da upstream 3.0.17: widget Antigravity (quote di 5 ore e settimanali dalla CLI agy) e pulsanti « Accedi con… » per Claude, ChatGPT, Gemini e Antigravity.
+- Notch dinamico: un widget lasciato in alto al centro dello schermo resta appeso lì (anche il lettore musicale).
+- Widget sul desktop; la barra di avanzamento della musica si trascina tenendo premuto.
+
 ## 3.0.16
 - Da upstream 3.0.11–3.0.16: « Esegui come amministratore » e « Termina attività » sulle app del dock, app fissate trascinando file e cartelle sul dock.
 - Icone nascoste e spegnimento del menu Lucent in menu di vetro; la lista Wi-Fi si aggiorna da sola.

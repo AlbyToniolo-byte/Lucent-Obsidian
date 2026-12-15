@@ -50,8 +50,11 @@ pub fn set_data_folder(name: &'static str) {
     }
     let base = appdata();
     let to = base.join(name);
-    if to.exists() {
-        return;
+    // Only a folder that is really absent starts as a copy. `exists()` also answers false when the folder cannot be
+    // read for a moment (at sign-in), and the copy then put Lucent 2.x's settings over the user's (2026-12-15).
+    match std::fs::metadata(&to) {
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        _ => return,
     }
     if let Some(from) = first_profile(&base) {
         let _ = copy_dir(&from, &to);
@@ -75,6 +78,10 @@ fn copy_dir(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()>
         // later main file was replayed over it on a restart, bringing old settings back (docs/FORK.md).
         let n = name.to_string_lossy();
         if n.ends_with(".db-wal") || n.ends_with(".db-shm") {
+            continue;
+        }
+        // Never over a file already there: the copy only fills a new folder, it must not replace the user's data.
+        if !entry.file_type()?.is_dir() && to.join(&name).symlink_metadata().is_ok() {
             continue;
         }
         if n.ends_with(".db") && snapshot_db(&entry.path(), &to.join(&name)).is_ok() {
@@ -103,7 +110,9 @@ fn appdata() -> PathBuf {
 }
 
 pub fn data_dir() -> PathBuf {
-    appdata().join(FOLDER.get().copied().unwrap_or("lucent"))
+    // This fork has no other app on lucent-core: a path asked before `set_data_folder` still lands in its own folder,
+    // never in Lucent 2.x's `lucent`.
+    appdata().join(FOLDER.get().copied().unwrap_or("lucent-obsidian"))
 }
 
 /// Former names, newest first: (`%APPDATA%` folder = db file stem, WebView2 identifier).
@@ -505,6 +514,22 @@ mod tests {
         assert_eq!(v, "{\"theme\":\"liquid-glass\"}");
         drop(copy);
         drop(db);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn copying_a_profile_never_replaces_a_database_already_there() {
+        let base = std::env::temp_dir().join(format!("lucent-keep-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let (from, to) = (base.join("lucent"), base.join("lucent-obsidian"));
+        std::fs::create_dir_all(&from).unwrap();
+        std::fs::create_dir_all(&to).unwrap();
+        Db::open_file(&from.join("lucent.db")).unwrap().kv_set("settings", "{\"theme\":\"beige\"}").unwrap();
+        Db::open_file(&to.join("lucent.db")).unwrap().kv_set("settings", "{\"theme\":\"liquid-glass\"}").unwrap();
+        copy_dir(&from, &to).unwrap();
+        let mine = Db::open_file(&to.join("lucent.db")).unwrap();
+        assert_eq!(mine.kv_get("settings").as_deref(), Some("{\"theme\":\"liquid-glass\"}"));
+        drop(mine);
         let _ = std::fs::remove_dir_all(&base);
     }
 

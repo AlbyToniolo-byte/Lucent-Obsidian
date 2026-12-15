@@ -19,6 +19,10 @@ Each new fork-specific choice gets a line here in the same PR (what, where, why)
   upstream version not above ours takes the next free number instead, so installed copies still update.
 - The first-run profile copy (`set_data_folder`) copies the database through SQLite (`VACUUM INTO`), never its
   raw -wal / -shm: a copied WAL was replayed over newer settings and brought old ones back.
+- The data folder is copied from Lucent 2.x only when `%APPDATA%\lucent-obsidian` is really absent (NotFound),
+  never over a file already there, and `data_dir()` falls back to `lucent-obsidian`, not `lucent`. On 2026-12-15 a
+  start after sign-in ran with Lucent 2.x's settings and saved them over the user's. Each start writes the
+  settings folder and theme to `exit.log`.
 - `CHANGELOG.md` (Italian, one `## <version>` section per release) is built into the app: the first start of a new
   version opens Settings › About, where « What's new » lists that section (`lastSeenVersion` in the settings). Add the
   section before each release; a test fails without it.

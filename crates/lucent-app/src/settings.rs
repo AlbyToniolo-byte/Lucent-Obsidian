@@ -168,7 +168,6 @@ enum Label {
     Clock(usize),
     /// The Discord row (its own table, `discord_label`).
     Discord,
-    /// The per-screen bars section and its switch (`screens_text`).
     /// The control takes the whole row.
     None,
 }
@@ -184,29 +183,6 @@ impl Label {
             Label::None => String::new(),
         }
     }
-}
-
-/// Per-screen bars: 0 the section, 1 the switch, 2 « All bars », 3 « Screen » (followed by its number).
-fn screens_text(lang: Lang, which: usize) -> &'static str {
-    let t: [&str; 4] = match lang {
-        Lang::Fr => ["Barres par écran", "Une barre différente sur chaque écran", "Toutes les barres", "Écran"],
-        Lang::Es => ["Barras por pantalla", "Una barra distinta en cada pantalla", "Todas las barras", "Pantalla"],
-        Lang::De => ["Leisten je Bildschirm", "Eine eigene Leiste auf jedem Bildschirm", "Alle Leisten", "Bildschirm"],
-        Lang::Tr => ["Ekran başına çubuklar", "Her ekranda farklı bir çubuk", "Tüm çubuklar", "Ekran"],
-        Lang::Ar => ["شريط لكل شاشة", "شريط مختلف على كل شاشة", "كل الأشرطة", "الشاشة"],
-        Lang::Ja => ["画面ごとのバー", "画面ごとに別のバー", "すべてのバー", "画面"],
-        Lang::Pt => ["Barras por ecrã", "Uma barra diferente em cada ecrã", "Todas as barras", "Ecrã"],
-        Lang::It => ["Barre per schermo", "Una barra diversa su ogni schermo", "Tutte le barre", "Schermo"],
-        Lang::Ru => ["Панели по экранам", "Своя панель на каждом экране", "Все панели", "Экран"],
-        Lang::Uk => ["Панелі за екранами", "Окрема панель на кожному екрані", "Усі панелі", "Екран"],
-        Lang::Ko => ["화면별 바", "화면마다 다른 바", "모든 바", "화면"],
-        Lang::Zh => ["每个屏幕的栏", "每个屏幕使用不同的栏", "所有栏", "屏幕"],
-        Lang::Nl => ["Balken per scherm", "Een andere balk op elk scherm", "Alle balken", "Scherm"],
-        Lang::Fa => ["نوار برای هر صفحه", "نواری متفاوت روی هر صفحه", "همهٔ نوارها", "صفحه"],
-        Lang::Pl => ["Paski na ekran", "Inny pasek na każdym ekranie", "Wszystkie paski", "Ekran"],
-        _ => ["Bars per screen", "A different bar on each screen", "All bars", "Screen"],
-    };
-    t[which]
 }
 
 /// « Discord · every wallpaper from the video » in each language.
@@ -275,7 +251,6 @@ enum Custom {
     Diagnostics,
     Launcher,
     /// « All bars · Screen 1 · Screen 2 »: which bar Appearance edits.
-    Screens,
     /// The theme list as small bars (true: the old colours).
     Themes(bool),
     /// The window animation styles, each a small desktop whose window plays its motion when picked.
@@ -1022,7 +997,6 @@ fn build() -> Table {
 
     // ------------------------------------------------ General
     b.sec(K("settings.dock"), None);
-    b.row(Label::None, None, Ctl::Custom(Custom::Screens));
     // shortcut: left / right columns are not drawn by the native dock yet (a horizontal capsule only); they stay out
     // of the choice until the vertical layout lands.
     b.row(K("settings.position"), Some("settings.dragHint"), seg(&["bottom", "top", "left", "right"], |s| s.position.clone(), |s, v| s.position = v.into(), |l, v| dk(l, &format!("menu.{v}"), v)));
@@ -1251,7 +1225,6 @@ fn build() -> Table {
 
     b.tab = Tab::Widgets;
     b.sec(K("settings.addWidgets"), Some("settings.addWidgetsDesc"));
-    b.row(Label::None, None, Ctl::Custom(Custom::Screens));
     b.row(Label::None, None, Ctl::Actions(&[(K("menu.addWidgets"), Cmd::Picker)]));
     b.sec(K("settings.dock"), None);
     b.row(K("settings.lockWidgets"), Some("settings.lockWidgetsHint"), toggle!(lock_widgets));
@@ -1568,8 +1541,6 @@ struct Ctx<'a> {
 
 /// What a frame of Settings asked of the app.
 pub enum Do {
-    /// Appearance now edits this bar (0 = all bars).
-    Target(usize),
     Picker,
     Wizard,
     RestoreTaskbar,
@@ -1627,9 +1598,6 @@ struct Geo {
 }
 
 struct State {
-    /// Screens with a bar, and the one Appearance edits (0 = all bars, n = screen n).
-    screens: usize,
-    target: usize,
     tab: Tab,
     shown_tab: Option<Tab>,
     query: String,
@@ -1686,8 +1654,6 @@ impl SettingsPanel {
         crate::overlay::set_focusable(panel.hwnd, true);
         let hwnd = panel.hwnd.0 as isize;
         let st = State {
-            screens: 1,
-            target: 0,
             tab,
             shown_tab: None,
             query: String::new(),
@@ -1717,14 +1683,6 @@ impl SettingsPanel {
     }
 
     /// Opened again (another « Settings »): to the front, on that tab.
-    /// The screens with a bar, and the bar these settings edit (0 = all).
-    pub fn set_screens(&mut self, screens: usize, target: usize) {
-        if (self.st.screens, self.st.target) != (screens, target) {
-            (self.st.screens, self.st.target) = (screens, target);
-            self.panel.redraw();
-        }
-    }
-
     pub fn show_tab(&mut self, tab: Option<Tab>) {
         if let Some(t) = tab {
             self.st.tab = t;
@@ -2304,7 +2262,6 @@ impl State {
                 46.0 + if notes > 0.0 { notes * 18.0 + 6.0 } else { 0.0 } + if text(v, "state") == "downloading" { 14.0 } else { 0.0 }
             }
             Custom::Diagnostics => crate::diag::summary(s, c.lang).len() as f32 * 22.0 + 10.0 + PILL_H,
-            Custom::Screens => if s.bars_per_screen && self.screens > 1 { PILL_H } else { 0.0 },
             // Always laid out below its label at the full width (`below_h`).
             Custom::Themes(old) => theme_grid(theme_ids(old).len(), 480.0).2,
             Custom::Motions => theme_grid(MOTIONS.len(), 480.0).2,
@@ -2381,9 +2338,7 @@ impl State {
         for (si, sec) in tb.secs.iter().enumerate().filter(|(_, x)| x.tab == tab && (tab != Tab::Gaming || is_launcher(x) == self.launcher)).collect::<Vec<_>>() {
             let desc = self.sec_desc(sec, s, lang).map(|d| self.wrap_text(ui, &d, 12.0, cw - 4.0)).unwrap_or_default();
             let mut rows = Vec::new();
-            // The screen picker is empty (one bar for every screen): no blank row with its divider.
-            let screens = s.bars_per_screen && self.screens > 1;
-            let shown: Vec<usize> = tb.rows.iter().enumerate().filter(|(_, x)| x.sec == si && (x.show)(s) && (screens || !matches!(x.ctl, Ctl::Custom(Custom::Screens)))).map(|(i, _)| i).collect();
+            let shown: Vec<usize> = tb.rows.iter().enumerate().filter(|(_, x)| x.sec == si && (x.show)(s)).map(|(i, _)| i).collect();
             let is_dial = |me: &mut Self, ui: &mut Ui, i: usize| matches!(tb.rows[i].ctl, Ctl::Slider { .. }) && me.natural(ui, &tb.rows[i], s, c).0 == f32::MAX;
             let mut k = 0;
             while k < shown.len() {
@@ -2968,16 +2923,6 @@ impl State {
                 }
             }
             Custom::Launcher => self.launcher_block(ui, r, s, c, p),
-            Custom::Screens => {
-                if !s.bars_per_screen || self.screens < 2 {
-                    return;
-                }
-                let mut items = vec![(screens_text(lang, 2).to_string(), None, self.target == 0)];
-                items.extend((1..=self.screens).map(|n| (format!("{} {n}", screens_text(lang, 3)), None, self.target == n)));
-                if let Some(i) = pills(ui, [r[0], r[1], r[2], PILL_H], &items, false) {
-                    p.cmds.push(Do::Target(i));
-                }
-            }
             Custom::Diagnostics => {
                 let rows = crate::diag::summary(s, lang);
                 let lw = 130.0f32.min(r[2] * 0.3);

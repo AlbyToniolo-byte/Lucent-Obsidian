@@ -345,7 +345,7 @@ pub struct Settings {
     pub start_button_round: bool,
     /// Where the Start button sits: the number of bar entries (apps group, widgets) before it; 0 = first.
     pub start_slot: u32,
-    /// Each screen's bar has its own look (Settings › Appearance, « Bar on screen N »); off = one look everywhere.
+    /// Legacy settings key. This fork always loads it as false and shares the same layout on every screen.
     pub bars_per_screen: bool,
     /// Settings › Avancé « CSS personnalisé »: the user's own stylesheet, applied to the docks only (#15).
     /// Capped at `MAX_CUSTOM_CSS` bytes.
@@ -703,7 +703,20 @@ impl Settings {
 
 #[cfg(test)]
 mod tests {
-    use super::{DEFAULT_FROST_LEVEL, DEFAULT_MINIMIZED_OPACITY, MAX_CUSTOM_CSS, Settings};
+    use super::{DEFAULT_FROST_LEVEL, DEFAULT_MINIMIZED_OPACITY, Db, MAX_CUSTOM_CSS, Settings};
+
+    #[test]
+    fn a_legacy_per_screen_setting_loads_as_shared() {
+        let db = Db::open_file(std::path::Path::new(":memory:")).unwrap();
+        let legacy = Settings { bars_per_screen: true, ..Settings::default() };
+        legacy.save(&db).unwrap();
+
+        let loaded = Settings::load(&db);
+        assert!(!loaded.bars_per_screen);
+        loaded.save(&db).unwrap();
+        let saved: serde_json::Value = serde_json::from_str(&db.kv_get("settings").unwrap()).unwrap();
+        assert_eq!(saved["barsPerScreen"], false);
+    }
 
     #[test]
     fn the_start_button_picture_is_only_ever_one_of_our_media_files() {

@@ -372,6 +372,24 @@ impl Island {
         let live = self.panel.is_live();
         let data = std::mem::take(&mut self.data);
         let vol = &mut self.vol;
+        // Both player sizes use the same wake times for track loading and animated lyrics.
+        let finish_lyrics = |mut out: Frame, shown: bool, scrolling: bool| {
+            if let Some(act) = ask {
+                out.acts.push(act);
+            }
+            let next_line = next_at
+                .filter(|_| playing && shown)
+                .map(|t| ((t - pos).max(30) as f32) / 1000.0);
+            out.wake = out
+                .wake
+                .into_iter()
+                .chain(recheck)
+                .chain(next_line)
+                .chain((has_lyrics && (scrolling || slide < 1.0) && shown).then_some(1.0 / FPS))
+                .chain((filling && has_lyrics && playing && shown).then_some(1.0 / FILL_FPS))
+                .reduce(f32::min);
+            out
+        };
         if self.big {
             let cover = text(&m, "thumbnail").to_string();
             // The track on screen, cover included (the poller leaves an unchanged cover out of its reports).
@@ -383,7 +401,7 @@ impl Island {
                 theme.muted = [1.0, 1.0, 1.0, 0.62];
             }
             let style = Style { theme: &theme, ..*style };
-            let mut out = self.panel.draw(&style, &big_data, |ui, r| {
+            let out = self.panel.draw(&style, &big_data, |ui, r| {
                 // The small player's background: the cover's colours, then the blurred, darkened cover with a sheen.
                 if let Some(p) = pal.filter(|_| !live) {
                     let c = |c: [f32; 3]| [c[0] * 0.55 + 0.06, c[1] * 0.55 + 0.06, c[2] * 0.55 + 0.06, 1.0];
@@ -427,25 +445,9 @@ impl Island {
             });
             self.data = data;
             self.grip = grip;
-            if let Some(w) = recheck {
-                out.wake = Some(out.wake.map_or(w, |o| o.min(w)));
-            }
-            if let Some(a) = ask {
-                out.acts.push(a);
-            }
-            if let (Some(t), true) = (next_at, playing && self.panel.shown) {
-                let wait = ((t - pos).max(30) as f32) / 1000.0;
-                out.wake = Some(out.wake.map_or(wait, |w| w.min(wait)));
-            }
-            if has_lyrics && (scrolling || slide < 1.0) && self.panel.shown {
-                out.wake = Some(out.wake.map_or(1.0 / FPS, |w| w.min(1.0 / FPS)));
-            }
-            if filling && has_lyrics && playing && self.panel.shown {
-                out.wake = Some(out.wake.map_or(1.0 / FILL_FPS, |w| w.min(1.0 / FILL_FPS)));
-            }
-            return out;
+            return finish_lyrics(out, self.panel.shown, scrolling);
         }
-        let mut out = self.panel.draw(style, &data, |ui, r| {
+        let out = self.panel.draw(style, &data, |ui, r| {
             vol.wheel(ui, r, &m);
             let cx = ui.cx;
             // Theme ink on the frosted pill (WinGlass: --lb-text, --lb-muted), so the light theme reads too.
@@ -556,25 +558,7 @@ impl Island {
         if let Some(d) = skipped {
             self.dir = d;
         }
-        // A new track still loading: look again soon (the old one stays meanwhile).
-        if let Some(w) = recheck {
-            out.wake = Some(out.wake.map_or(w, |o| o.min(w)));
-        }
-        if let Some(a) = ask {
-            out.acts.push(a);
-        }
-        // Wake for the next lyrics line while playing.
-        if let (Some(t), true) = (next_at, playing && self.panel.shown) {
-            let wait = ((t - pos).max(30) as f32) / 1000.0;
-            out.wake = Some(out.wake.map_or(wait, |w| w.min(wait)));
-        }
-        if has_lyrics && (scrolling || slide < 1.0) && self.panel.shown {
-            out.wake = Some(out.wake.map_or(1.0 / FPS, |w| w.min(1.0 / FPS)));
-        }
-        if filling && has_lyrics && playing && self.panel.shown {
-            out.wake = Some(out.wake.map_or(1.0 / FILL_FPS, |w| w.min(1.0 / FILL_FPS)));
-        }
-        out
+        finish_lyrics(out, self.panel.shown, scrolling)
     }
 }
 

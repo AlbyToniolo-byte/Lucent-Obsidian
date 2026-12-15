@@ -66,8 +66,8 @@ The UI follows the **WinGlass** fork's look. Upstream restyles of these areas ar
   kept as ours on upstream merges. Upstream 3.0.13–3.0.16 changes there are not taken (see « Not taken »). Taken,
   since they live in core and fix Windows-side bugs: a live wallpaper (Wallpaper Engine, Lively) is never a fullscreen
   app; reserve space survives the taskbar coming back; desktop icons kept when the taskbar comes back.
-- No « a different bar on each screen » (`bars_per_screen`): the row is gone and the setting is forced off on load,
-  since one dock follows the cursor (PR #27).
+- All screens use the shared settings and widget layout. The legacy `barsPerScreen` key still loads as false
+  for compatibility with existing profiles (PR #27).
 
 ## Widgets
 - Search results: right click opens the bar's glass context menu (run as admin, open location), not pills over the results (PR #27).

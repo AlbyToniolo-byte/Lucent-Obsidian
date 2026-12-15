@@ -201,6 +201,47 @@ pub fn status(app: &HostRef, provider: &str) -> AccountStatus {
 // Login
 // ---------------------------------------------------------------------------------------------
 
+
+// Let Codex own token rotation and persistence. Never expose tokens through RPC logs.
+pub async fn refresh_codex_login() -> Result<(), String> {
+    use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
+    use std::process::Stdio;
+    let cli = find_cli("chatgpt").ok_or("Codex CLI not found. Install Codex CLI and sign in.")?;
+    let task = async {
+        let mut child = tokio::process::Command::new(cli)
+            .arg("app-server")
+            .stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::null())
+            .kill_on_drop(true).creation_flags(0x08000000)
+            .spawn().map_err(|_| "Could not start Codex app-server")?;
+        let mut input = child.stdin.take().ok_or("Codex stdin unavailable")?;
+        let mut lines = BufReader::new(child.stdout.take().ok_or("Codex stdout unavailable")?).lines();
+        let init = json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"lucent","version":"1"}}});
+        input.write_all(format!("{init}\n").as_bytes()).await.map_err(|_| "Codex initialization failed")?;
+        loop {
+            let line = lines.next_line().await.map_err(|_| "Codex read failed")?.ok_or("Codex exited")?;
+            let v: Value = serde_json::from_str(&line).map_err(|_| "Invalid Codex response")?;
+            if v.get("id").and_then(Value::as_i64) == Some(1) {
+                if v.get("error").is_some() { return Err("Codex initialization rejected".into()); }
+                break;
+            }
+        }
+        let initialized = json!({"method":"initialized"});
+        let refresh = json!({"id":2,"method":"account/read","params":{"refreshToken":true}});
+        input.write_all(format!("{initialized}\n{refresh}\n").as_bytes()).await.map_err(|_| "Codex request failed")?;
+        loop {
+            let line = lines.next_line().await.map_err(|_| "Codex read failed")?.ok_or("Codex exited")?;
+            let v: Value = serde_json::from_str(&line).map_err(|_| "Invalid Codex response")?;
+            if v.get("id").and_then(Value::as_i64) == Some(2) {
+                if v.get("result").and_then(|r| r.get("account")).is_some_and(|a| a.get("type").and_then(Value::as_str) == Some("chatgpt")) {
+                    return Ok(());
+                }
+                return Err("Codex session expired. Run codex login.".into());
+            }
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(30), task).await.map_err(|_| "Codex refresh timed out".to_string())?
+}
+
 /// Look for an executable on PATH (plus a couple of per-user install dirs).
 fn which(names: &[&str]) -> Option<PathBuf> {
     let mut dirs: Vec<PathBuf> = std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default();

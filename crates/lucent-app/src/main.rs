@@ -34,6 +34,13 @@ mod pinned;
 
 /// `kv` key of the media widget floating as the LiveIsland (its layout item; empty = closed).
 const KV_ISLAND: &str = "island_widget";
+
+/// The centre of this floating card lies in the dynamic notch's zone (top centre of its screen).
+fn in_notch_zone(p: &panel::Panel) -> bool {
+    let s = p.scale;
+    let c = (p.pos.0 + (p.card.0 as f64 * s / 2.0) as i32, p.pos.1 + (p.card.1 as f64 * s / 2.0) as i32);
+    pinned::in_notch_zone(c, pinned::monitor_at(c), s)
+}
 mod overlay;
 mod panel;
 mod picker;
@@ -1024,7 +1031,7 @@ struct App {
     started: HashSet<Need>,
     /// What the visible widgets read now.
     demand: Vec<Need>,
-    /// A game is in front (« Mode jeu »): nothing polled, the island hidden, the process in efficiency mode; the next
+    /// A game is in front (« Mode jeu »): nothing polled, the process in efficiency mode; the next
     /// working-set trim is due at this instant.
     gaming: Option<Instant>,
     /// The games (process ids) memory was already freed for, and when it last was.
@@ -1227,6 +1234,15 @@ impl App {
 
     /// Start what the visible widgets read and stop polling what they no longer read (a hidden dock reads nothing).
     fn sync_demand(&mut self) {
+        // The desktop widgets menu shows which cards are on the desktop.
+        let desk: Vec<&str> = self.pinned.iter().filter(|p| p.desk).map(|p| p.item.widget.as_str()).collect();
+        let desk = serde_json::json!(desk);
+        for bar in &mut self.bars {
+            if *bar.dock.widgets.data.get("desk:list") != desk {
+                bar.dock.widgets.data.apply("desk:list", desk.clone());
+                bar.force();
+            }
+        }
         let mut needs: Vec<Need> = self.bars.iter().filter(|b| b.visible()).flat_map(|b| b.dock.widgets.needs()).collect();
         if self.gaming.is_some() {
             // Bars kept on the other screens stay live.
@@ -1278,10 +1294,6 @@ impl App {
         }
         // The first trim comes once the docks are hidden and the polls stopped; then every 20 s (see Tick).
         self.gaming = on.then(|| Instant::now() + Duration::from_millis(1500));
-        if let Some(is) = &mut self.island {
-            is.suppressed = on;
-            is.sync_visible();
-        }
         if on {
             self.toasts.dismiss_all();
         }
@@ -1969,8 +1981,7 @@ impl App {
                 // The title-bar genie is refused behind a fullscreen app.
                 set_overlays_hidden(self.bars.iter().any(|b| b.full));
                 if let Some(is) = &mut self.island {
-                    // Shown over fullscreen apps (always on top), not over a game in « Mode jeu ».
-                    is.suppressed = self.gaming.is_some();
+                    // Shown over every app, fullscreen apps and games included (user's choice, 2026-12-13).
                     is.sync_visible();
                 }
                 // Silent over a fullscreen app (the WebView's overlay was too).
@@ -2006,7 +2017,7 @@ impl App {
             watch::Event::Monitors => {
                 if let Err(e) = self.sync_bars(event_loop) {
                     self.error = Some(e);
-                    self.quit(event_loop, concat!("main.rs:", line!()));
+                    return self.quit(event_loop, concat!("main.rs:", line!()));
                 }
             }
             watch::Event::Follow(x, y) => {
@@ -2099,9 +2110,8 @@ impl App {
             let pos = island::saved_pos(self.host.db().kv_get(island::KV_POS).as_deref()).unwrap_or_else(|| island::default_pos(work, monitor.scale_factor()));
             let exclude = self.panels_excluded();
             match island::Island::new(event_loop, &mut self.gpus, self.lang, pos, exclude) {
-                Ok(mut is) => {
-                    // Shown over fullscreen apps (always on top), not over a game in « Mode jeu ».
-                    is.suppressed = self.gaming.is_some();
+                Ok(is) => {
+                    // Shown over every app, fullscreen apps and games included.
                     self.island = Some(is);
                     self.apply_ambient();
                 }
@@ -2272,9 +2282,11 @@ impl App {
         let Some(bar) = self.bars.get(i) else { return };
         let r = bar.to_screen([at.0, at.1, 0.0, 0.0]);
         let pos = (r[0] as i32, r[1] as i32);
+        // Let go in the top centre of a screen: it hangs as the dynamic notch (the media player too).
+        let zone = pinned::in_notch_zone(pos, pinned::monitor_at(pos), bar.scale);
         let items: Vec<widgets::Item> = self.layout.iter().filter(|it| it.instance != item.instance).cloned().collect();
         self.apply_layout(&items);
-        if item.widget == "media" {
+        if item.widget == "media" && !zone {
             let db = self.host.db();
             let _ = db.kv_set(KV_ISLAND, &widgets::layout_json(std::slice::from_ref(&item)));
             let _ = db.kv_set(island::KV_POS, &serde_json::json!({ "x": pos.0, "y": pos.1 }).to_string());
@@ -2283,7 +2295,11 @@ impl App {
             let state = self.bars.first().map(|b| b.dock.widgets.data.get("media:state").clone()).unwrap_or_default();
             self.island_data(event_loop, "media:state", state);
         } else {
-            self.open_pinned(event_loop, &pinned::Saved { item, pos });
+            let n = self.pinned.len();
+            self.open_pinned(event_loop, &pinned::Saved { item, pos, notch: false, desk: false });
+            if zone && self.pinned.len() > n {
+                self.hang_notch(event_loop, n);
+            }
             self.save_pinned();
         }
         self.sync_demand();
@@ -2360,6 +2376,48 @@ impl App {
         }
     }
 
+    /// « Encoche dynamique » on: a notch exists (the media player when no widget was dropped there); off: it goes.
+    fn sync_notch(&mut self, event_loop: &ActiveEventLoop) {
+        let has = self.pinned.iter().any(|p| p.notch);
+        if self.settings.dynamic_notch && !has {
+            use windows::Win32::Foundation::POINT;
+            use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTOPRIMARY, MonitorFromPoint};
+            let mon = overlay::areas(unsafe { MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY) }).map(|(_, m)| m);
+            let pos = mon.map_or((0, 0), |m| ((m.left + m.right) / 2, m.top));
+            let item = widgets::Item { instance: pinned::NOTCH_MEDIA.into(), widget: "media".into(), span: widgets::Span::Two };
+            self.open_pinned(event_loop, &pinned::Saved { item, pos, notch: true, desk: false });
+        } else if !self.settings.dynamic_notch {
+            while let Some(k) = self.pinned.iter().position(|p| p.notch) {
+                let p = self.pinned.remove(k);
+                if p.item.instance != pinned::NOTCH_MEDIA {
+                    self.dock_widget_back(p.item);
+                }
+            }
+        }
+        self.save_pinned();
+        self.sync_demand();
+    }
+
+    /// Card `k` let go in the top centre: it hangs as the notch (one notch: an older one leaves), the setting follows.
+    fn hang_notch(&mut self, event_loop: &ActiveEventLoop, k: usize) {
+        let Some(size) = self.bars.first().map(|b| b.dock.size) else { return };
+        self.pinned[k].set_notch(true, &size);
+        let keep = self.pinned[k].item.instance.clone();
+        while let Some(j) = self.pinned.iter().position(|p| p.notch && p.item.instance != keep) {
+            let p = self.pinned.remove(j);
+            if p.item.instance != pinned::NOTCH_MEDIA {
+                self.dock_widget_back(p.item);
+            }
+        }
+        if !self.settings.dynamic_notch {
+            let mut s = self.settings.clone();
+            s.dynamic_notch = true;
+            self.apply_settings(event_loop, s, true);
+        }
+        self.save_pinned();
+        self.sync_demand();
+    }
+
     fn save_pinned(&self) {
         let list: Vec<pinned::Saved> = self.pinned.iter().map(|p| p.saved()).collect();
         if let Err(e) = self.host.db().kv_set(pinned::KV, &pinned::to_json(&list)) {
@@ -2372,6 +2430,13 @@ impl App {
         if let pinned::Out::Close = self.pinned[k].event(&event) {
             let p = self.pinned.remove(k);
             self.save_pinned();
+            if p.desk {
+                // Removed from the desktop: the menu switches it off.
+                return self.sync_demand();
+            }
+            if p.item.instance == pinned::NOTCH_MEDIA {
+                return;
+            }
             return self.dock_widget_back(p.item);
         }
         if matches!(event, WindowEvent::Moved(_)) {
@@ -2382,11 +2447,15 @@ impl App {
         }
         let Some(bar) = self.bars.first() else { return };
         // Floating widgets look like the bar: its music colours, and live liquid glass when the bar has it.
-        let theme = bar.dock.music_theme().unwrap_or_else(|| bar.dock.theme.clone());
-        let live = matches!(bar.dock.theme.id.as_str(), "liquid-glass" | "matte-glass");
+        // The notch is always solid black (Pure OLED), whatever the bar looks like.
+        let notch = self.pinned[k].notch;
+        let theme = if notch { ui::theme::theme("black", &self.settings.accent) } else { bar.dock.music_theme().unwrap_or_else(|| bar.dock.theme.clone()) };
+        let live = !notch && matches!(bar.dock.theme.id.as_str(), "liquid-glass" | "matte-glass");
         let pin = &mut self.pinned[k];
-        pin.cover = bar.dock.backdrop_thumb();
-        pin.panel.ambient = bar.dock.ambient;
+        // The notch: the playing track's cover, blurred, fills it (black while nothing plays).
+        let track = bar.dock.widgets.data.get("media:state").get("thumbnail").and_then(|v| v.as_str()).filter(|t| !t.is_empty()).map(str::to_string);
+        pin.cover = if notch { track } else { bar.dock.backdrop_thumb() };
+        pin.panel.ambient = if notch { None } else { bar.dock.ambient };
         // The music widget stays opaque off the bar, no glass behind it.
         let live = live && pin.item.widget != "media";
         pin.panel.set_live(live.then(|| format!("pinned-{}", pin.item.instance)));
@@ -2631,6 +2700,9 @@ impl App {
         }
         if new.music_ambiance != old.music_ambiance {
             self.sync_ambient();
+        }
+        if new.dynamic_notch != old.dynamic_notch {
+            self.sync_notch(event_loop);
         }
         // The diagnostics trail: whitelisted values, other keys by name only.
         lucent_core::diagnostics::settings_saved(&old, &new);
@@ -3269,6 +3341,11 @@ impl ApplicationHandler<UserEvent> for App {
                             is.panel.set_picture(&key, &mips, uv);
                             is.panel.redraw();
                         }
+                        // The media card's large player (the notch's) shows the same cover.
+                        for p in self.pinned.iter_mut().filter(|p| p.item.widget == "media" || p.notch) {
+                            p.panel.set_picture(&key, &mips, uv);
+                            p.panel.redraw();
+                        }
                         return;
                     }
                     for bar in &mut self.bars {
@@ -3394,6 +3471,22 @@ impl ApplicationHandler<UserEvent> for App {
                 let item = widgets::Item { instance, widget: d.id.into(), span: picker::span_of(picker::default_span(d)) };
                 if d.id == "apps" { items.insert(0, item) } else { items.push(item) }
                 self.apply_layout(&items);
+            }
+            UserEvent::Data(topic, v) if topic == "desk:toggle" => {
+                // The desktop widgets menu: remove this widget's desktop card, or put one on the main screen's right side.
+                let Some(id) = v.as_str().filter(|id| pinned::DESK.contains(id)) else { return };
+                if let Some(k) = self.pinned.iter().position(|p| p.desk && p.item.widget == id) {
+                    self.pinned.remove(k);
+                } else {
+                    let Some((work, _)) = self.bars.first().and_then(|b| overlay::areas(hmonitor(&b.monitor))) else { return };
+                    let s = self.bars.first().map_or(1.0, |b| b.scale);
+                    let n = self.pinned.iter().filter(|p| p.desk).count() as f64;
+                    let pos = (work.right - (380.0 * s) as i32, work.top + ((40.0 + 48.0 * n) * s) as i32);
+                    let item = widgets::Item { instance: format!("desk-{id}"), widget: id.into(), span: widgets::Span::Two };
+                    self.open_pinned(event_loop, &pinned::Saved { item, pos, notch: false, desk: true });
+                }
+                self.save_pinned();
+                self.sync_demand();
             }
             UserEvent::Data(topic, v) if topic == "float:add" => {
                 // A new floating picture, centred on the main dock's monitor.
@@ -3750,12 +3843,21 @@ impl ApplicationHandler<UserEvent> for App {
             for p in &mut self.pinned {
                 p.save_at = None;
             }
-            // A card dragged back onto a capsule goes back on the dock.
-            if let Some(k) = self.pinned.iter().position(|p| self.over_dock(&p.panel)) {
+            // A card dragged back onto a capsule goes back on the dock (not the notch: a bar at the top lies under it).
+            if let Some(k) = self.pinned.iter().position(|p| !p.notch && !p.desk && self.over_dock(&p.panel)) {
                 let p = self.pinned.remove(k);
                 self.dock_widget_back(p.item);
             }
+            if let Some(k) = self.pinned.iter().position(|p| !p.notch && !p.desk && in_notch_zone(&p.panel)) {
+                self.hang_notch(event_loop, k);
+            }
             self.save_pinned();
+        }
+        // The notch was carried away or closed: the setting goes off with it.
+        if self.settings.dynamic_notch && self.pinned_pending.is_empty() && !self.bars.is_empty() && !key_down(VK_LBUTTON.0) && !self.pinned.iter().any(|p| p.notch) {
+            let mut s = self.settings.clone();
+            s.dynamic_notch = false;
+            self.apply_settings(event_loop, s, true);
         }
         // Animated Start picture: the next frame at its own delay, nothing in between.
         if let Some(due) = self.media_due.filter(|d| now >= *d) {
@@ -3828,6 +3930,17 @@ impl ApplicationHandler<UserEvent> for App {
             let _ = self.host.db().kv_set(KV_ISLAND, "");
             if let Some(item) = self.island_item.take() {
                 self.dock_widget_back(item);
+            }
+        }
+        if let Some(pos) = self.island.as_ref().filter(|is| is.save_at.is_some_and(|t| now >= t) && in_notch_zone(&is.panel)).map(|is| is.panel.pos) {
+            self.island = None;
+            let _ = self.host.db().kv_set(KV_ISLAND, "");
+            if let Some(item) = self.island_item.take() {
+                let n = self.pinned.len();
+                self.open_pinned(event_loop, &pinned::Saved { item, pos, notch: false, desk: false });
+                if self.pinned.len() > n {
+                    self.hang_notch(event_loop, n);
+                }
             }
         }
         if let Some(is) = self.island.as_mut().filter(|is| is.save_at.is_some_and(|t| now >= t)) {

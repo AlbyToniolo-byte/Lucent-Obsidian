@@ -130,3 +130,8 @@ Decided 2026-12-13 while merging 3.0.11–3.0.16 (the user keeps the fork's bar 
 - The Start pin action pills rework (« Start actions wrap ») and boxed Start option cards: our glass context menu and
   boxless, scrolling options stay. The glass lens switches stay flat. The floating player keeps our frosted pill
   and transport ink (upstream's cover backdrop / lyric band and `media_ink` not taken).
+
+Decided 2026-12-15 while merging 3.0.17:
+- « Legacy mode » (`legacy_mode`, `set_legacy`, its row in the glass page): the user keeps the WinGlass look.
+- Bars made again 1.5 s after a screen change (`watch::Event::Monitors(bool)`, upstream #91): `watch.rs` stays ours and
+  `keep_on_screen` puts back a dock left off screen.

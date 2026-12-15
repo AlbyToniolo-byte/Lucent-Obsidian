@@ -2,6 +2,9 @@
 
 Ogni sezione `## <versione>` è mostrata nell'app (Impostazioni › Info) al primo avvio dopo l'aggiornamento a quella versione. Una voce per riga, con il trattino.
 
+## 3.0.17
+- Il widget ChatGPT richiede a Codex il rinnovo dell'accesso quando il token scade.
+
 ## 3.0.16
 - Da upstream 3.0.11–3.0.16: « Esegui come amministratore » e « Termina attività » sulle app del dock, app fissate trascinando file e cartelle sul dock.
 - Icone nascoste e spegnimento del menu Lucent in menu di vetro; la lista Wi-Fi si aggiorna da sola.

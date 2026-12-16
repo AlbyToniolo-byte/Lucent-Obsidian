@@ -110,7 +110,7 @@ The UI follows the **WinGlass** fork's look. Upstream restyles of these areas ar
   in captures » takes a new still on every reveal. The glass status row says why the capture is idle.
 
 ## Links
-- Credits and the « Thanks » row (3.0.9) point to this fork's repo (CREDITS.md, README#thanks).
+- README.md links to this fork’s releases so users install the matching updater. Keep upstream attribution and CREDITS.md, and omit upstream contributor lists, thanks, chat and donation links.
 
 ## From the Tauri Lucent fork (AlbyToniolo-byte/Lucent)
 - Pins survive app updates (versioned folders, MSIX by AUMID); calendar recurrence rules; `-3^2` in the

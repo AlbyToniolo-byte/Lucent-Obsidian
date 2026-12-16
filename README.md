@@ -1,14 +1,13 @@
 # Lucent Obsidian
 
-A glass bar that replaces the Windows 10 and 11 taskbar (x64). It is the next version of [Lucent](https://github.com/Ayoub-Yone/Lucent), rewritten as one native Rust program: no WebView, no browser engine.
+This fork of [Lucent Obsidian](https://github.com/Ayoub-Yone/Lucent-Obsidian) replaces the Windows 10 and 11 taskbar with a glass bar written in Rust. It has its own releases and update channel. See [what differs from upstream](docs/FORK.md).
 
-### [Download Lucent Obsidian for Windows](https://github.com/Ayoub-Yone/Lucent-Obsidian/releases/latest)
+### [Download Lucent Obsidian for Windows](https://github.com/AlbyToniolo-byte/Lucent-Obsidian/releases/latest)
 
 1. On that page, under **Assets**, click `LucentObsidian_<version>_x64-setup.exe`.
-2. Run it. If SmartScreen warns you (the app is not signed), click **More info**, then **Run anyway**.
-3. The bar appears at the bottom of the screen. Press **Ctrl + Alt + Shift + R** at any time to get the Windows taskbar back.
+2. Verify the installer using the [SHA-256 checksum](#verify-the-download), then run it. Windows SmartScreen may show a warning because the installer is unsigned.
 
-[Join the Discord](https://discord.gg/y2U57CQ5CC) · [Support the project on Ko-fi](https://ko-fi.com/ayoubyone)
+Press **Ctrl + Alt + Shift + R** at any time to restore the Windows taskbar.
 
 ![The music player pulled off the bar, with live lyrics](docs/player.jpg)
 
@@ -26,16 +25,13 @@ A glass bar that replaces the Windows 10 and 11 taskbar (x64). It is the next ve
 
 ## Coming from Lucent
 
-Press the update button in Lucent's Settings, or run the installer above. Lucent Obsidian takes its place: the old app is uninstalled and your settings, pinned apps, widgets and pictures are copied on the first start. The old data stays in `%APPDATA%\lucent` as a backup.
+Run the installer above to replace Lucent 2.x. If you installed Lucent from an MSI, Windows asks for administrator rights to remove it.
 
-If you installed Lucent with the `.msi` file, Windows asks for administrator rights to remove it.
-
-Not in Lucent Obsidian yet: tray icons kept on the bar, custom CSS, and recipe import and export. [Lucent 2.1.6](https://github.com/Ayoub-Yone/Lucent/releases/tag/v2.1.6) stays available if you need them.
+On first launch, Lucent Obsidian copies your settings, pinned apps, widgets and pictures only if `%APPDATA%\lucent-obsidian` does not already exist. Your original data stays in `%APPDATA%\lucent`.
 
 ## Good to know
 
 - Windows 10 or 11, 64-bit. Live glass needs Windows 10 version 2004 or later; older builds keep a frosted surface.
-- **Ctrl + Alt + Shift + R** gives the Windows taskbar back at any time.
 - Updates: the app checks this repository's releases and installs one only when you ask for it. Each update is checked against a SHA-256 hash and a signature before it runs.
 - No telemetry. Your data stays in `%APPDATA%\lucent-obsidian`.
 - Lyrics are off by default: turning them on sends the title of the song that plays to [lrclib.net](https://lrclib.net).
@@ -43,7 +39,7 @@ Not in Lucent Obsidian yet: tray icons kept on the bar, custom CSS, and recipe i
 
 ## Verify the download
 
-Each release's notes give the SHA-256 hash of the installer. To compare:
+Run this command in the download folder and compare the hash with the matching `.sha256` file under **Assets**.
 
 ```powershell
 Get-FileHash .\LucentObsidian_*_x64-setup.exe -Algorithm SHA256
@@ -74,18 +70,6 @@ An unsigned installer is sometimes flagged by one or two antivirus heuristics. T
 | `AddClipboardFormatListener` | Clipboard history. Copies from password managers are ignored. |
 
 The app never reads or writes another program's memory and injects no code.
-
-## Contributors
-
-Code in Lucent Obsidian came from these people, through pull requests:
-
-[levox00](https://github.com/levox00) · [Torfiy](https://github.com/Torfiy) · [74benet](https://github.com/74benet) · [xzcrpw](https://github.com/xzcrpw) · [Rutra09](https://github.com/Rutra09) · [gomeslxy](https://github.com/gomeslxy) · [QJChen-CN](https://github.com/QJChen-CN) · [enwying](https://github.com/enwying)
-
-## Thanks
-
-To everyone who reported bugs and tested fixes on GitHub:
-
-[antocaffa](https://github.com/antocaffa) · [Danat3](https://github.com/Danat3) · [danielc1304](https://github.com/danielc1304) · [DejaVuDarren](https://github.com/DejaVuDarren) · [dxrksin](https://github.com/dxrksin) · [F1nty-tech](https://github.com/F1nty-tech) · [gethetheh](https://github.com/gethetheh) · [IMMENSE-BUILDER](https://github.com/IMMENSE-BUILDER) · [Itsdawid14](https://github.com/Itsdawid14) · [knmaomao](https://github.com/knmaomao) · [Mete682](https://github.com/Mete682) · [mitoisgrowing](https://github.com/mitoisgrowing) · [ppholl](https://github.com/ppholl) · [SifouByte](https://github.com/SifouByte) · [tideter](https://github.com/tideter) · [TotallyNotSeif](https://github.com/TotallyNotSeif) · [worldwide22](https://github.com/worldwide22) · [xoteqh](https://github.com/xoteqh) · [zoyadzaka](https://github.com/zoyadzaka)
 
 ## License
 

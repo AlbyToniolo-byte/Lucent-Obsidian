@@ -534,6 +534,8 @@ export const ru: Dictionary = {
   "volume.muted": "Без звука",
   "volume.mute": "Выключить звук",
   "volume.unmute": "Включить звук",
+  "volume.multiOutput": "Несколько аудиовыходов",
+  "volume.delay": "Задержка",
   "volume.output": "Устройство вывода",
   "volume.unknownDevice": "Неизвестное устройство",
   "volume.unavailable": "Нет вывода звука",

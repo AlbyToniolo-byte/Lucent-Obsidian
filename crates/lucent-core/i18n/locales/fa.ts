@@ -534,6 +534,8 @@ export const fa: Dictionary = {
   "volume.muted": "بی‌صدا",
   "volume.mute": "قطع صدا",
   "volume.unmute": "وصل صدا",
+  "volume.multiOutput": "چند خروجی صدا",
+  "volume.delay": "تأخیر",
   "volume.output": "دستگاه خروجی",
   "volume.unknownDevice": "دستگاه ناشناخته",
   "volume.unavailable": "خروجی صدا نیست",

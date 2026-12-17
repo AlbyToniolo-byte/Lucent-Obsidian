@@ -534,6 +534,8 @@ export const ko: Dictionary = {
   "volume.muted": "음소거됨",
   "volume.mute": "음소거",
   "volume.unmute": "음소거 해제",
+  "volume.multiOutput": "다중 오디오 출력",
+  "volume.delay": "지연",
   "volume.output": "출력 장치",
   "volume.unknownDevice": "알 수 없는 장치",
   "volume.unavailable": "오디오 출력 없음",

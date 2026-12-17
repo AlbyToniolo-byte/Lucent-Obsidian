@@ -1,6 +1,6 @@
 //! System volume over Windows Core Audio (WASAPI endpoint volume).
 //!
-//! One worker thread ("lucent-audio", COM MTA) owns every Core Audio object (invariant 5):
+//! One worker thread ("lucent-audio", COM MTA) owns endpoint controls (invariant 5):
 //! the device enumerator, the default render endpoint's `IAudioEndpointVolume` and the two
 //! callbacks. Tauri commands talk to it over a channel; it answers with the fresh state.
 //!
@@ -35,6 +35,10 @@ use windows::core::{GUID, Interface, PCWSTR, PWSTR, implement};
 
 use super::apps_enum;
 
+mod mirror;
+mod outputs;
+use outputs::Outputs;
+
 /// PKEY_Device_FriendlyName ("Speakers (Realtek(R) Audio)").
 const PKEY_DEVICE_FRIENDLY_NAME: PROPERTYKEY =
     PROPERTYKEY { fmtid: GUID::from_u128(0xa45c254e_df1c_4efd_8020_67d146a850e0), pid: 14 };
@@ -48,12 +52,17 @@ pub struct AudioDevice {
     pub id: String,
     pub name: String,
     pub is_default: bool,
+    pub mirrored: bool,
+    pub volume: u32,
+    pub delay_ms: u32,
 }
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct AudioState {
     pub available: bool,
+    pub multi_output: bool,
+    pub audio_error: String,
     /// Master volume, 0–100 (what the Windows flyout shows).
     pub volume: u32,
     pub muted: bool,
@@ -66,7 +75,7 @@ pub struct AudioState {
 
 impl AudioState {
     const fn unavailable() -> Self {
-        AudioState { available: false, volume: 0, muted: false, device_id: String::new(), device_name: String::new(), devices: Vec::new(), inputs: Vec::new() }
+        AudioState { available: false, multi_output: false, audio_error: String::new(), volume: 0, muted: false, device_id: String::new(), device_name: String::new(), devices: Vec::new(), inputs: Vec::new() }
     }
 }
 
@@ -170,6 +179,12 @@ enum Command {
     /// `None` toggles.
     SetMute(Option<bool>),
     SetDefault(String),
+    Multi(bool),
+    Mirror(String, bool),
+    DeviceVolume(String, u32),
+    Delay(String, u32),
+    StreamFailed(u64, String),
+    Refresh,
     /// Default device changed / devices added or removed (from the notification client).
     Rebind,
     /// Per-app mixer (replies on its own channel).
@@ -231,6 +246,22 @@ pub fn set_default_device(id: String) -> Result<AudioState, String> {
     request(Command::SetDefault(id))
 }
 
+pub fn set_multi_output(enabled: bool) -> Result<AudioState, String> {
+    request(Command::Multi(enabled))
+}
+
+pub fn set_mirrored(id: String, enabled: bool) -> Result<AudioState, String> {
+    request(Command::Mirror(id, enabled))
+}
+
+pub fn set_device_volume(id: String, volume: u32) -> Result<AudioState, String> {
+    request(Command::DeviceVolume(id, volume.min(100)))
+}
+
+pub fn set_delay(id: String, ms: u32) -> Result<AudioState, String> {
+    request(Command::Delay(id, ms.min(500)))
+}
+
 fn request_sessions(make: impl FnOnce(Sender<Result<Vec<AppAudio>, String>>) -> Command) -> Result<Vec<AppAudio>, String> {
     let tx = TX.get().ok_or("the audio service is not running")?;
     let (reply_tx, reply_rx) = mpsc::channel();
@@ -259,12 +290,9 @@ struct VolumeCallback;
 
 impl IAudioEndpointVolumeCallback_Impl for VolumeCallback_Impl {
     fn OnNotify(&self, data: *mut AUDIO_VOLUME_NOTIFICATION_DATA) -> windows::core::Result<()> {
-        // Runs on a Core Audio thread: only copy the numbers and publish.
-        if let Some(data) = unsafe { data.as_ref() } {
-            let mut state = latest();
-            state.volume = scalar_to_percent(data.fMasterVolume);
-            state.muted = data.bMuted.as_bool();
-            publish(state);
+        // Serialize external endpoint changes with device selection and stream failures.
+        if unsafe { data.as_ref() }.is_some_and(|d| d.guidEventContext != LUCENT_CONTEXT) {
+            notify(Command::Refresh);
         }
         Ok(())
     }
@@ -379,7 +407,7 @@ fn list_devices(enumerator: &IMMDeviceEnumerator, flow: EDataFlow, default_id: &
                     continue;
                 }
                 let name = device_name(&device);
-                out.push(AudioDevice { is_default: id == default_id, name, id });
+                out.push(AudioDevice { is_default: id == default_id, name, id, mirrored: false, volume: 0, delay_ms: 0 });
             }
         }
     }
@@ -404,7 +432,12 @@ impl Drop for Bound {
 
 fn bind_default(enumerator: &IMMDeviceEnumerator) -> Option<Bound> {
     unsafe {
-        let device = enumerator.GetDefaultAudioEndpoint(eRender, eConsole).ok()?;
+        bind_device(enumerator.GetDefaultAudioEndpoint(eRender, eConsole).ok()?)
+    }
+}
+
+fn bind_device(device: IMMDevice) -> Option<Bound> {
+    unsafe {
         let endpoint: IAudioEndpointVolume = device.Activate(CLSCTX_ALL, None).ok()?;
         let callback: IAudioEndpointVolumeCallback = VolumeCallback.into();
         endpoint.RegisterControlChangeNotify(&callback).ok()?;
@@ -419,7 +452,7 @@ fn read_state(enumerator: &IMMDeviceEnumerator, bound: Option<&Bound>) -> AudioS
         let muted = b.endpoint.GetMute().map(|m| m.as_bool()).unwrap_or(false);
         let mic = enumerator.GetDefaultAudioEndpoint(eCapture, eConsole).map(|d| device_id(&d)).unwrap_or_default();
         AudioState {
-            available: true,
+            available: true, multi_output: false, audio_error: String::new(),
             volume,
             muted,
             device_id: b.device_id.clone(),
@@ -515,22 +548,10 @@ fn apply(enumerator: &IMMDeviceEnumerator, bound: &mut Option<Bound>, command: C
     let b = bound.as_ref().ok_or("no audio output device")?;
     unsafe {
         match command {
-            Command::SetVolume(v) => {
-                b.endpoint.SetMasterVolumeLevelScalar(v as f32 / 100.0, &LUCENT_CONTEXT).map_err(|e| e.to_string())?;
-                // Dragging the slider up from mute un-mutes, like the Windows flyout: the slider showed 0 while
-                // muted and the level set did nothing audible (#31).
-                if v > 0 && b.endpoint.GetMute().map(|m| m.as_bool()).unwrap_or(false) {
-                    b.endpoint.SetMute(false, &LUCENT_CONTEXT).map_err(|e| e.to_string())?;
-                }
-            }
+            Command::SetVolume(v) => outputs::set_level(b, v, true)?,
             Command::Step(delta) => {
                 let current = b.endpoint.GetMasterVolumeLevelScalar().map(scalar_to_percent).map_err(|e| e.to_string())?;
-                let next = stepped(current, delta);
-                b.endpoint.SetMasterVolumeLevelScalar(next as f32 / 100.0, &LUCENT_CONTEXT).map_err(|e| e.to_string())?;
-                // Scrolling up from mute un-mutes, like the Windows flyout.
-                if delta > 0 && b.endpoint.GetMute().map(|m| m.as_bool()).unwrap_or(false) {
-                    b.endpoint.SetMute(false, &LUCENT_CONTEXT).map_err(|e| e.to_string())?;
-                }
+                outputs::set_level(b, stepped(current, delta), delta > 0)?;
             }
             Command::SetMute(muted) => {
                 let target = match muted {
@@ -539,7 +560,7 @@ fn apply(enumerator: &IMMDeviceEnumerator, bound: &mut Option<Bound>, command: C
                 };
                 b.endpoint.SetMute(target, &LUCENT_CONTEXT).map_err(|e| e.to_string())?;
             }
-            Command::Rebind | Command::SetDefault(_) | Command::Sessions(_) | Command::SetAppVolume(..) | Command::SetAppMute(..) => {}
+            _ => return Err("unsupported endpoint command".into()),
         }
     }
     Ok(())
@@ -571,13 +592,18 @@ fn run(rx: Receiver<(Command, Option<Reply>)>) {
     // Core Audio DLLs and per-device property stores are loaded once at startup; return the pages.
     super::request_trim(Duration::from_secs(2));
 
+    let mut outputs = Outputs::default();
     for (command, reply) in rx {
         if matches!(command, Command::Sessions(_) | Command::SetAppVolume(..) | Command::SetAppMute(..)) {
             apply_session_command(bound.as_ref(), command);
             continue;
         }
-        let result = apply(&enumerator, &mut bound, command);
-        let state = read_state(&enumerator, bound.as_ref());
+        let result = outputs.handle(&enumerator, &mut bound, command);
+        let mut state = read_state(&enumerator, bound.as_ref());
+        outputs.update(&mut state);
+        if let Err(message) = &result {
+            state.audio_error = message.clone();
+        }
         publish(state.clone());
         if let Some(reply) = reply {
             let _ = reply.send(result.map(|_| state));

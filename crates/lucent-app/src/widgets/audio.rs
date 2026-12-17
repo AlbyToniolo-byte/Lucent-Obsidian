@@ -3,6 +3,7 @@
 //! agrees (or a short timeout), so a fast wheel or a drag never jumps back.
 
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::Instant;
 
 use lucent_render::Quad;
@@ -146,13 +147,22 @@ impl DockWidget for Volume {
         ui.label_ltr(&format!("{}%", level.round()), 13.0, 600, ui.at(r, r[2] - 40.0, 40.0), 40.0, cy, if cx.rtl { Align::Start } else { Align::End }, text_c);
         y += 32.0 + 12.0;
 
-        // Outputs, then microphones: compact rows, three at most on show, the rest scrolled. A click makes one Windows'
-        // default (every role), the same `Act::AudioDevice` for both kinds.
         let caps = |s: &str| s.to_uppercase();
-        y = devices(ui, r, y, &caps(cx.t("volume.output")), list(s, "devices"), 3, '\u{E7F5}');
+        let multi = flag(s, "multiOutput");
+        ui.label(cx.t("volume.multiOutput"), small, 600, ui.at(r, 0.0, r[2] - 42.0), r[2] - 42.0, y + 10.0, Align::Start, text_c);
+        if ui.toggle(ui.at(r, r[2] - 34.0, 34.0), y + 10.0, multi) {
+            ui.act(Act::MultiOutput(!multi));
+        }
+        y += 28.0;
+        let error = text(s, "audioError");
+        if !error.is_empty() {
+            ui.label(error, small, 400, r[0], r[2], y + 8.0, Align::Start, RED);
+            y += 22.0;
+        }
+        y = devices(ui, r, y, &caps(cx.t("volume.output")), list(s, "devices"), 3, '\u{E7F5}', multi);
         let mics = list(s, "inputs");
         if !mics.is_empty() {
-            y = devices(ui, r, y, &caps(cx.t("widget.mic.name")), mics, 4, '\u{E720}');
+            y = devices(ui, r, y, &caps(cx.t("widget.mic.name")), mics, 4, '\u{E720}', false);
         }
 
         // Per-app mixer: the wheel changes a volume only over a slider (`Ui::slider` takes it there).
@@ -169,7 +179,7 @@ impl DockWidget for Volume {
         let max_h = (r[3] - (y - r[1])).clamp(row_h, 420.0 - (y - r[1]).min(300.0));
         let view = (apps.len() as f32 * row_h).min(max_h);
         let mut sends = Vec::new();
-        ui.scroll(2, [r[0], list_top, r[2], view], apps.len() as f32 * row_h, |ui, off| {
+        audio_list(ui, 2, [r[0], list_top, r[2], view], apps.len() as f32 * row_h, |ui, off| {
             for (k, a) in apps.iter().enumerate() {
                 let ry = list_top + k as f32 * row_h - off;
                 let pid = num(a, "pid").unwrap_or(0.0) as u32;
@@ -219,37 +229,97 @@ impl DockWidget for Volume {
     }
 }
 
-/// One device section of the flyout from `y`: its caps title, then `rows` in 24 px lines, at most 3 on show and the
-/// rest behind the wheel (`scroll` id `n`). Returns the y under it.
+// Scroll clips paint only. Keep off-screen sliders from taking a press meant for another section.
+fn audio_list(ui: &mut Ui, n: u64, r: [f32; 4], height: f32, draw: impl FnOnce(&mut Ui, f32)) {
+    let (press, release, wheel) = (ui.input.press, ui.input.release, ui.input.wheel);
+    let visible = |y: f32| (r[1]..r[1] + r[3]).contains(&y);
+    ui.input.press = press.filter(|&(_, y, _)| visible(y));
+    ui.input.release = release.filter(|&(_, y, _)| visible(y));
+    let outside = !visible(ui.input.cursor.1);
+    if outside {
+        ui.input.wheel = 0.0;
+    }
+    ui.scroll(n, r, height, draw);
+    ui.input.press = press;
+    ui.input.release = release;
+    if outside {
+        ui.input.wheel = wheel;
+    }
+}
+
+fn device_lines(multi: bool, device: &Value) -> usize {
+    if !multi {
+        1
+    } else if flag(device, "isDefault") {
+        2
+    } else if flag(device, "mirrored") {
+        3
+    } else {
+        1
+    }
+}
+
+#[test]
+fn only_mirrored_outputs_have_a_delay_control() {
+    let primary = serde_json::json!({"isDefault": true});
+    let secondary = serde_json::json!({"mirrored": true});
+    assert_eq!(device_lines(true, &primary), 2);
+    assert_eq!(device_lines(true, &secondary), 3);
+    assert_eq!(device_lines(false, &secondary), 1);
+    assert_eq!(device_lines(true, &serde_json::json!({})), 1);
+}
+
 #[allow(clippy::too_many_arguments)]
-fn devices(ui: &mut Ui, r: [f32; 4], y: f32, title: &str, rows: &[Value], n: u64, icon: char) -> f32 {
+fn devices(ui: &mut Ui, r: [f32; 4], y: f32, title: &str, rows: &[Value], n: u64, icon: char, multi: bool) -> f32 {
     const ROW: f32 = 24.0;
     let cx = ui.cx;
     let (text_c, muted_c, faint, accent) = (cx.theme.text, cx.theme.muted, cx.theme.faint, cx.theme.accent);
     ui.label(title, cx.size.small - 1.0, 600, r[0], r[2], y + 6.0, Align::Start, faint);
     let top = y + 14.0;
-    let view = rows.len().min(3) as f32 * ROW;
-    let mut pick = None;
-    ui.scroll(n, [r[0], top, r[2], view], rows.len() as f32 * ROW, |ui, off| {
-        for (k, d) in rows.iter().enumerate() {
-            let ry = top + k as f32 * ROW - off;
+    let lines = |d: &Value| device_lines(multi, d);
+    let count = rows.iter().map(lines).sum::<usize>();
+    let view = count.min(if multi { 6 } else { 3 }) as f32 * ROW;
+    audio_list(ui, n, [r[0], top, r[2], view], count as f32 * ROW, |ui, off| {
+        let mut ry = top - off;
+        for d in rows {
             let def = flag(d, "isDefault");
-            if ui.row([r[0], ry, r[2], ROW]) && !def {
-                pick = Some(text(d, "id").to_string());
-            }
+            let mirrored = multi && flag(d, "mirrored");
+            let id = text(d, "id");
             let inner = [r[0] + 8.0, ry, r[2] - 16.0, ROW];
             let cy = ry + ROW / 2.0;
+            let icon = if multi && def { glyph::PIN } else { icon };
             ui.glyph(icon, 12.0, ui.at(inner, 0.0, 12.0) + 6.0, cy, muted_c);
             let name = Some(text(d, "name")).filter(|n| !n.is_empty()).unwrap_or(cx.t("volume.unknownDevice"));
             ui.label(name, 12.0, 400, ui.at(inner, 20.0, inner[2] - 40.0), inner[2] - 40.0, cy, Align::Start, text_c);
-            if def {
+            if !def && ui.row([r[0], ry, r[2], ROW]) {
+                ui.act(if multi { Act::Mirror(id.into(), !mirrored) } else { Act::AudioDevice(id.into()) });
+            }
+            if def || mirrored {
                 ui.glyph(glyph::CHECK, 12.0, ui.at(inner, inner[2] - 12.0, 12.0) + 6.0, cy, accent);
+            }
+            ry += ROW;
+            for k in 1..lines(d) {
+                let (key, label, max, unit) = if k == 1 { ("volume", "volume.title", 100.0, "%") } else { ("delayMs", "volume.delay", 500.0, " ms") };
+                let value = num(d, key).unwrap_or_default() as f32;
+                let cy = ry + ROW / 2.0;
+                let sw = inner[2] - 138.0;
+                ui.label(cx.t(label), cx.size.small, 400, ui.at(inner, 0.0, 72.0), 72.0, cy, Align::Start, muted_c);
+                // Keep the drag bound to this endpoint across device hotplug.
+                let mut hash = DefaultHasher::new();
+                (id, key).hash(&mut hash);
+                let slider = (hash.finish() >> 2) + (1 << 34);
+                if let Some(v) = ui.slider(slider, [ui.at(inner, 80.0, sw), cy - 2.0, sw, 4.0], value / max, accent, cx.rtl, 0.01) {
+                    let v = (v * max).round() as u32;
+                    if v != value as u32 {
+                        ui.act(if k == 1 { Act::DeviceVolume(id.into(), v) } else { Act::DeviceDelay(id.into(), v) });
+                    }
+                }
+                let val = format!("{value:.0}{unit}");
+                ui.label_ltr(&val, cx.size.small, 400, ui.at(inner, inner[2] - 50.0, 50.0), 50.0, cy, if cx.rtl { Align::Start } else { Align::End }, text_c);
+                ry += ROW;
             }
         }
     });
-    if let Some(id) = pick {
-        ui.act(Act::AudioDevice(id));
-    }
     top + view + 10.0
 }
 

@@ -2,6 +2,10 @@
 
 Ogni sezione `## <versione>` è mostrata nell'app (Impostazioni › Info) al primo avvio dopo l'aggiornamento a quella versione. Una voce per riga, con il trattino.
 
+## 3.0.19
+- Nel pannello Volume attiva Audio multi-output per ascoltare lo stesso audio su più cuffie. Puoi regolare il volume generale, il livello di ogni uscita e il ritardo delle uscite secondarie fino a 500 ms.
+- La duplicazione si disattiva se cambi l’uscita principale o scolleghi l’ultima uscita secondaria.
+
 ## 3.0.18
 - Da upstream 3.0.17: widget Antigravity (quote di 5 ore e settimanali dalla CLI agy) e pulsanti « Accedi con… » per Claude, ChatGPT, Gemini e Antigravity.
 - Notch dinamico: un widget lasciato in alto al centro dello schermo resta appeso lì (anche il lettore musicale).

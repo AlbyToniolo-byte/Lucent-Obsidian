@@ -534,6 +534,8 @@ export const es: Dictionary = {
   "volume.muted": "Silenciado",
   "volume.mute": "Silenciar",
   "volume.unmute": "Activar sonido",
+  "volume.multiOutput": "Varias salidas de audio",
+  "volume.delay": "Retardo",
   "volume.output": "Dispositivo de salida",
   "volume.unknownDevice": "Dispositivo desconocido",
   "volume.unavailable": "Sin salida de audio",

@@ -534,6 +534,8 @@ export const zh: Dictionary = {
   "volume.muted": "已静音",
   "volume.mute": "静音",
   "volume.unmute": "取消静音",
+  "volume.multiOutput": "多设备音频输出",
+  "volume.delay": "延迟",
   "volume.output": "输出设备",
   "volume.unknownDevice": "未知设备",
   "volume.unavailable": "没有音频输出",

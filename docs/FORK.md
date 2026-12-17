@@ -139,3 +139,14 @@ Decided 2026-12-15 while merging 3.0.17:
 - « Legacy mode » (`legacy_mode`, `set_legacy`, its row in the glass page): the user keeps the WinGlass look.
 - Bars made again 1.5 s after a screen change (`watch::Event::Monitors(bool)`, upstream #91): `watch.rs` stays ours and
   `keep_on_screen` puts back a dock left off screen.
+
+Decided 2026-12-17 for upstream 3.0.18–3.0.20 (fork already at its own 3.0.20, ~170 conflicts on a full merge):
+- No full merge: only bug fixes that apply cleanly, cherry-picked with `-x` (670de0a, 4d71950, df2d6b6, 3834e30, 9a1fc0b,
+  99563fb, 1018550, c1de5fb, 1a81bd7, 1bdd058, a353902, b9010af). `upstream/main` stays unmerged, so the next check
+  still lists these commits: a later full merge sees the same changes and resolves them alike.
+- Left out because they sit on upstream rewrites we have not taken (shared screen capture, per-monitor media,
+  adaptive bar, Start pin bar, new Win key helper): 800faf9 SMTC wake, 37d6152 two-GPU live glass, ee70286, d5d5f1e,
+  ec7ae71 retry after sleep, 7d6df2c Remote Desktop session (1bdd058 covers unlock / RDP / screen change), d316bff,
+  bc8261b, dda6ada, 064fdfa, 2a78586. 2ed8cf3 is already in the fork (« Resized not trusted »).
+- Upstream features of 3.0.18–3.0.20 (notch pages, jump lists, Start tools menu, bar text colour, dock presets,
+  bounce, lyric line, Hebrew…) not taken for now.

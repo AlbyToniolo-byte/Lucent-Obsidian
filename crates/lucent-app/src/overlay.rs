@@ -274,6 +274,8 @@ pub fn take_foreground(hwnd: HWND) {
     use windows::Win32::UI::WindowsAndMessaging::{BringWindowToTop, GetForegroundWindow, GetWindowThreadProcessId};
     unsafe {
         if SetForegroundWindow(hwnd).as_bool() && GetForegroundWindow() == hwnd {
+            // An already active dock can still lack keyboard focus, so typing produces WM_SYSCHAR and a beep.
+            let _ = SetFocus(Some(hwnd));
             return;
         }
         let fg = GetForegroundWindow();

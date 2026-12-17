@@ -14,8 +14,8 @@
 //! Nothing is read from another process: the data is what the app itself sent.
 
 use std::ffi::c_void;
-use std::sync::atomic::{AtomicIsize, Ordering};
-use std::time::Instant;
+use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
+use std::time::{Duration, Instant};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -132,7 +132,7 @@ fn record(n: &Notify) {
     let png = n
         .icon
         .filter(|h| *h != 0)
-        .and_then(|h| apps_enum::hicon_to_png(HICON(h as usize as *mut c_void)))
+        .and_then(|h| apps_enum::native_icon_png(HICON(h as usize as *mut c_void)))
         .map(|bytes| format!("data:image/png;base64,{}", STANDARD.encode(bytes)));
     let known = LIVE.lock().iter().any(|l| l.is(n));
     // Looked up outside the lock: a new icon only.
@@ -332,25 +332,38 @@ fn ask_for_icons(real: HWND) {
     }
 }
 
-/// Last time each process was asked again (`ask_again`).
-static ASKED: Lazy<Mutex<std::collections::HashMap<u32, Instant>>> = Lazy::new(|| Mutex::new(std::collections::HashMap::new()));
+/// When each process may be asked (again) (`ask_again`).
+static ASK_AT: Lazy<Mutex<std::collections::HashMap<u32, Instant>>> = Lazy::new(|| Mutex::new(std::collections::HashMap::new()));
 
-/// A running app whose icon the host never heard (it missed the first ask, or was busy starting): its own windows are
-/// asked again, at most once a minute per process, so its right-click menu becomes reachable.
+/// Left alone this long first: a program that is still starting adds its icon by itself, and « the taskbar is new »
+/// in the middle of that can break its start.
+const ASK_AFTER: Duration = Duration::from_secs(15);
+const ASK_EVERY: Duration = Duration::from_secs(60);
+
+/// The processes to ask now.
+fn due(ask_at: &mut std::collections::HashMap<u32, Instant>, pids: &std::collections::HashSet<u32>, now: Instant) -> Vec<u32> {
+    // Forgotten a while after their last turn: the process ended or got its icon.
+    ask_at.retain(|_, at| now.duration_since(*at) < 5 * ASK_EVERY);
+    pids.iter()
+        .copied()
+        .filter(|pid| {
+            let at = ask_at.entry(*pid).or_insert(now + ASK_AFTER);
+            let due = now >= *at;
+            if due {
+                *at = now + ASK_EVERY;
+            }
+            due
+        })
+        .collect()
+}
+
+/// A running app whose icon the host never heard (it missed the first ask): its own windows are asked again, at most
+/// once a minute per process, so its right-click menu becomes reachable.
 pub fn ask_again(pids: &std::collections::HashSet<u32>) {
     if HOST.load(Ordering::SeqCst) == 0 || pids.is_empty() {
         return;
     }
-    let now = Instant::now();
-    let due: Vec<u32> = {
-        let mut asked = ASKED.lock();
-        asked.retain(|_, at| now.duration_since(*at).as_secs() < 60);
-        let due: Vec<u32> = pids.iter().copied().filter(|p| !asked.contains_key(p)).collect();
-        for p in &due {
-            asked.insert(*p, now);
-        }
-        due
-    };
+    let due = due(&mut ASK_AT.lock(), pids, Instant::now());
     if due.is_empty() {
         return;
     }
@@ -419,16 +432,24 @@ fn raise(host: HWND, real: HWND) {
     }
 }
 
+/// Appbar calls running now: `tick` leaves the windows in this order until they are done.
+static BYPASS: AtomicU32 = AtomicU32::new(0);
+
 /// Temporarily place the tray host below Explorer's `Shell_TrayWnd` so `SHAppBarMessage` inside this process
 /// reaches Explorer directly instead of hitting our own `Shell_TrayWnd` proxy.
 pub(crate) fn bypass_for_shell<T>(f: impl FnOnce() -> T) -> T {
-    use windows::Win32::UI::WindowsAndMessaging::{SWP_NOMOVE, SWP_NOSIZE};
+    use windows::Win32::UI::WindowsAndMessaging::{HWND_BOTTOM, SWP_NOMOVE, SWP_NOSIZE};
+    BYPASS.fetch_add(1, Ordering::SeqCst);
     let host = HWND(HOST.load(Ordering::SeqCst) as *mut c_void);
     let real = taskbar::primary();
     let lowered = if !host.is_invalid() && unsafe { IsWindow(Some(host)) }.as_bool() {
         if let Some(real) = real {
             unsafe {
                 let _ = SetWindowPos(host, Some(real), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                // Behind a taskbar that is not topmost, a topmost host can still be found first.
+                if FindWindowW(w!("Shell_TrayWnd"), None).ok() == Some(host) {
+                    let _ = SetWindowPos(host, Some(HWND_BOTTOM), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                }
             }
             true
         } else {
@@ -438,7 +459,8 @@ pub(crate) fn bypass_for_shell<T>(f: impl FnOnce() -> T) -> T {
         false
     };
     let out = f();
-    if lowered {
+    // Not while the taskbar is being given back: Explorer's own stays in front then.
+    if BYPASS.fetch_sub(1, Ordering::SeqCst) == 1 && lowered && taskbar::replaced() {
         if let Some(real) = real {
             raise(host, real);
         }
@@ -453,7 +475,8 @@ fn tick() {
     match real {
         Some(real) if !alive => create_host(real),
         Some(real) => {
-            if unsafe { FindWindowW(w!("Shell_TrayWnd"), None) }.ok() != Some(host) {
+            // Not in the middle of an appbar call (`bypass_for_shell`), which needs Explorer's window first.
+            if BYPASS.load(Ordering::SeqCst) == 0 && unsafe { FindWindowW(w!("Shell_TrayWnd"), None) }.ok() != Some(host) {
                 raise(host, real);
             }
             // Apps that died without removing their icon.
@@ -513,6 +536,13 @@ pub fn start(app: HostRef) {
 mod tests {
     use super::*;
     use windows::Win32::UI::WindowsAndMessaging::WM_APP;
+
+    #[test]
+    fn a_starting_program_is_not_asked_for_its_icon() {
+        let (mut at, pids, t0) = (Default::default(), [7].into(), Instant::now());
+        let mut asked = |s: u64| due(&mut at, &pids, t0 + Duration::from_secs(s)) == [7];
+        assert_eq!([0, 5, 14, 15, 20, 74, 75].map(|s| asked(s)), [false, false, false, true, false, false, true]);
+    }
 
     fn blob(message: u32, flags: u32) -> Vec<u8> {
         let mut b = vec![0u8; 964];

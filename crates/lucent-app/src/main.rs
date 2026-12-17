@@ -20,6 +20,14 @@
 //! settings in `%APPDATA%\lucent\lucent.db`.
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+/// Signals RivaTuner Statistics Server (RTSS) not to hook this process or draw its OSD overlay
+/// over the dock's DirectComposition/DX12 swapchain. Users can still override with `ForceHooking=1`
+/// in RTSS if desired.
+#[used]
+#[unsafe(no_mangle)]
+#[allow(non_upper_case_globals)]
+pub static RTSSHooksCompatibility: u32 = 0;
+
 mod ambiance;
 mod automations;
 mod diag;
@@ -1427,6 +1435,7 @@ impl App {
         // The main dock is excluded right away (snapshot mode lets the core drop it once its still is taken); an
         // extra dock's capture thread sets its own exclusion before its first read.
         overlay::prepare(hwnd, index == 0 && body == Body::Live && !self.snapshot());
+        overlay::ignore_alt_f4(hwnd);
 
         let instance = self.gpus.first().map(|g| g.instance.clone()).unwrap_or_else(lucent_render::instance);
         let surface = instance.create_surface(window.clone()).map_err(|e| format!("create_surface: {e}"))?;
@@ -1527,6 +1536,7 @@ impl App {
     fn sync_bars(&mut self, event_loop: &ActiveEventLoop) -> Result<(), String> {
         // Settings › Avancé › « GPU »: what every dock's device is asked for (a change rebuilds the docks).
         lucent_render::set_gpu_choice(gpu_choice(&self.settings));
+        lucent_render::set_desktop_pc(!lucent_core::win32::power::has_battery());
         let wanted = self.wanted(event_loop)?;
         let same = wanted.len() == self.bars.len()
             && wanted.iter().zip(&self.bars).all(|(m, b)| m.hmonitor() == b.monitor.hmonitor() && self.base(m).map(|x| x.1) == Some(b.monitor_rect));
@@ -3382,6 +3392,24 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             UserEvent::Shell(shell::Event::SearchHotkey) => self.on_search_hotkey(),
+            UserEvent::Shell(shell::Event::DisplayReturned) => {
+                lucent_core::win32::exit_log("lucent-obsidian: screens changed or session back, docks placed again");
+                // As after an Explorer restart: the taskbar hidden again and every band registered again.
+                if let Some(t) = &self.taskbar {
+                    t.explorer_restarted();
+                }
+                if let Err(e) = self.sync_bars(event_loop) {
+                    self.error = Some(e);
+                    self.quit(event_loop, concat!("main.rs:", line!()));
+                    return;
+                }
+                for bar in &mut self.bars {
+                    if !bar.full && !bar.auto_hidden && !bar.visible() {
+                        bar.show();
+                    }
+                }
+                self.watch.poke();
+            }
             UserEvent::Shell(shell::Event::Foreground) => {
                 switcher::note_foreground();
                 self.watch.poke();
@@ -3480,8 +3508,8 @@ impl ApplicationHandler<UserEvent> for App {
                 } else {
                     let Some((work, _)) = self.bars.first().and_then(|b| overlay::areas(hmonitor(&b.monitor))) else { return };
                     let s = self.bars.first().map_or(1.0, |b| b.scale);
-                    let n = self.pinned.iter().filter(|p| p.desk).count() as f64;
-                    let pos = (work.right - (380.0 * s) as i32, work.top + ((40.0 + 48.0 * n) * s) as i32);
+                    // Start on this monitor. The settled layout uses the measured card size.
+                    let pos = ((work.right - (380.0 * s) as i32).max(work.left), work.top + (40.0 * s) as i32);
                     let item = widgets::Item { instance: format!("desk-{id}"), widget: id.into(), span: widgets::Span::Two };
                     self.open_pinned(event_loop, &pinned::Saved { item, pos, notch: false, desk: true });
                 }
@@ -3840,6 +3868,7 @@ impl ApplicationHandler<UserEvent> for App {
                 p.save_at = Some(now + Duration::from_millis(40));
             }
         } else if self.pinned.iter().any(|p| p.save_at.is_some_and(|t| now >= t)) {
+            pinned::settle_desktop(&mut self.pinned);
             for p in &mut self.pinned {
                 p.save_at = None;
             }
@@ -4006,11 +4035,17 @@ fn same<T: serde::Serialize>(a: &T, b: &T) -> bool {
     serde_json::to_value(a).ok() == serde_json::to_value(b).ok()
 }
 
+/// AltGr reports itself as Ctrl+Alt: a character it types (AltGr+V on Polish, Czech or German) must reach the
+/// field, not be taken for a Ctrl shortcut.
+fn ctrl_combo(mods: ModifiersState) -> bool {
+    mods.control_key() && !mods.alt_key()
+}
+
 /// A pressed key as the widgets' text fields read it (Ctrl+V pastes the clipboard's text on one line).
 /// shortcut: no double-click word selection or undo; add them to `Caret` if fields grow.
 fn key_in(event: &winit::event::KeyEvent, mods: ModifiersState) -> Option<KeyIn> {
     use winit::keyboard::{KeyCode, PhysicalKey};
-    let (ctrl, shift) = (mods.control_key(), mods.shift_key());
+    let (ctrl, shift) = (ctrl_combo(mods), mods.shift_key());
     // Ctrl shortcuts by key position, as Windows does: on a Russian or Arabic layout the A key types no "a".
     if ctrl {
         if let PhysicalKey::Code(code) = event.physical_key {
@@ -4436,6 +4471,16 @@ mod tests {
         assert_eq!(pill_luminance(&px, 8, [0, 0, 2, 2]), 0.0);
         // Pure blue (B first in BGRA) weighs 0.0722.
         assert!((pill_luminance(&[255, 0, 0, 255], 1, [0, 0, 1, 1]) - 0.0722).abs() < 1e-5);
+    }
+
+    #[test]
+    fn altgr_types_a_character_instead_of_running_a_shortcut() {
+        use winit::keyboard::ModifiersState;
+        assert!(ctrl_combo(ModifiersState::CONTROL));
+        assert!(ctrl_combo(ModifiersState::CONTROL | ModifiersState::SHIFT));
+        assert!(!ctrl_combo(ModifiersState::ALT), "Alt alone is no Ctrl");
+        // The right Alt (AltGr) arrives as Ctrl+Alt and must not turn into Ctrl+A / C / X / V.
+        assert!(!ctrl_combo(ModifiersState::CONTROL | ModifiersState::ALT));
     }
 
     #[test]

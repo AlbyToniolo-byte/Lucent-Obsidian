@@ -580,6 +580,13 @@ impl<'a> Ui<'a> {
         }
     }
 
+    pub fn native_png_icon(&mut self, key: &str, r: [f32; 4]) -> bool {
+        let Some(edge) = crate::ui::icons::png_max_edge(key) else { return false };
+        let rect = crate::ui::icons::native_icon_rect(r, edge, self.p.s);
+        self.app_icon(key, rect);
+        true
+    }
+
     /// The icon layer `key` in `r` if it is loaded (asked of the loader either way). False: draw a stand-in.
     pub fn loaded_icon(&mut self, key: &str, r: [f32; 4]) -> bool {
         self.icons.push(key.to_string());
@@ -989,6 +996,11 @@ impl<'a> Ui<'a> {
     /// The text of a field in `r` (no frame): placeholder when empty; with a `caret`, the selection, the caret, the
     /// text scrolled to keep the caret in view, and a press placing the caret (a drag selects).
     pub fn edit_line(&mut self, r: [f32; 4], text: &str, placeholder: &str, caret: Option<&mut Caret>, size: f32) {
+        // During layout a field can be narrower than its caret, reversing the clamp bounds.
+        const CARET_WIDTH: f32 = 1.5;
+        if !r[2].is_finite() || r[2] < CARET_WIDTH {
+            return;
+        }
         let t = self.t();
         let (text_c, faint, accent) = (t.text, t.faint, t.accent);
         let cy = r[1] + r[3] / 2.0;
@@ -1044,8 +1056,8 @@ impl<'a> Ui<'a> {
             } else {
                 ui.text(text, size, 400, l, cy, text_c);
             }
-            let x = x_of(ui, l, caret.at).clamp(r[0], r[0] + r[2] - 1.5);
-            ui.quad(Quad::new(x, cy - size * 0.6, 1.5, size * 1.2, accent));
+            let x = x_of(ui, l, caret.at).clamp(r[0], r[0] + r[2] - CARET_WIDTH);
+            ui.quad(Quad::new(x, cy - size * 0.6, CARET_WIDTH, size * 1.2, accent));
         });
     }
 }

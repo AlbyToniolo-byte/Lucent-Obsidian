@@ -338,6 +338,13 @@ pub enum GpuChoice {
 
 static CHOICE: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
 
+static DESKTOP_PC: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// This PC has no battery: the automatic choice may use the dedicated card (see `Gpu::new`).
+pub fn set_desktop_pc(desktop: bool) {
+    DESKTOP_PC.store(desktop, std::sync::atomic::Ordering::Relaxed);
+}
+
 /// What every `Gpu::new` asks for from now on (the docks are rebuilt when the setting changes).
 pub fn set_gpu_choice(choice: GpuChoice) {
     use std::sync::atomic::Ordering;
@@ -368,6 +375,8 @@ pub struct Gpu {
     pub is_software: bool,
     /// The preference this device was made for (a forced choice ignores the monitor's scan-out GPU).
     pub choice: GpuChoice,
+    /// The integrated GPU this device stands in for (see `new`).
+    avoided: Option<(u32, u32)>,
 }
 
 impl Gpu {
@@ -389,6 +398,12 @@ impl Gpu {
                 list.push(a);
             }
         };
+        // AMD's integrated GPUs lose ~260 KB in D3D12Core at every DirectComposition present (#163): a desktop PC with
+        // another card draws on that one. Not a laptop: it would keep its big GPU awake on battery.
+        let is_amd_igpu = |a: &wgpu::Adapter| a.get_info().vendor == 0x1002 && a.get_info().device_type == wgpu::DeviceType::IntegratedGpu;
+        let avoided = (gpu_choice() == GpuChoice::Auto && DESKTOP_PC.load(std::sync::atomic::Ordering::Relaxed) && all.iter().any(|a| a.get_info().device_type == wgpu::DeviceType::DiscreteGpu))
+            .then(|| all.iter().find(|a| is_amd_igpu(a)).map(|a| (a.get_info().vendor, a.get_info().device)))
+            .flatten();
         if let Some((vendor, device)) = scanout {
             if let Some(a) = all.iter().find(|a| (a.get_info().vendor, a.get_info().device) == (vendor, device)) {
                 push(a.clone(), &mut candidates);
@@ -419,6 +434,9 @@ impl Gpu {
         };
         if let Some(wanted) = forced {
             candidates.sort_by_key(|a| a.get_info().device_type != wanted);
+        } else if avoided.is_some() {
+            // Still ahead of the software renderer, as a fallback.
+            candidates.sort_by_key(|a| (a.get_info().device_type == wgpu::DeviceType::Cpu, is_amd_igpu(a)));
         }
         // `LUCENT_SOFTWARE_GPU=1`: WARP first, for a GPU whose driver accepts the device but draws nothing right.
         if std::env::var_os("LUCENT_SOFTWARE_GPU").is_some_and(|v| v == "1") {
@@ -468,14 +486,14 @@ impl Gpu {
         }
         let info = adapter.get_info();
         let is_software = info.device_type == wgpu::DeviceType::Cpu;
-        Ok(Gpu { instance: instance.clone(), ids: (info.vendor, info.device), choice, adapter, device, queue, is_software })
+        Ok(Gpu { instance: instance.clone(), ids: (info.vendor, info.device), choice, avoided, adapter, device, queue, is_software })
     }
 
     /// This device can drive a window on the monitor scanned out by `scanout` without a cross-adapter copy.
     pub fn serves(&self, scanout: Option<(u32, u32)>, surface: &wgpu::Surface<'static>) -> bool {
         // A forced processor is the same on every monitor, whatever scans it out; an automatic one must own the
-        // monitor's output (no cross-adapter copy per present).
-        let ids_match = self.choice != GpuChoice::Auto || scanout.is_none_or(|ids| ids == self.ids);
+        // monitor's output (no cross-adapter copy per present), but for the one `new` steps around.
+        let ids_match = self.choice != GpuChoice::Auto || scanout.is_none_or(|ids| ids == self.ids || Some(ids) == self.avoided);
         ids_match && self.adapter.is_surface_supported(surface)
     }
 }
@@ -622,6 +640,7 @@ impl GlassRenderer {
         self.staged += bytes as u64;
         if self.staged > 16 << 20 {
             self.queue.submit(std::iter::empty());
+            let _ = self.device.poll(wgpu::PollType::Poll);
             self.staged = 0;
         }
     }
@@ -765,6 +784,7 @@ impl GlassRenderer {
         self.queue.submit([encoder.finish()]);
         self.staged = 0;
         self.queue.present(frame);
+        let _ = self.device.poll(wgpu::PollType::Poll);
         self.text.trim();
         true
     }

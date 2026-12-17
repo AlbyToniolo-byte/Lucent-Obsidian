@@ -132,6 +132,62 @@ pub struct Pinned {
     rest: (f32, f32),
 }
 
+/// Keep a valid drop exactly as placed. Otherwise try the edges of the work area
+/// and of each occupied card, including a flush fit when the gutter won't fit.
+fn desk_position(work: RECT, card: RECT, occupied: &[RECT], gap: i32) -> (i32, i32) {
+    let (w, h) = (card.right - card.left, card.bottom - card.top);
+    let xmax = (work.right - w).max(work.left);
+    let ymax = (work.bottom - h).max(work.top);
+    let x = card.left.clamp(work.left, xmax);
+    let y = card.top.clamp(work.top, ymax);
+    let overlap = |x: i32, y: i32, pad: i32| -> i64 {
+        occupied.iter().map(|r| {
+            let dx = (x + w).min(r.right + pad) - x.max(r.left - pad);
+            let dy = (y + h).min(r.bottom + pad) - y.max(r.top - pad);
+            i64::from(dx.max(0)) * i64::from(dy.max(0))
+        }).sum()
+    };
+    if overlap(x, y, 0) == 0 {
+        return (x, y);
+    }
+    let mut xs = vec![x, work.left, xmax];
+    let mut ys = vec![y, work.top, ymax];
+    for r in occupied {
+        for pad in [gap, 0] {
+            xs.extend([r.left - w - pad, r.right + pad]);
+            ys.extend([r.top - h - pad, r.bottom + pad]);
+        }
+    }
+    // If the screen is full, minimize the covered area before travel distance.
+    xs.into_iter().filter(|&a| (work.left..=xmax).contains(&a))
+        .flat_map(|a| ys.iter().copied().map(move |b| (a, b)))
+        .filter(|&(_, b)| (work.top..=ymax).contains(&b))
+        .min_by_key(|&(a, b)| {
+            let distance = i64::from(a - x).pow(2) + i64::from(b - y).pow(2);
+            (overlap(a, b, 0), overlap(a, b, gap), distance)
+        })
+        .unwrap_or((x, y))
+}
+
+/// Run once after movement has settled, never during the native drag loop.
+pub fn settle_desktop(pins: &mut [Pinned]) {
+    use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONEAREST, MonitorFromRect};
+    let mut occupied: Vec<_> = pins.iter().filter(|p| p.desk && p.save_at.is_none())
+        .map(|p| p.panel.card_screen()).collect();
+    for pin in pins.iter_mut().filter(|p| p.desk && p.save_at.is_some()) {
+        let panel = &mut pin.panel;
+        let card = panel.card_screen();
+        let monitor = unsafe { MonitorFromRect(&card, MONITOR_DEFAULTTONEAREST) };
+        if let Some((work, _)) = crate::overlay::areas(monitor) {
+            let pos = desk_position(work, card, &occupied, (12.0 * panel.scale).round() as i32);
+            if pos != panel.pos {
+                panel.place(pos);
+            }
+        }
+        occupied.push(panel.card_screen());
+    }
+}
+
 impl Pinned {
     pub fn new(event_loop: &ActiveEventLoop, gpus: &mut Vec<Gpu>, saved: &Saved, size: &Size, lang: Lang, exclude: bool) -> Result<Pinned, String> {
         let widget = widgets::make(&saved.item.widget).ok_or_else(|| format!("unknown widget {}", saved.item.widget))?;
@@ -151,6 +207,9 @@ impl Pinned {
             panel.radius = 22.0;
         }
         let mut p = Pinned { panel, item: saved.item.clone(), widget, press: None, save_at: None, wake: None, cover: None, big: false, notch: false, desk: saved.desk, hover: false, grow: 0.0, step_at: Instant::now(), rest: (0.0, 0.0) };
+        if saved.desk {
+            p.save_at = Some(Instant::now() + Duration::from_millis(80));
+        }
         if saved.notch {
             p.set_notch(true, size);
         }
@@ -353,15 +412,14 @@ impl Pinned {
             if photo {
                 widget.tile(ui, r, crate::widgets::Span::Two);
             } else {
-                let w = widget.flyout_width(ui.cx).unwrap_or(320.0);
-                let h = widget.flyout(ui, [r[0] + DESK_PAD, r[1] + DESK_PAD, r[2] - 2.0 * DESK_PAD, 2000.0]);
-                want = Some((w + 2.0 * DESK_PAD, (h + 2.0 * DESK_PAD).max(64.0).round()));
+                want = Some(desk_flyout(widget.as_mut(), ui, r));
             }
             // No flyout to open or close here.
             ui.toggle_flyout = false;
             ui.close_flyout = false;
         });
         if let Some(c) = want.filter(|c| (c.0 - self.panel.card.0).abs() > 0.5 || (c.1 - self.panel.card.1).abs() > 0.5) {
+            self.save_at = Some(Instant::now() + Duration::from_millis(80));
             self.panel.resize(c);
             self.panel.redraw();
         }
@@ -369,10 +427,79 @@ impl Pinned {
     }
 }
 
+fn desk_flyout(widget: &mut dyn DockWidget, ui: &mut widgets::ui::Ui, r: [f32; 4]) -> (f32, f32) {
+    // The initial 320 px card is only a placeholder. Measure at the final content width.
+    let w = widget.flyout_width(ui.cx).unwrap_or(320.0);
+    let h = widget.flyout(ui, [r[0] + DESK_PAD, r[1] + DESK_PAD, w, 2000.0]);
+    (w + 2.0 * DESK_PAD, (h + 2.0 * DESK_PAD).max(64.0).round())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::widgets::Span;
+
+    struct Fixed;
+    impl crate::dock::Measure for Fixed {
+        fn measure(&mut self, _: &str, _: lucent_render::TextStyle) -> [f32; 2] {
+            [49.0, 16.0]
+        }
+        fn has_icons(&self) -> bool {
+            true
+        }
+    }
+
+    fn with_ui(f: impl FnOnce(&mut widgets::ui::Ui)) {
+        let parts = widgets::CxParts {
+            settings: &Default::default(),
+            theme: &crate::ui::theme::theme("dark", ""),
+            size: &crate::ui::theme::size("medium"),
+            lang: Lang::En,
+            now: chrono::Local::now(),
+            card_radius: 14.0,
+            icons: &Default::default(),
+            pictures: &Default::default(),
+        };
+        let data = Data::default();
+        let cx = parts.cx(&data, "desk-calendar");
+        let mut p = crate::ui::paint::Painter::new(1.0, (366.0, 246.0));
+        f(&mut widgets::ui::Ui::new(&mut p, &mut Fixed, &mut Default::default(), &mut Vec::new(), &cx, 1.0));
+    }
+
+    #[test]
+    fn desk_calendar_first_frame_uses_full_width() {
+        with_ui(|ui| {
+            let mut widget = widgets::make("calendar").unwrap();
+            let size = desk_flyout(widget.as_mut(), ui, [23.0, 23.0, 320.0, 200.0]);
+            assert_eq!(size.0, 640.0 + 2.0 * DESK_PAD);
+            assert_eq!(size, desk_flyout(widget.as_mut(), ui, [23.0, 23.0, size.0, size.1]));
+        });
+    }
+
+    #[test]
+    fn desktop_widgets_draw_on_the_initial_card() {
+        for &id in DESK {
+            with_ui(|ui| {
+                let mut widget = widgets::make(id).unwrap();
+                if id == "media-frame" {
+                    widget.tile(ui, [23.0, 23.0, DESK_PHOTO.0, DESK_PHOTO.1], Span::Two);
+                } else {
+                    let (w, h) = desk_flyout(widget.as_mut(), ui, [23.0, 23.0, 320.0, 200.0]);
+                    assert!(w.is_finite() && w > 0.0 && h.is_finite() && h >= 64.0, "{id}");
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn focused_field_narrower_than_caret_is_safe() {
+        with_ui(|ui| {
+            for w in [-131.0, 0.0, 1.0, 1.5] {
+                ui.edit_line([420.0, 0.0, w, 28.0], "", "", Some(&mut Default::default()), 12.5);
+            }
+        });
+    }
+
 
     #[test]
     fn the_saved_list_round_trips_and_drops_unknown_widgets() {
@@ -392,5 +519,36 @@ mod tests {
         assert!(!in_notch_zone((2880 + 400, 30), mon, 1.0));
         assert!(!in_notch_zone((2880, 200), mon, 1.0));
         assert_eq!(notch_pos(mon, 200.0, 1.5), (2880 - 150, -30));
+    }
+
+    fn rect(left: i32, top: i32, w: i32, h: i32) -> RECT {
+        RECT { left, top, right: left + w, bottom: top + h }
+    }
+
+    #[test]
+    fn calendar_restores_inside_the_screen_clear_of_the_photo() {
+        let work = rect(0, 0, 2560, 1440);
+        let photo = rect(2180, 40, 240, 240);
+        let calendar = rect(2180, 88, 668, 364);
+        let pos = desk_position(work, calendar, &[photo], 12);
+        assert_eq!(pos, (1892, 292));
+        assert_eq!(desk_position(work, rect(pos.0, pos.1, 668, 364), &[photo], 12), pos);
+    }
+
+    #[test]
+    fn desktop_drop_respects_secondary_work_area_and_manual_positions() {
+        let work = rect(-1920, 30, 1920, 1000);
+        assert_eq!(desk_position(work, rect(-2100, 0, 360, 360), &[], 18), (-1920, 30));
+        assert_eq!(desk_position(work, rect(-50, 900, 360, 360), &[], 18), (-360, 670));
+        assert_eq!(desk_position(work, rect(-650, 95, 360, 360), &[rect(-289, 95, 150, 150)], 18), (-650, 95));
+    }
+
+    #[test]
+    fn desktop_finds_tight_spaces_and_handles_oversized_cards() {
+        let work = rect(0, 0, 600, 400);
+        let taken = [rect(0, 0, 300, 400), rect(300, 0, 300, 200)];
+        assert_eq!(desk_position(work, rect(30, 20, 300, 200), &taken, 12), (300, 200));
+        assert_eq!(desk_position(work, rect(125, 125, 668, 450), &taken, 12), (0, 0));
+        assert_eq!(desk_position(work, rect(0, 0, 400, 400), &taken[..1], 12), (200, 0));
     }
 }

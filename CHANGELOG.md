@@ -2,6 +2,12 @@
 
 Ogni sezione `## <versione>` è mostrata nell'app (Impostazioni › Info) al primo avvio dopo l'aggiornamento a quella versione. Una voce per riga, con il trattino.
 
+## 3.0.21
+- Correzioni da upstream 3.0.18–3.0.20: Alt+F4 su un dock non chiude più Lucent; AltGr scrive il suo carattere nei campi di testo.
+- I dock tornano al loro posto dopo Desktop remoto, uno sblocco o un cambio di schermo.
+- Meno memoria usata con le grafiche AMD integrate; calendario sul desktop senza crash e widget del desktop dentro l’area di lavoro.
+- Icone della tray più nitide e icone nascoste più affidabili mentre un programma si avvia.
+
 ## 3.0.20
 - Apri la ricerca per ritrovare le ultime sei app, i file e le cartelle aperti. Con «Cancella» azzeri la cronologia locale e le preferenze apprese.
 - Digita una lettera per vedere per primo il risultato che apri più spesso con quell’iniziale, anche quando di solito scrivi più lettere.

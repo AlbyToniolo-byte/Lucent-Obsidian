@@ -15,6 +15,7 @@ use serde_json::Value;
 use super::answer::{self, Answer};
 use super::data::{flag, list, text};
 use super::caret::{self, Caret};
+use super::search_history::{self, Target};
 use super::say::{self, Say};
 use super::ui::{KeyIn, RED, Ui, glyph};
 use crate::dock::Button;
@@ -227,7 +228,7 @@ impl Search {
     pub(super) fn items(&self, cx: &Cx) -> Vec<Item> {
         let q = self.query.trim();
         if q.is_empty() {
-            return Vec::new();
+            return search_history::recent();
         }
         // « #text »: only clipboard texts, from the first letter (a lone « # » lists the latest).
         if let Some(cq) = q.strip_prefix('#') {
@@ -275,6 +276,7 @@ impl Search {
         if looks_like_url(q) {
             out.push(Item::Url(q.to_string()));
         }
+        search_history::promote(q, &mut out);
         out.push(Item::Web(q.to_string()));
         out
     }
@@ -297,9 +299,10 @@ impl Search {
     /// Run a row. False: it waits for a second Enter (Restart, Shut down).
     pub(super) fn run(&mut self, ui: &mut Ui, item: &Item) -> bool {
         let admin = std::mem::take(&mut self.admin);
+        let initial = fold(self.query.trim().trim_start_matches('/').trim()).chars().next().filter(|c| c.is_alphanumeric());
         match item {
-            Item::Path { path, .. } => ui.act(Act::OpenPath(path.clone())),
-            Item::App { path, .. } => ui.act(if admin { Act::LaunchAdmin(path.clone()) } else { Act::Launch(path.clone()) }),
+            Item::Path { path, name, is_dir, .. } => ui.act(Act::SearchOpen(Target::Reveal { path: path.clone(), name: name.clone(), is_dir: *is_dir }, None, false)),
+            Item::App { name, path, folder } => ui.act(Act::SearchOpen(Target::App { name: name.clone(), path: path.clone(), folder: folder.clone() }, initial, admin)),
             Item::Action(i) => {
                 let cmd = ACTIONS[*i].0;
                 let confirm = matches!(cmd, Cmd::Power(PowerAction::Restart | PowerAction::Shutdown));
@@ -333,9 +336,7 @@ impl Search {
             }
             Item::Clip { id, .. } => ui.act(Act::ClipPaste(*id)),
             Item::Widget(id) => ui.act(Act::AddWidget(id)),
-            // A folder opens in Explorer, a file in its own app.
-            Item::File { path, is_dir: true, .. } => ui.act(Act::OpenPath(path.clone())),
-            Item::File { path, .. } => ui.act(Act::Open(path.clone())),
+            Item::File { name, path, is_dir } => ui.act(Act::SearchOpen(Target::File { name: name.clone(), path: path.clone(), is_dir: *is_dir }, initial, false)),
             Item::Url(u) => ui.act(Act::Open(if u.starts_with("http://") || u.starts_with("https://") { u.clone() } else { format!("https://{u}") })),
             Item::Web(q) => ui.act(Act::Open(format!("https://www.bing.com/search?q={}", encode(q)))),
         }
@@ -561,8 +562,17 @@ impl DockWidget for Search {
         let items = self.items(cx);
         let q = self.query.trim().to_string();
         if q.is_empty() {
-            ui.label(cx.t("search.hint"), small, 400, r[0], r[2], y + 8.0, Align::Start, faint);
-            return y + 16.0 - r[1];
+            if items.is_empty() {
+                ui.label(cx.t("search.hint"), small, 400, r[0], r[2], y + 8.0, Align::Start, faint);
+                return y + 16.0 - r[1];
+            }
+            ui.label(cx.t("clipboard.recent"), small, 500, r[0], r[2], y + 10.0, Align::Start, muted_c);
+            let (_, clear) = ui.pill_button(if cx.rtl { r[0] } else { r[0] + r[2] }, y + 10.0, cx.t("clipboard.clear"), 11.5, !cx.rtl);
+            if clear {
+                ui.act(Act::ClearSearchHistory);
+                self.selected = 0;
+            }
+            y += 28.0;
         }
         let looks_path = looks_like_path(&q);
         let clip_q = q.starts_with('#');

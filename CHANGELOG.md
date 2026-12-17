@@ -2,6 +2,10 @@
 
 Ogni sezione `## <versione>` è mostrata nell'app (Impostazioni › Info) al primo avvio dopo l'aggiornamento a quella versione. Una voce per riga, con il trattino.
 
+## 3.0.20
+- Apri la ricerca per ritrovare le ultime sei app, i file e le cartelle aperti. Con «Cancella» azzeri la cronologia locale e le preferenze apprese.
+- Digita una lettera per vedere per primo il risultato che apri più spesso con quell’iniziale, anche quando di solito scrivi più lettere.
+
 ## 3.0.19
 - Nel pannello Volume attiva Audio multi-output per ascoltare lo stesso audio su più cuffie. Puoi regolare il volume generale, il livello di ogni uscita e il ritardo delle uscite secondarie fino a 500 ms.
 - La duplicazione si disattiva se cambi l’uscita principale o scolleghi l’ultima uscita secondaria.

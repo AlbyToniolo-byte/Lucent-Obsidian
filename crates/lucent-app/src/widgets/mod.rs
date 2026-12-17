@@ -36,6 +36,7 @@ pub mod prayer;
 mod provider;
 mod revenue;
 mod search;
+mod search_history;
 mod social;
 pub(crate) mod start;
 mod steam;

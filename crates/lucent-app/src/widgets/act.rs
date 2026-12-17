@@ -73,8 +73,8 @@ pub enum Act {
     ClipClear,
     /// An app / shortcut / AppsFolder target (`apps_enum::launch`).
     Launch(String),
-    /// « Exécuter en tant qu'administrateur » on a search result (UAC prompt).
-    LaunchAdmin(String),
+    SearchOpen(super::search_history::Target, Option<char>, bool),
+    ClearSearchHistory,
     /// Right click on a search result's app: the dock opens its glass context menu for this path (dock.rs takes
     /// it out of the frame's acts, it never runs here).
     PathMenu(String),
@@ -83,8 +83,6 @@ pub enum Act {
     StartAppMenu { target: String, name: String, pinned: bool, local: bool },
     /// A URI or folder through the shell.
     Open(String),
-    /// A typed local path (folder -> Explorer, file -> revealed).
-    OpenPath(String),
     OpenRecent(String),
     Desktop(usize),
     NewDesktop,
@@ -395,6 +393,7 @@ impl Runner {
         let (tx, rx) = mpsc::channel::<Act>();
         let _ = FAILURES.set(host.clone());
         let _ = std::thread::Builder::new().name("lucent-act".into()).spawn(move || {
+            super::search_history::load(&host);
             while let Ok(mut act) = rx.recv() {
                 // Latest intent wins: a drag queues many.
                 while let Ok(next) = rx.try_recv() {
@@ -875,10 +874,13 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
         Act::Launch(t) if t == ACCOUNTS => emit("open:accounts", Value::Null),
         Act::Launch(t) => slow("launch", move || report("launch", apps_enum::launch(&t))),
         Act::PathMenu(_) | Act::StartAppMenu { .. } => {}
-        Act::LaunchAdmin(t) => slow("launch", move || report("launch as admin", apps_enum::launch_admin(&t))),
+        Act::SearchOpen(target, initial, admin) => {
+            let host = host.clone();
+            slow("search", move || report("search", target.open(&host, initial, admin)));
+        }
+        Act::ClearSearchHistory => report("clear history", super::search_history::clear(host)),
         Act::BatterySaver(on) => slow("saver", move || report("battery saver", lucent_core::win32::power::set_battery_saver(on))),
         Act::Open(t) => slow("open", move || report("open", apps_enum::shell_open(&t, None))),
-        Act::OpenPath(p) => slow("open", move || report("open path", app_search::open_path(&p))),
         Act::OpenRecent(p) => slow("recent", move || report("recent", recent::open(&p))),
         Act::Desktop(i) => {
             let host = host.clone();

@@ -534,6 +534,8 @@ export const ar: Dictionary = {
   "volume.muted": "مكتوم",
   "volume.mute": "كتم الصوت",
   "volume.unmute": "إلغاء الكتم",
+  "volume.multiOutput": "مخارج صوت متعددة",
+  "volume.delay": "التأخير",
   "volume.output": "جهاز الإخراج",
   "volume.unknownDevice": "جهاز غير معروف",
   "volume.unavailable": "لا يوجد إخراج صوتي",

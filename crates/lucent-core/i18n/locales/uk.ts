@@ -462,6 +462,8 @@ export const uk: Dictionary = {
   "volume.muted": "Без звуку",
   "volume.mute": "Вимкнути звук",
   "volume.unmute": "Увімкнути звук",
+  "volume.multiOutput": "Кілька аудіовиходів",
+  "volume.delay": "Затримка",
   "volume.output": "Пристрій виведення",
   "volume.unknownDevice": "Невідомий пристрій",
   "volume.unavailable": "Немає виведення звуку",

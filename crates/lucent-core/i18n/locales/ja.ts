@@ -534,6 +534,8 @@ export const ja: Dictionary = {
   "volume.muted": "ミュート中",
   "volume.mute": "ミュート",
   "volume.unmute": "ミュート解除",
+  "volume.multiOutput": "複数の音声出力",
+  "volume.delay": "遅延",
   "volume.output": "出力デバイス",
   "volume.unknownDevice": "不明なデバイス",
   "volume.unavailable": "オーディオ出力なし",

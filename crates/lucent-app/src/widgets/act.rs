@@ -42,6 +42,10 @@ pub enum Act {
     VolumeStep(i32),
     Mute(bool),
     AudioDevice(String),
+    MultiOutput(bool),
+    Mirror(String, bool),
+    DeviceVolume(String, u32),
+    DeviceDelay(String, u32),
     AppVolume(u32, u32),
     AppMute(u32, bool),
     Media(MediaCommand),
@@ -396,6 +400,7 @@ impl Runner {
                 while let Ok(next) = rx.try_recv() {
                     let same = matches!((&act, &next), (Act::Volume(_), Act::Volume(_)) | (Act::Seek(_), Act::Seek(_)))
                         || matches!((&act, &next), (Act::Brightness(a, _), Act::Brightness(b, _)) if a == b)
+                        || matches!((&act, &next), (Act::DeviceVolume(a, _), Act::DeviceVolume(b, _)) | (Act::DeviceDelay(a, _), Act::DeviceDelay(b, _)) if a == b)
                         || matches!((&act, &next), (Act::AppVolume(a, _), Act::AppVolume(b, _)) if a == b);
                     if !same {
                         run(act, &host, &rt, &poller);
@@ -635,6 +640,10 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
         Act::VolumeStep(d) => report("volume", audio::step(d).map(drop)),
         Act::Mute(m) => report("mute", audio::set_mute(Some(m)).map(drop)),
         Act::AudioDevice(id) => report("output device", audio::set_default_device(id).map(drop)),
+        Act::MultiOutput(on) => report("multi-output", audio::set_multi_output(on).map(drop)),
+        Act::Mirror(id, on) => report("mirror output", audio::set_mirrored(id, on).map(drop)),
+        Act::DeviceVolume(id, v) => report("device volume", audio::set_device_volume(id, v).map(drop)),
+        Act::DeviceDelay(id, ms) => report("output delay", audio::set_delay(id, ms).map(drop)),
         Act::AppVolume(pid, v) => match audio::set_app_volume(pid, v) {
             Ok(l) => emit("mixer", value(&l)),
             Err(e) => report("app volume", Err(e)),

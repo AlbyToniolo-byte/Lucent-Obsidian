@@ -534,6 +534,8 @@ export const tr: Dictionary = {
   "volume.muted": "Sessiz",
   "volume.mute": "Sesi kapat",
   "volume.unmute": "Sesi aç",
+  "volume.multiOutput": "Çoklu ses çıkışı",
+  "volume.delay": "Gecikme",
   "volume.output": "Çıkış aygıtı",
   "volume.unknownDevice": "Bilinmeyen aygıt",
   "volume.unavailable": "Ses çıkışı yok",

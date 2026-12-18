@@ -421,6 +421,13 @@ impl Search {
         clicked
     }
 
+    fn clear_on_right_click(&mut self, ui: &mut Ui, field: [f32; 4]) {
+        if !self.query.is_empty() && ui.clicked_with(field, Button::Right) {
+            self.set_query(ui, String::new());
+            ui.toggle_flyout = !ui.open;
+        }
+    }
+
     pub(super) fn set_query(&mut self, ui: &mut Ui, q: String) {
         self.query = q;
         self.selected = 0;
@@ -455,6 +462,7 @@ impl DockWidget for Search {
             ui.glyph(glyph::SEARCH, 15.0, r[0] + r[2] / 2.0, cy, muted);
             return;
         }
+        self.clear_on_right_click(ui, r);
         ui.glyph(glyph::SEARCH, 15.0, ui.at(r, 8.0, 24.0) + 12.0, cy, muted);
         let x = 8.0 + 24.0 + 8.0;
         let w = r[2] - x - 10.0;
@@ -556,7 +564,9 @@ impl DockWidget for Search {
         let mut y = r[1];
         // The input row: the 1x1 tile has none of its own (wider tiles type in the tile).
         if self.compact {
-            ui.text_field([r[0], y, r[2], 34.0], &self.query, cx.t("search.placeholder"), Some(&mut self.caret), font);
+            let field = [r[0], y, r[2], 34.0];
+            self.clear_on_right_click(ui, field);
+            ui.text_field(field, &self.query, cx.t("search.placeholder"), Some(&mut self.caret), font);
             y += 40.0;
         }
         let items = self.items(cx);
@@ -626,6 +636,10 @@ impl DockWidget for Search {
         if open { vec![Need::AppIndex] } else { Vec::new() }
     }
 
+    fn takes_right_click(&self, _p: (f32, f32)) -> bool {
+        !self.compact && !self.query.is_empty()
+    }
+
     fn wants_focus(&self) -> bool {
         true
     }
@@ -634,6 +648,17 @@ impl DockWidget for Search {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_populated_search_tile_overrides_the_dock_menu() {
+        let mut search = Search::default();
+        let p = (10.0, 10.0);
+        assert!(!search.takes_right_click(p));
+        search.query = "test".into();
+        assert!(search.takes_right_click(p));
+        search.compact = true;
+        assert!(!search.takes_right_click(p));
+    }
 
     #[test]
     fn paths_urls_and_commands_are_told_apart() {

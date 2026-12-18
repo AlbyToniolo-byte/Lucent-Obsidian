@@ -2,6 +2,9 @@
 
 Ogni sezione `## <versione>` è mostrata nell'app (Impostazioni › Info) al primo avvio dopo l'aggiornamento a quella versione. Una voce per riga, con il trattino.
 
+## 3.0.23
+- Un clic destro sulla barra di ricerca cancella il testo e lascia intatta la cronologia.
+
 ## 3.0.22
 - La ricerca riprende il focus della tastiera anche quando il dock è già in primo piano, evitando il suono di Windows mentre scrivi o cancelli testo.
 

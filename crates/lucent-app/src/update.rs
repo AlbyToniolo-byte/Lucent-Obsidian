@@ -47,6 +47,22 @@ pub fn checked(r: &Result<Option<Release>, CheckError>) -> Value {
     }
 }
 
+pub fn available_version(update: &Value) -> Option<&str> {
+    if update.get("state")?.as_str()? != "available" {
+        return None;
+    }
+    update.get("release")?.get("version")?.as_str().filter(|v| !v.is_empty())
+}
+
+#[test]
+fn only_announce_available_releases() {
+    for state in ["available", "checking", "latest", "downloading", "failed", "verified"] {
+        let update = json!({"state": state, "release": {"version": "3.1.0"}});
+        assert_eq!(available_version(&update), (state == "available").then_some("3.1.0"));
+    }
+    assert_eq!(available_version(&json!({"state":"available"})), None);
+}
+
 pub async fn check(host: HostRef) {
     if BUSY.swap(true, Ordering::SeqCst) {
         return;

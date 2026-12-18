@@ -98,6 +98,8 @@ impl PauseFade {
 }
 
 pub struct Island {
+    pub notice: Option<String>,
+    pub open_about: bool,
     pub panel: Panel,
     pub data: Data,
     /// Art and text, CSS px in the window: a press there drags the island.
@@ -160,7 +162,7 @@ impl Island {
         panel.sync_capture();
         // The music player stays over every other app.
         crate::overlay::keep_on_top(panel.hwnd, true);
-        Ok(Island { panel, data: Data::default(), grip: [0.0; 4], dragged: false, save_at: None, asked: String::new(), lyrics: Vec::new(), line_on: None, line_prev: String::new(), line_at: None, lyrics_pause: Default::default(), vol: Default::default(), hold: None, moved: false, big: false, shown: Value::Null, leaving: None, swap_at: None, dir: 1.0, waiting: None })
+        Ok(Island { notice: None, open_about: false, panel, data: Data::default(), grip: [0.0; 4], dragged: false, save_at: None, asked: String::new(), lyrics: Vec::new(), line_on: None, line_prev: String::new(), line_at: None, lyrics_pause: Default::default(), vol: Default::default(), hold: None, moved: false, big: false, shown: Value::Null, leaving: None, swap_at: None, dir: 1.0, waiting: None })
     }
 
     fn media(&self) -> &Value {
@@ -180,7 +182,7 @@ impl Island {
 
     /// Show or hide for the current track and fullscreen state.
     pub fn sync_visible(&mut self) {
-        if self.has_track() {
+        if self.has_track() || self.notice.is_some() {
             self.panel.show();
         } else {
             self.panel.hide();
@@ -303,6 +305,11 @@ impl Island {
     }
 
     pub fn draw(&mut self, style: &Style) -> Frame {
+        if let Some(label) = self.notice.as_deref().filter(|_| !self.has_track()) {
+            self.grip = [0.0; 4];
+            self.panel.resize((W, H));
+            return self.panel.draw(style, &self.data, |ui, r| self.open_about = update_row(ui, r, label));
+        }
         let recheck = self.commit();
         // The live state (status, position, abilities) with the track on screen.
         let mut m = self.media().clone();
@@ -341,7 +348,9 @@ impl Island {
         };
         let has_lyrics = lyric_alpha > 0.0;
         let recheck = recheck.into_iter().chain(lyric_wake.filter(|_| self.panel.shown)).reduce(f32::min);
-        self.panel.resize(if self.big { (BIG.0, if has_lyrics { BIG.1 + LYRIC_BIG } else { BIG.1 }) } else { (W, if has_lyrics { H + LYRIC_H } else { H }) });
+        let notice = self.notice.as_deref();
+        let (w, h) = if self.big { (BIG.0, if has_lyrics { BIG.1 + LYRIC_BIG } else { BIG.1 }) } else { (W, if has_lyrics { H + LYRIC_H } else { H }) };
+        self.panel.resize((w, h + if notice.is_some() { H } else { 0.0 }));
         let pos = Self::position(&m);
         let line = lucent_core::providers::lyrics::current(lyrics, pos);
         let next_at = lyrics.get(line.map_or(0, |i| i + 1)).map(|l| l.0);
@@ -370,6 +379,14 @@ impl Island {
         let live = self.panel.is_live();
         let data = std::mem::take(&mut self.data);
         let vol = &mut self.vol;
+        // Keep the new row outside the drag, wheel and playback hit areas.
+        let mut player_rect = |ui: &mut Ui, mut r: [f32; 4]| {
+            if let Some(label) = notice {
+                r[3] = h;
+                self.open_about = update_row(ui, [r[0], r[1] + h, w, H], label);
+            }
+            r
+        };
         // Both player sizes use the same wake times for track loading and animated lyrics.
         let finish_lyrics = |mut out: Frame, shown: bool, scrolling: bool| {
             if let Some(act) = ask {
@@ -409,6 +426,7 @@ impl Island {
                     ui.quad(Quad::new(r[0], r[1], r[2], r[3], [0.0, 0.0, 0.0, 0.42]).radius(RADIUS));
                     ui.quad(Quad::new(r[0], r[1], r[2], r[3], [0.0; 4]).radius(RADIUS).ramp(0.0, [0.0, 0.45, 1.0], [[1.0, 1.0, 1.0, 0.16], [1.0, 1.0, 1.0, 0.03], [1.0, 1.0, 1.0, 0.0]]));
                 }
+                let r = player_rect(ui, r);
                 vol.backdrop(ui, r, RADIUS);
                 let player = [r[0], r[1], r[2], BIG.1];
                 crate::widgets::DockWidget::expanded(vol, ui, player);
@@ -446,6 +464,7 @@ impl Island {
             return finish_lyrics(out, self.panel.shown, scrolling);
         }
         let out = self.panel.draw(style, &data, |ui, r| {
+            let r = player_rect(ui, r);
             vol.wheel(ui, r, &m);
             let cx = ui.cx;
             // Theme ink on the frosted pill (WinGlass: --lb-text, --lb-muted), so the light theme reads too.
@@ -558,6 +577,15 @@ impl Island {
         }
         finish_lyrics(out, self.panel.shown, scrolling)
     }
+}
+
+fn update_row(ui: &mut Ui, r: [f32; 4], label: &str) -> bool {
+    let cy = r[1] + H / 2.0;
+    let bg = if ui.hovered(r) { 0.94 } else { 0.82 };
+    ui.quad(Quad::new(r[0], r[1], r[2], H, [0.03, 0.09, 0.08, bg]).radius(RADIUS));
+    ui.glyph(glyph::REFRESH, 15.0, ui.at(r, 13.0, 16.0) + 8.0, cy, [0.4, 0.95, 0.65, 1.0]);
+    ui.label(label, 12.5, 600, ui.at(r, 36.0, r[2] - 48.0), r[2] - 48.0, cy, Align::Start, [1.0; 4]);
+    ui.clicked(r)
 }
 
 #[cfg(test)]

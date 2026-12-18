@@ -2,6 +2,9 @@
 
 Ogni sezione `## <versione>` è mostrata nell'app (Impostazioni › Info) al primo avvio dopo l'aggiornamento a quella versione. Una voce per riga, con il trattino.
 
+## 3.0.26
+- La Live Island avvisa quando è disponibile una nuova versione di Lucent, anche senza musica. Fai clic sull’avviso per aprire Info e scegliere se aggiornare.
+
 ## 3.0.25
 - Il vetro aggiorna sfondo e contrasto insieme quando cambi finestra o sfondo, anche durante la minimizzazione.
 - Avvio più rapido grazie al calcolo semplificato dei bordi e delle ombre del vetro.

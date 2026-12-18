@@ -8,6 +8,7 @@ Ogni sezione `## <versione>` è mostrata nell'app (Impostazioni › Info) al pri
 - Con la barra a sinistra o a destra i widget sono disegnati per il verticale: icona sopra e valore sotto, tutti della stessa larghezza, senza testi tagliati.
 - Calendario, orologi, giornata, musica, GitHub e altri widget usano più altezza quando c’è spazio. Se la colonna non entra nello schermo si compattano.
 - Icone nascoste: se un’icona non risponde al clic (Sicurezza di Windows, NVIDIA, Focusrite) si apre la sua app.
+- Icone nascoste: il clic funziona anche sulle app avviate prima di Lucent che non avevano ancora annunciato la loro icona.
 - Un’app fissata di cui non si riesce a leggere il programma non compare più con una seconda icona quando è aperta.
 - «Visibile nelle catture»: la barra di Windows non resta più impressa nel vetro.
 - Il dock continua ad aggiornarsi durante le animazioni delle finestre diverse dal Genio.

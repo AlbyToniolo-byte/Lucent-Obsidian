@@ -268,7 +268,7 @@ pub fn picture_mips_img(mut img: RgbaImage) -> Option<(Vec<Vec<u8>>, [f32; 4])> 
 }
 
 /// The Start button picture: premultiplied RGBA8 frames, with each frame's display time (one frame = still).
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Media {
     pub w: u32,
     pub h: u32,

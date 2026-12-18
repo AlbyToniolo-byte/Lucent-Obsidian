@@ -2,6 +2,10 @@
 
 Ogni sezione `## <versione>` è mostrata nell'app (Impostazioni › Info) al primo avvio dopo l'aggiornamento a quella versione. Una voce per riga, con il trattino.
 
+## 3.0.24
+- Il dock si apre più rapidamente, soprattutto con una GIF sul pulsante Start.
+- Il vetro liquido segue più rapidamente i cambi di luminosità e aggiorna lo sfondo fino a 60 volte al secondo (15 in modalità risparmio).
+
 ## 3.0.23
 - Un clic destro sulla barra di ricerca cancella il testo e lascia intatta la cronologia.
 

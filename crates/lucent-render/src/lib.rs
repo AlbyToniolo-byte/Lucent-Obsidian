@@ -150,7 +150,16 @@ pub struct GlassRenderer {
     text: Text,
 }
 
+/// Compiled once per device and surface format. Uniforms and texture bindings stay local to each window.
+#[derive(Clone)]
+struct GlassPipelines {
+    comp_layout: wgpu::BindGroupLayout,
+    blur: Blur,
+    comp: wgpu::RenderPipeline,
+}
+
 /// The blur passes' shared GPU state.
+#[derive(Clone)]
 struct Blur {
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
@@ -377,6 +386,7 @@ pub struct Gpu {
     pub choice: GpuChoice,
     /// The integrated GPU this device stands in for (see `new`).
     avoided: Option<(u32, u32)>,
+    glass: std::sync::Arc<[std::sync::OnceLock<GlassPipelines>; 2]>,
 }
 
 impl Gpu {
@@ -409,7 +419,9 @@ impl Gpu {
                 push(a.clone(), &mut candidates);
             }
         }
-        if let Ok(a) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+        // A second enumeration cannot improve the power ranking of a single hardware adapter.
+        if all.iter().filter(|a| a.get_info().device_type != wgpu::DeviceType::Cpu).count() != 1
+            && let Ok(a) = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
             power_preference: wgpu::PowerPreference::LowPower,
             compatible_surface: Some(surface),
             ..Default::default()
@@ -486,7 +498,7 @@ impl Gpu {
         }
         let info = adapter.get_info();
         let is_software = info.device_type == wgpu::DeviceType::Cpu;
-        Ok(Gpu { instance: instance.clone(), ids: (info.vendor, info.device), choice, avoided, adapter, device, queue, is_software })
+        Ok(Gpu { instance: instance.clone(), ids: (info.vendor, info.device), choice, avoided, adapter, device, queue, is_software, glass: Default::default() })
     }
 
     /// This device can drive a window on the monitor scanned out by `scanout` without a cross-adapter copy.
@@ -498,34 +510,8 @@ impl Gpu {
     }
 }
 
-impl GlassRenderer {
-    /// `surface` must come from `gpu.instance`. `width` / `height`: the window's client size in physical px.
-    /// `locale`: the UI language's BCP 47 tag (CJK font fallback).
-    pub fn new(gpu: &Gpu, surface: wgpu::Surface<'static>, width: u32, height: u32, locale: &str) -> Result<GlassRenderer, String> {
-        let (adapter, device, queue) = (&gpu.adapter, gpu.device.clone(), gpu.queue.clone());
-
-        let caps = surface.get_capabilities(adapter);
-        // Non-sRGB on purpose: the WebGL canvas never linearised, the glass maths is tuned on gamma values.
-        let format = [wgpu::TextureFormat::Bgra8Unorm, wgpu::TextureFormat::Rgba8Unorm]
-            .into_iter()
-            .find(|f| caps.formats.contains(f))
-            .ok_or_else(|| format!("no 8-bit UNORM surface format in {:?}", caps.formats))?;
-        if !caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::PreMultiplied) {
-            return Err(format!("no premultiplied alpha on this surface ({:?}): DirectComposition presentation unavailable", caps.alpha_modes));
-        }
-        let config = wgpu::SurfaceConfiguration {
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
-            format,
-            width: width.max(1),
-            height: height.max(1),
-            present_mode: wgpu::PresentMode::AutoVsync,
-            desired_maximum_frame_latency: 1,
-            alpha_mode: wgpu::CompositeAlphaMode::PreMultiplied,
-            view_formats: vec![],
-            color_space: wgpu::SurfaceColorSpace::Auto,
-        };
-        surface.configure(&device, &config);
-
+impl GlassPipelines {
+    fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("glass.wgsl"), source: wgpu::ShaderSource::Wgsl(include_str!("glass.wgsl").into()) });
         let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
             label: Some("linear clamp"),
@@ -573,14 +559,54 @@ impl GlassRenderer {
         let up = pipeline(&blur_layout, "fs_up", chain_format);
         let gauss = pipeline(&blur_layout, "fs_gauss", chain_format);
         let comp = pipeline(&comp_layout, "fs_composite", format);
+        Self { comp_layout, blur: Blur { layout: blur_layout, sampler, down, up, gauss }, comp }
+    }
+}
+
+impl GlassRenderer {
+    /// `surface` must come from `gpu.instance`. `width` / `height`: the window's client size in physical px.
+    /// `locale`: the UI language's BCP 47 tag (CJK font fallback).
+    pub fn new(gpu: &Gpu, surface: wgpu::Surface<'static>, width: u32, height: u32, locale: &str) -> Result<GlassRenderer, String> {
+        let (adapter, device, queue) = (&gpu.adapter, gpu.device.clone(), gpu.queue.clone());
+
+        let caps = surface.get_capabilities(adapter);
+        // Non-sRGB on purpose: the WebGL canvas never linearised, the glass maths is tuned on gamma values.
+        let format = [wgpu::TextureFormat::Bgra8Unorm, wgpu::TextureFormat::Rgba8Unorm]
+            .into_iter()
+            .find(|f| caps.formats.contains(f))
+            .ok_or_else(|| format!("no 8-bit UNORM surface format in {:?}", caps.formats))?;
+        if !caps.alpha_modes.contains(&wgpu::CompositeAlphaMode::PreMultiplied) {
+            return Err(format!("no premultiplied alpha on this surface ({:?}): DirectComposition presentation unavailable", caps.alpha_modes));
+        }
+        let config = wgpu::SurfaceConfiguration {
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+            format,
+            width: width.max(1),
+            height: height.max(1),
+            present_mode: wgpu::PresentMode::AutoVsync,
+            desired_maximum_frame_latency: 1,
+            alpha_mode: wgpu::CompositeAlphaMode::PreMultiplied,
+            view_formats: vec![],
+            color_space: wgpu::SurfaceColorSpace::Auto,
+        };
+        surface.configure(&device, &config);
+
+        // Overlap first-use shader compilation with independent UI and glyph resources.
+        let slot = &gpu.glass[usize::from(format == wgpu::TextureFormat::Rgba8Unorm)];
+        let compile = || slot.get_or_init(|| GlassPipelines::new(&device, format));
+        let (ui, text) = std::thread::scope(|scope| {
+            if slot.get().is_none() {
+                let _ = std::thread::Builder::new().name("lucent-glass".into()).spawn_scoped(scope, compile);
+            }
+            (ui::UiPipeline::new(&device, &queue, format), Text::new(&device, &queue, format, locale))
+        });
+        let GlassPipelines { comp_layout, blur, comp } = compile().clone();
         let comp_uniforms = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("composite uniforms"),
             size: std::mem::size_of::<CompU>() as u64,
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
-        let ui = ui::UiPipeline::new(&device, &queue, format);
-        let text = Text::new(&device, &queue, format, locale);
         let (glass_chain, popup_chain) = (Chain::new(&device), Chain::new(&device));
         Ok(GlassRenderer {
             glass_chain,
@@ -592,7 +618,7 @@ impl GlassRenderer {
             surface,
             config,
             comp_layout,
-            blur: Blur { layout: blur_layout, sampler, down, up, gauss },
+            blur,
             comp,
             comp_uniforms,
             source: None,

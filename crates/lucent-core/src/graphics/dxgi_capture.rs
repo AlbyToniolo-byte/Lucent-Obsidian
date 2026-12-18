@@ -33,7 +33,7 @@
 //!   the glass (frames that must be taken then, on open / move, get the pointer box painted over).
 //! * « Verre liquide sur tous les écrans » (off by default): each extra dock (`dock-1`…, one per other
 //!   monitor) gets its own thread, D3D device and duplication of its own output (`extra_loop`), excluded
-//!   from capture like the main dock, served as `glass://capture?dock=<label>`. Same idle gating, at most 30 fps (15 in eco mode); it polls
+//!   from capture like the main dock, served as `glass://capture?dock=<label>`. Same idle gating, at most 60 fps (15 in eco mode); it polls
 //!   every 250 ms instead of parking while its dock is hidden. Off: threads end, exclusions are dropped.
 
 use std::collections::HashMap;
@@ -118,9 +118,15 @@ const PANEL_MIN_INTERVAL: Duration = Duration::from_millis(66);
 /// Box painted over a baked-in pointer, physical px from its hotspot (covers large accessibility cursors).
 const POINTER_BOX: (i32, i32, i32, i32) = (-16, -16, 112, 112);
 
-const MAX_FPS: u64 = 30;
+const MAX_FPS: u64 = 60;
 /// « Mode économie » or Windows battery saver: the dock's glass refreshes at most this often.
 const ECO_MAX_FPS: u64 = 15;
+
+fn capture_interval(eco: bool) -> Duration {
+    let fps = if eco { ECO_MAX_FPS } else { MAX_FPS };
+    Duration::from_secs_f64(1.0 / fps as f64)
+}
+
 /// Extra desktop captured around the pill (physical px, clamped to the monitor) so the blur can
 /// pull in colour from outside the pill instead of smearing its own edge pixels.
 const BLUR_MARGIN: i32 = 64;
@@ -242,6 +248,11 @@ fn wanted_affinity(enabled: bool, paused: bool, frozen: bool) -> WINDOW_DISPLAY_
     if enabled && !paused && !frozen { WDA_EXCLUDEFROMCAPTURE } else { WDA_NONE }
 }
 
+/// Called when the app prepares the hidden dock or this module reapplies its exclusion.
+pub fn mark_dock_excluded() {
+    *EXCLUDED_AT.lock() = Instant::now();
+}
+
 fn apply_affinity() {
     let raw = DOCK_HWND.load(Ordering::SeqCst);
     if raw == 0 {
@@ -252,7 +263,7 @@ fn apply_affinity() {
     let menu_still = raw == PANEL_HWND.load(Ordering::SeqCst) && !PANEL_DONE.load(Ordering::SeqCst) && PANEL_RECT.lock().is_some();
     let wanted = if menu_still { WDA_EXCLUDEFROMCAPTURE } else { wanted_affinity(ENABLED.load(Ordering::SeqCst), PAUSED.load(Ordering::SeqCst), frozen) };
     if set_affinity(raw, wanted) && wanted == WDA_EXCLUDEFROMCAPTURE {
-        *EXCLUDED_AT.lock() = Instant::now();
+        mark_dock_excluded();
     }
 }
 
@@ -470,10 +481,10 @@ fn extra_loop(label: String, slot: Arc<ExtraSlot>) {
         unsafe {
             let _ = cap.duplication.ReleaseFrame();
         }
-        // Extra docks follow the desktop at 30 fps like the main one (frames identical to the last are still dropped,
+        // Extra docks follow the desktop at 60 fps like the main one (frames identical to the last are still dropped,
         // so a still wallpaper costs nothing); eco mode keeps them at 15 (an animated wallpaper re-reads, sends and
         // re-blurs a frame every tick: ~40 % of one core at 30 fps in a debug build).
-        let budget = Duration::from_millis(1000 / if crate::win32::os::eco() { ECO_MAX_FPS } else { MAX_FPS });
+        let budget = capture_interval(crate::win32::os::eco());
         if let Some(rest) = budget.checked_sub(started.elapsed()) {
             std::thread::sleep(rest);
         }
@@ -1113,7 +1124,7 @@ pub fn start(sink: Sink) {
                 // Cap the loop at MAX_FPS whether or not a region changed: changes elsewhere on screen
                 // (video, scrolling) would otherwise wake this thread at the refresh rate. DXGI
                 // accumulates dirty rects across the frames skipped meanwhile.
-                let frame_budget = Duration::from_millis(1000 / if crate::win32::os::eco() { ECO_MAX_FPS } else { MAX_FPS });
+                let frame_budget = capture_interval(crate::win32::os::eco());
                 let spent = started.elapsed();
                 if spent < frame_budget {
                     std::thread::sleep(frame_budget - spent);
@@ -1126,6 +1137,12 @@ pub fn start(sink: Sink) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn capture_budget_keeps_eco_at_fifteen_fps() {
+        assert_eq!(capture_interval(true), Duration::from_secs_f64(1.0 / 15.0));
+        assert_eq!(capture_interval(false), Duration::from_secs_f64(1.0 / 60.0));
+    }
 
     #[test]
     fn the_dock_is_only_excluded_from_capture_while_its_live_glass_shows() {

@@ -57,6 +57,12 @@ static FONT: std::sync::Mutex<&str> = std::sync::Mutex::new(FONTS[0]);
 pub fn set_font(family: &str) {
     let f = FONTS.into_iter().find(|f| *f == family).unwrap_or(FONTS[0]);
     *FONT.lock().unwrap_or_else(|e| e.into_inner()) = f;
+    // The first selection precedes window and GPU setup. Text::new can still load synchronously if spawning fails.
+    if FONT_DB.get().is_none() {
+        let _ = std::thread::Builder::new().name("lucent-fonts".into()).spawn(|| {
+            FONT_DB.get_or_init(load_font_db);
+        });
+    }
 }
 
 /// Which face a string is set in.
@@ -122,10 +128,7 @@ pub struct Text {
 /// The curated font database (missing files are skipped: Windows N editions, older builds).
 /// Read once per process: every dock's `Text` clones it, and a clone shares the font data (`Arc` sources), so a
 /// second monitor's dock does not load the CJK fonts (tens of MB) again.
-fn font_db() -> (fontdb::Database, Option<String>, String) {
-    static DB: std::sync::OnceLock<(fontdb::Database, Option<String>, String)> = std::sync::OnceLock::new();
-    DB.get_or_init(load_font_db).clone()
-}
+static FONT_DB: std::sync::OnceLock<(fontdb::Database, Option<String>, String)> = std::sync::OnceLock::new();
 
 /// Family name of the embedded Inter variable font.
 pub const INTER: &str = "Inter Variable";
@@ -174,7 +177,7 @@ fn load_font_db() -> (fontdb::Database, Option<String>, String) {
 impl Text {
     /// `locale`: BCP 47 tag of the UI language ("ja", "ko", "zh-CN", ...): picks the CJK fallback for Han text.
     pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat, locale: &str) -> Text {
-        let (mut db, icon_family, ui_family) = font_db();
+        let (mut db, icon_family, ui_family) = FONT_DB.get_or_init(load_font_db).clone();
         // The first of `FONTS` is this fork's default: Segoe UI Variable when installed, else Inter.
         let pick = *FONT.lock().unwrap_or_else(|e| e.into_inner());
         let family = if pick == FONTS[0] { ui_family } else { load_family(&mut db, pick).to_string() };
@@ -340,7 +343,8 @@ mod inter_face {
 
     #[test]
     fn the_embedded_inter_is_found_by_its_family_name() {
-        let (db, ..) = super::load_font_db();
+        super::set_font(super::FONTS[0]);
+        let (db, ..) = super::FONT_DB.get_or_init(super::load_font_db);
         assert!(db.faces().any(|f| f.families.iter().any(|(n, _)| n == super::INTER)));
     }
 }

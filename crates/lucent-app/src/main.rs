@@ -105,8 +105,15 @@ use widgets::act::{Poller, Runner};
 use widgets::ui::KeyIn;
 use widgets::{Act, Need};
 
-/// Eased-luminance time constant (s), as `LUM_TAU` in LiquidGlassCanvas.
-const LUM_TAU: f32 = 0.35;
+/// Short enough to follow window switches, while damping noise between captures.
+fn glass_luminance(current: f32, target: f32, dt: f32) -> f32 {
+    const TAU: f32 = 0.030;
+    // A window switch should change contrast on the very next draw.
+    if current < 0.0 || (target - current).abs() >= 0.4 {
+        return target;
+    }
+    current + (target - current) * (1.0 - (-dt / TAU).exp())
+}
 /// Cursor polling: fast while it is near the dock (or a menu is open), slow otherwise.
 /// Room above and below the capsule for the music's swell (CSS px).
 const WAVE_REACH: f32 = 70.0;
@@ -129,6 +136,7 @@ const MAIN: &str = "dock";
 enum UserEvent {
     /// DXGI published a new frame behind the pill of the dock with that label.
     Frame(String),
+    StartMedia(String, Media),
     /// The cursor moved near dock `0` (screen physical px).
     Cursor(usize, i32, i32),
     /// Escape or a click in another window while a menu of dock `0` is open.
@@ -877,8 +885,7 @@ impl Bar {
         let s = self.scale as f32;
         self.sync_stone();
         let frame = self.dock.frame(dt, self.renderer.text(), s);
-        // Adaptive luminance, eased like the WebGL version (the first frame jumps straight to it).
-        self.lum = if self.lum < 0.0 { self.lum_target } else { self.lum + (self.lum_target - self.lum) * (1.0 - (-dt / LUM_TAU).exp()) };
+        self.lum = glass_luminance(self.lum, self.lum_target, dt);
         let moving = frame.moving || (self.lum_target - self.lum).abs() > 0.004;
 
         self.sync_capture();
@@ -1436,6 +1443,10 @@ impl App {
         // extra dock's capture thread sets its own exclusion before its first read.
         overlay::prepare(hwnd, index == 0 && body == Body::Live && !self.snapshot());
         overlay::ignore_alt_f4(hwnd);
+        if index == 0 && body == Body::Live && !self.snapshot() && !self.capture_started {
+            // Let DWM settle the exclusion while DX12 starts. The actual capture waits for layout.
+            dxgi_capture::mark_dock_excluded();
+        }
 
         let instance = self.gpus.first().map(|g| g.instance.clone()).unwrap_or_else(lucent_render::instance);
         let surface = instance.create_surface(window.clone()).map_err(|e| format!("create_surface: {e}"))?;
@@ -1657,6 +1668,20 @@ impl App {
                     }
                 }
             }
+        }
+    }
+
+    fn set_start_media(&mut self, media: Option<Media>) {
+        self.media = media;
+        self.media_due = self.media.as_ref().filter(|m| m.frames.len() > 1).map(|m| Instant::now() + m.frames[0].1);
+        for bar in &mut self.bars {
+            bar.dock.media = self.media.clone();
+            bar.dock.media_frame = 0;
+            bar.stone = None;
+            if let Some(m) = &self.media {
+                bar.renderer.set_media(m.w, m.h, &m.frames[0].0);
+            }
+            bar.force();
         }
     }
 
@@ -2757,15 +2782,7 @@ impl App {
             }
         }
         if new.start_button_image_path != old.start_button_image_path {
-            self.media = new.start_button_image_path.as_deref().and_then(start_media);
-            self.media_due = self.media.as_ref().filter(|m| m.frames.len() > 1).map(|m| Instant::now() + m.frames[0].1);
-            for bar in &mut self.bars {
-                bar.dock.media = self.media.clone();
-                bar.dock.media_frame = 0;
-                if let Some(m) = &self.media {
-                    bar.renderer.set_media(m.w, m.h, &m.frames[0].0);
-                }
-            }
+            self.set_start_media(new.start_button_image_path.as_deref().and_then(start_media));
         }
         let modules_changed = new.disabled_modules != old.disabled_modules;
         if modules_changed {
@@ -3247,6 +3264,11 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
         match event {
+            UserEvent::StartMedia(name, media) => {
+                if self.settings.start_button_image_path.as_ref() == Some(&name) {
+                    self.set_start_media(Some(media));
+                }
+            }
             UserEvent::Frame(label) => {
                 if let Some(p) = self.pinned.iter_mut().find(|p| p.panel.live.as_deref() == Some(label.as_str())) {
                     p.panel.on_frame();
@@ -4261,7 +4283,6 @@ fn main() {
     settings.language = lang.code().into();
     lucent_render::set_font(&settings.font);
     let probe = Dock::new(settings.clone(), lang);
-    let media = settings.start_button_image_path.as_deref().and_then(start_media);
     // Live glass needs Windows 10 2004+ (WDA_EXCLUDEFROMCAPTURE); older builds keep the frosted fallback.
     let body = if options.test_pill { Body::Pure } else { probe.body(dxgi_capture::live_supported()) };
     genie::set_style(&settings.window_animation_style, &settings.window_animation_speed);
@@ -4273,6 +4294,15 @@ fn main() {
     let event_loop = EventLoop::<UserEvent>::with_user_event().build().expect("event loop");
     event_loop.set_control_flow(ControlFlow::Wait);
     let proxy = event_loop.create_proxy();
+    // Decode the custom Start animation alongside GPU setup. The stone covers a slow or unreadable image.
+    if let Some(name) = settings.start_button_image_path.clone() {
+        let proxy = proxy.clone();
+        std::thread::spawn(move || {
+            if let Some(media) = start_media(&name) {
+                let _ = proxy.send_event(UserEvent::StartMedia(name, media));
+            }
+        });
+    }
     shell::start_sentinel(proxy.clone());
     let watch = watch::start(proxy.clone());
     let (wake, wake_rx) = mpsc::channel();
@@ -4310,7 +4340,6 @@ fn main() {
     let _ = std::thread::Builder::new().name("lucent-providers".into()).spawn(move || rt.block_on(std::future::pending::<()>()));
     let poller = Poller::start(host.clone());
     let runner = Runner::start(host.clone(), rt_handle.clone(), poller.clone());
-    let media_due = media.as_ref().filter(|m| m.frames.len() > 1).map(|m| Instant::now() + m.frames[0].1);
     let automations = automations::Automations::load(host.db(), chrono::Utc::now().timestamp_millis());
     let db_pinned = host.db().kv_get(pinned::KV).map(|j| pinned::parse(&j)).unwrap_or_default();
     // Empty = closed (an unreadable layout would read as the default one, which has a media widget).
@@ -4326,7 +4355,7 @@ fn main() {
         restarting: false,
         capture_off_at: None,
         lang,
-        media,
+        media: None,
         body,
         bars: Vec::new(),
         gpus: Vec::new(),
@@ -4343,7 +4372,7 @@ fn main() {
         capture_started: false,
         genie_installed: false,
         icon_rects: Vec::new(),
-        media_due,
+        media_due: None,
         error: None,
         layout,
         sink,
@@ -4456,6 +4485,20 @@ mod tests {
         assert!(insert_pins(pins, vec![pin("x")], &order, &apps, 0).is_none());
         let (_, order) = insert_pins(vec![], vec![pin("z")], &[], &apps, 1).unwrap();
         assert_eq!(order, ["c", "z"]);
+    }
+
+    #[test]
+    fn glass_tracks_light_and_dark_within_five_frames() {
+        assert_eq!(glass_luminance(-1.0, 0.6, 0.0), 0.6);
+        assert_eq!(glass_luminance(0.0, 1.0, 0.001), 1.0);
+        assert_eq!(glass_luminance(1.0, 0.0, 0.001), 0.0);
+        for (mut level, target) in [(0.3, 0.6), (0.6, 0.3)] {
+            for _ in 0..5 {
+                level = glass_luminance(level, target, 1.0 / 60.0);
+                assert!((0.0..=1.0).contains(&level));
+            }
+            assert!((level - target).abs() < 0.03);
+        }
     }
 
     #[test]

@@ -2,6 +2,9 @@
 
 Ogni sezione `## <versione>` è mostrata nell'app (Impostazioni › Info) al primo avvio dopo l'aggiornamento a quella versione. Una voce per riga, con il trattino.
 
+## 3.0.29
+- Nel widget Volume compatto le percentuali a una o due cifre sono più grandi, senza spostare gli altri widget.
+
 ## 3.0.28
 - Menu delle app nel dock: «Apri percorso file» e, per i browser, l’apertura con un altro profilo o con uno nuovo.
 - «Termina attività» chiede conferma. Il clic centrale su un’app ne chiude le finestre normalmente, così puoi salvare il lavoro.

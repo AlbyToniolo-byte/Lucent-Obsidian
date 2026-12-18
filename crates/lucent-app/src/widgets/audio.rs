@@ -105,7 +105,13 @@ impl DockWidget for Volume {
         if span == Span::One {
             ui.glyph(g, 17.0, ui.at(r, 7.0, 17.0) + 8.5, cy, gc);
             let w = r[2] - 32.0 - 7.0;
-            ui.label_ltr(&label, cx.size.small, 600, ui.at(r, 32.0, w), w, cy, Align::End, cx.theme.text);
+            // Use the spare digit in the fixed 100% slot without moving neighbouring widgets.
+            let font = if available && label.len() < 4 && ui.measure(&label, cx.size.font, 600) <= w {
+                cx.size.font
+            } else {
+                cx.size.small
+            };
+            ui.label_ltr(&label, font, 600, ui.at(r, 32.0, w), w, cy, Align::End, cx.theme.text);
             return;
         }
         let pad = 10.0;

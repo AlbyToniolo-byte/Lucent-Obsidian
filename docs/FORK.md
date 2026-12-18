@@ -150,3 +150,13 @@ Decided 2026-12-17 for upstream 3.0.18–3.0.20 (fork already at its own 3.0.20,
   bc8261b, dda6ada, 064fdfa, 2a78586. 2ed8cf3 is already in the fork (« Resized not trusted »).
 - Upstream features of 3.0.18–3.0.20 (notch pages, jump lists, Start tools menu, bar text colour, dock presets,
   bounce, lyric line, Hebrew…) not taken for now.
+
+Decided 2026-12-18 for upstream 3.0.21 (a full merge gives ~200 conflicts in 38 files):
+- From now on upstream is looked at only for important features and for bugs the fork has too. No full merges: fixes are
+  cherry-picked or adapted by hand.
+- Taken, adapted: Lucent restarts on the graphics card once it is back after a driver update (cd66e92, without its eco
+  mode switch); toasts stay at the bar's resting place, the elapsed time follows the seek thumb, hidden icons of WPF-UI
+  apps and the second half of a double click (parts of fe9109e); hidden icons of Qt 6, Tailscale and H.NotifyIcon apps
+  (the `tray_icons.rs` part of c311f99, which fe9109e builds on).
+- Not taken: the accent switches (ours stay flat) and Win+digit (the fork has its own) of fe9109e; the locked notch and
+  its padlock (3274d80, 6007da4), which sit on the notch with several pages.

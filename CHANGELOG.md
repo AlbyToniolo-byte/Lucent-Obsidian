@@ -2,6 +2,12 @@
 
 Ogni sezione `## <versione>` è mostrata nell'app (Impostazioni › Info) al primo avvio dopo l'aggiornamento a quella versione. Una voce per riga, con il trattino.
 
+## 3.0.27
+- Se Lucent parte mentre il driver grafico si aggiorna, torna da solo sulla scheda grafica appena è di nuovo disponibile, mai durante un gioco.
+- Le notifiche restano ferme quando la barra a scomparsa scorre.
+- Il tempo del brano segue il cursore mentre trascini la barra di avanzamento.
+- Le icone nascoste rispondono al clic anche con CompactGUI, Telegram, Nextcloud, Tailscale e altre app, con un doppio clic quando serve.
+
 ## 3.0.26
 - La Live Island avvisa quando è disponibile una nuova versione di Lucent, anche senza musica. Fai clic sull’avviso per aprire Info e scegliere se aggiornare.
 

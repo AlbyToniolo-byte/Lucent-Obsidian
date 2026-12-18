@@ -1102,12 +1102,12 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
             "usb-empty" => s.usb_hide_empty = on,
             _ => {}
         }),
+        // The running app reads its providers again once it takes the new place (`take_widget_keys`).
         Act::WeatherPlace(name, lat, lon) => {
             edit_settings(host, |s| {
                 s.providers.weather_city = name;
                 (s.providers.weather_latitude, s.providers.weather_longitude) = (lat, lon);
             });
-            refresh(host, rt, "weather");
             poller.now(Need::Sun);
         }
         Act::PrayerAlerts(keys) => edit_settings(host, |s| s.prayer.alerts = keys),

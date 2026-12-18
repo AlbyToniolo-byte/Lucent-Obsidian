@@ -154,7 +154,6 @@ impl Action {
             Action::EndTask | Action::EndTaskConfirm => "circle-x",
             Action::Profiles | Action::Profile(_) => "user-round",
             Action::NewProfile => "plus",
-            Action::SignOut | Action::SignOutConfirm => "power",
             Action::WidgetSize => "ruler",
             Action::Pin | Action::PinStart | Action::PinBoth => "pin",
             Action::Unpin | Action::UnpinStart => "pin-off",
@@ -179,7 +178,7 @@ impl Action {
             Action::Sleep => "moon",
             Action::Restart | Action::RestartConfirm => "rotate-cw",
             Action::Shutdown | Action::ShutdownConfirm => "power",
-            Action::StartSquare | Action::StartCircle | Action::StartOval | Action::PinColor(_) | Action::Size(_) | Action::WinX(_) => return None,
+            Action::StartSquare | Action::StartCircle | Action::StartOval | Action::PinColor(_) | Action::Size(_) | Action::WinX(_) | Action::SignOut | Action::SignOutConfirm => return None,
         })
     }
 }
@@ -334,7 +333,7 @@ pub fn size_entries(sizes: &[&'static str], now: &str) -> Vec<Entry> {
 /// Windows' Win+X tools, then signing out.
 pub fn winx_entries(lang: Lang) -> Vec<Entry> {
     let mut e: Vec<Entry> = WINX.iter().enumerate().map(|(k, (_, key, sep))| entry(Action::WinX(k as u8), i18n::ui(lang, key), ' ', true, *sep)).collect();
-    e.push(entry(Action::SignOut, i18n::ui(lang, "winx.signout"), '\u{E7E8}', true, false));
+    e.push(entry(Action::SignOut, i18n::ui(lang, "winx.signout"), ' ', true, false));
     e
 }
 

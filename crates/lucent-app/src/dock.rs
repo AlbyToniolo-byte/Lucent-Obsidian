@@ -3577,6 +3577,21 @@ mod tests {
     }
 
     #[test]
+    fn signing_out_asks_before_it_does_anything() {
+        let mut d = dock(Lang::It);
+        d.cursor = centre(&d, "a");
+        d.open_popup(Act::WinXMenu, &mut Fixed, 1.0);
+        let row = *d.menu.as_ref().expect("open").rows.last().unwrap();
+        let p = (row[0] + 10.0, row[1] + 10.0);
+        assert_eq!(click(&mut d, Button::Left, p), None);
+        assert!(d.pending_acts.is_empty(), "the first click only asks");
+        assert_eq!(d.menu.as_ref().expect("still open").entries.last().unwrap().label, "Disconnetti?");
+        click(&mut d, Button::Left, p);
+        assert!(matches!(d.pending_acts[..], [Act::Power(lucent_core::win32::power::PowerAction::SignOut)]));
+        assert!(d.menu.is_none());
+    }
+
+    #[test]
     fn a_menu_taller_than_the_window_grows_it_and_stays_under_the_cursor() {
         for position in ["bottom", "top"] {
             let mut d = dock(Lang::En);

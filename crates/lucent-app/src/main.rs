@@ -556,6 +556,42 @@ fn openable(files: &[String]) -> Result<Vec<String>, String> {
     }
 }
 
+/// The settings widgets write themselves, taken from the document they saved (`w`). A new one belongs here too: left
+/// out, the running app ignores it and its next save puts the old value back.
+fn take_widget_keys(s: &mut Settings, w: Settings) {
+    s.do_not_disturb = w.do_not_disturb;
+    s.prayer.alerts = w.prayer.alerts;
+    s.prayer.reminder_minutes = w.prayer.reminder_minutes;
+    // The places picked in the prayer and weather flyouts.
+    s.prayer.source = w.prayer.source;
+    s.prayer.mosque_slug = w.prayer.mosque_slug;
+    s.prayer.mosque_name = w.prayer.mosque_name;
+    s.prayer.city = w.prayer.city;
+    (s.prayer.latitude, s.prayer.longitude) = (w.prayer.latitude, w.prayer.longitude);
+    s.providers.weather_city = w.providers.weather_city;
+    (s.providers.weather_latitude, s.providers.weather_longitude) = (w.providers.weather_latitude, w.providers.weather_longitude);
+    s.start_button_image_path = w.start_button_image_path;
+    // The Start menu's switches (`Act::Flag`).
+    s.clear_mode = w.clear_mode;
+    s.music_ambiance = w.music_ambiance;
+    s.glass_bulge = w.glass_bulge;
+    s.capture_visible = w.capture_visible;
+    s.usb_hide_empty = w.usb_hide_empty;
+    // Search answers (`Act::Tweak`): dock settings said in words.
+    s.size = w.size;
+    s.dock_radius = w.dock_radius;
+    s.accent = w.accent;
+    s.theme = w.theme;
+    s.glass_frost_level = w.glass_frost_level;
+    s.glass_refraction = w.glass_refraction;
+    s.auto_hide_dock = w.auto_hide_dock;
+    s.sound_wave = w.sound_wave;
+    s.show_lyrics = w.show_lyrics;
+    s.app_icons = w.app_icons;
+    s.game_mode = w.game_mode;
+    s.tray_pinned = w.tray_pinned;
+}
+
 /// One dock: its window on one monitor, its renderer, its UI state.
 struct Bar {
     /// `dock` (primary, main capture) or `dock-<n>` (extra capture of that label).
@@ -3595,28 +3631,7 @@ impl ApplicationHandler<UserEvent> for App {
                 // change not written yet.
                 if let Ok(w) = serde_json::from_value::<Settings>(v) {
                     let mut s = self.settings.clone();
-                    s.do_not_disturb = w.do_not_disturb;
-                    s.prayer.alerts = w.prayer.alerts;
-                    s.prayer.reminder_minutes = w.prayer.reminder_minutes;
-                    s.start_button_image_path = w.start_button_image_path;
-                    // The Start menu's switches (`Act::Flag`).
-                    s.clear_mode = w.clear_mode;
-                    s.music_ambiance = w.music_ambiance;
-                    s.glass_bulge = w.glass_bulge;
-                    s.capture_visible = w.capture_visible;
-                    // Search answers (`Act::Tweak`): dock settings said in words.
-                    s.size = w.size;
-                    s.dock_radius = w.dock_radius;
-                    s.accent = w.accent;
-                    s.theme = w.theme;
-                    s.glass_frost_level = w.glass_frost_level;
-                    s.glass_refraction = w.glass_refraction;
-                    s.auto_hide_dock = w.auto_hide_dock;
-                    s.sound_wave = w.sound_wave;
-                    s.show_lyrics = w.show_lyrics;
-                    s.app_icons = w.app_icons;
-                    s.game_mode = w.game_mode;
-                    s.tray_pinned = w.tray_pinned;
+                    take_widget_keys(&mut s, w);
                     self.apply_settings(event_loop, s, false);
                 }
             }
@@ -4647,6 +4662,24 @@ mod tests {
         // Refused at the start and still there, or no card at all: no restart loop.
         assert!(!card_came_back(&[(0, 7)], &[(0, 7)]));
         assert!(!card_came_back(&[(0, 7)], &[]));
+    }
+
+    #[test]
+    fn what_a_flyout_saves_reaches_the_running_app() {
+        let mut w = Settings { usb_hide_empty: true, ..Settings::default() };
+        w.providers.weather_city = "Milano".into();
+        w.providers.weather_latitude = 45.46;
+        w.prayer.city = "Padova".into();
+        w.prayer.source = "city".into();
+        // Only widgets' keys: a theme forced on the command line and the like stay as they are.
+        w.language = "xx".into();
+        let mut s = Settings::default();
+        let language = s.language.clone();
+        take_widget_keys(&mut s, w);
+        assert!(s.usb_hide_empty);
+        assert_eq!((s.providers.weather_city.as_str(), s.providers.weather_latitude), ("Milano", 45.46));
+        assert_eq!((s.prayer.city.as_str(), s.prayer.source.as_str()), ("Padova", "city"));
+        assert_eq!(s.language, language);
     }
 
     #[test]

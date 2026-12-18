@@ -127,6 +127,8 @@ The UI follows the **WinGlass** fork's look. Upstream restyles of these areas ar
     notice while the player floats. Only « Do not disturb » and fullscreen silence them.
   - Image from a link (downloaded once into `widget_media`, its type read from its bytes), the weather city in its
     flyout, `usb_hide_empty`.
+  - A setting a widget saves itself must be listed in `take_widget_keys` (main.rs), or the running app puts it back. The
+    prayer place was missing there too.
   - `dock.rs` `show_menu`: a menu taller than the room above the bar grows the window, as a flyout does.
 - Looked at and left in 2.x: recent files and Bluetooth pairing, minimize / maximize in the previews, the launch bounce,
   a pinned screen, bug reports, « add an application », custom CSS (the user's choice); the app icon following the theme

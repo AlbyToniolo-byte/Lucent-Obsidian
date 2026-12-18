@@ -14,6 +14,7 @@ Ogni sezione `## <versione>` è mostrata nell'app (Impostazioni › Info) al pri
 - Unità USB: il widget può nascondersi quando non c’è nessuna unità collegata.
 - La dimensione dei widget si cambia anche con il clic destro.
 - I menu più alti dello spazio sopra il dock si vedono per intero.
+- La moschea o la città scelta nel riquadro Preghiera non torna più a quella di prima.
 
 ## 3.0.27
 - Se Lucent parte mentre il driver grafico si aggiorna, torna da solo sulla scheda grafica appena è di nuovo disponibile, mai durante un gioco.

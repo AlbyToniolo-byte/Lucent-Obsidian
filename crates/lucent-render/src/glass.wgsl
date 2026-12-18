@@ -233,9 +233,9 @@ fn fs_composite(v: VsOut) -> @location(0) vec4f {
     let dropW = step(0.001, cu.blob.z) * (1.0 - smoothstep(0.0, 14.0 * dpr, dd));
 
     // Outward unit normal from the SDF gradient (follows the droplet's curve).
-    let e = vec2f(1.0, 0.0);
-    var n = vec2f(sdShape(p + e.xy, hp, r) - sdShape(p - e.xy, hp, r), sdShape(p + e.yx, hp, r) - sdShape(p - e.yx, hp, r));
-    n = normalize(n + vec2f(1e-6));
+    // Neighbouring fragments already evaluated the shape. Screen Y runs opposite to pill Y.
+    let gradient = vec2f(dpdxFine(d), -dpdyFine(d));
+    let n = normalize(gradient + vec2f(1e-6));
 
     let dxc = p.x - cursorX();
     let prox = u_hoverActive() * exp(-0.5 * dxc * dxc / (sigma() * sigma()));
@@ -325,8 +325,9 @@ fn fs_composite(v: VsOut) -> @location(0) vec4f {
         return vec4f(vec3f(a), a);
     }
     // Two-layer drop shadow from the same deformed capsule (light from above), premultiplied black.
-    let ds = sdShape(p + vec2f(0.0, 2.0 * dpr), hp, r);
-    let dsw = sdShape(p + vec2f(0.0, 5.0 * dpr), hp, r);
+    // Project the two short shadow offsets onto the local distance gradient.
+    let ds = d + 2.0 * dpr * gradient.y;
+    let dsw = d + 5.0 * dpr * gradient.y;
     let contact = 0.13 * (1.0 - smoothstep(-1.0 * dpr, 5.0 * dpr, ds));
     let penumbra = 1.0 - smoothstep(-4.0 * dpr, 16.0 * dpr, dsw);
     let shadow = contact + 0.1 * penumbra * penumbra - contact * 0.1 * penumbra * penumbra;

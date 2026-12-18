@@ -5,7 +5,7 @@
 //!
 //! Event-driven (`ControlFlow::Wait`); a dock draws a frame only when
 //!   * DXGI publishes a new desktop frame behind its pill (`glass:frame` through the core's EventSink),
-//!   * the cursor moves over it, or a spring (magnification, layout, droplet, luminance, slide) is still settling,
+//!   * the cursor moves over it, or a spring (magnification, layout, droplet, slide) is still settling,
 //!   * the app list or an icon changes, an animated Start picture reaches its next frame, a hover delay ends,
 //!   * its window is resized, changes monitor or DPI.
 //! Otherwise nothing is submitted to the GPU. Step 3a: the widgets of the stored layout (`widgets`), fed by the
@@ -105,15 +105,6 @@ use widgets::act::{Poller, Runner};
 use widgets::ui::KeyIn;
 use widgets::{Act, Need};
 
-/// Short enough to follow window switches, while damping noise between captures.
-fn glass_luminance(current: f32, target: f32, dt: f32) -> f32 {
-    const TAU: f32 = 0.030;
-    // A window switch should change contrast on the very next draw.
-    if current < 0.0 || (target - current).abs() >= 0.4 {
-        return target;
-    }
-    current + (target - current) * (1.0 - (-dt / TAU).exp())
-}
 /// Cursor polling: fast while it is near the dock (or a menu is open), slow otherwise.
 /// Room above and below the capsule for the music's swell (CSS px).
 const WAVE_REACH: f32 = 70.0;
@@ -573,7 +564,7 @@ struct Bar {
     frame_size: (u32, u32),
     capture_rect: Option<RECT>,
     lum: f32,
-    lum_target: f32,
+    backdrop_pending: bool,
     last_frame: Option<Instant>,
     /// ShowWindow done (a hidden window's swapchain only ever reports Occluded).
     shown: bool,
@@ -782,7 +773,9 @@ impl Bar {
             if cfg!(debug_assertions) && self.frame_size == (0, 0) {
                 eprintln!("lucent-obsidian: {} first frame {}x{}", self.label, size.0, size.1);
             }
-            (self.origin, self.frame_size, self.lum_target) = (origin, size, lum);
+            // The texture and its contrast must describe the same desktop frame.
+            (self.origin, self.frame_size, self.lum) = (origin, size, lum);
+            self.backdrop_pending = true;
             // Shown (still empty, fully transparent) before the first draw.
             if self.visible() {
                 self.show();
@@ -885,8 +878,7 @@ impl Bar {
         let s = self.scale as f32;
         self.sync_stone();
         let frame = self.dock.frame(dt, self.renderer.text(), s);
-        self.lum = glass_luminance(self.lum, self.lum_target, dt);
-        let moving = frame.moving || (self.lum_target - self.lum).abs() > 0.004;
+        let moving = frame.moving;
 
         self.sync_capture();
         // The cover backdrop drifts: a new band about 20 times a second (a texture change alone presents nothing).
@@ -914,18 +906,21 @@ impl Bar {
         };
         // A widget redrawn by an event that changed nothing visible (the same CPU %) presents nothing.
         let scene = scene_hash(&glass, &frame.quads, &frame.texts);
-        // A genie owns the graphics device while a window pours into (or out of) the bar. Its own redraws are held
-        // back meanwhile: measured on the RTX 5070, the bar's 16-49 ms frames cost the genie eight of its
-        // forty-five frames (33-67 ms gaps), and holding them put every frame back on 16.7 ms.
-        let genie = lucent_core::win32::genie::busy();
+        // Defer widget-only changes during a minimize animation, never a new desktop image.
+        let genie = !self.backdrop_pending && lucent_core::win32::genie::busy();
         let changed = self.dirty || scene != self.last_scene;
         if changed && !genie {
             self.dirty = false;
             self.last_scene = scene;
             self.window.pre_present_notify();
             let started = Instant::now();
-            if !self.renderer.render(&glass, &frame.quads, &frame.texts, frame.over) && cfg!(debug_assertions) {
-                eprintln!("lucent-obsidian: {} frame not presented", self.label);
+            if self.renderer.render(&glass, &frame.quads, &frame.texts, frame.over) {
+                self.backdrop_pending = false;
+            } else {
+                if cfg!(debug_assertions) {
+                    eprintln!("lucent-obsidian: {} frame not presented", self.label);
+                }
+                self.dirty = true;
             }
             // LUCENT_PERF=1: a dock frame that took long enough to compete with a genie on the same device.
             let took = started.elapsed().as_secs_f32() * 1e3;
@@ -969,10 +964,10 @@ impl Bar {
             let next = self.cover_at + COVER_STEP;
             self.wake_at = Some(self.wake_at.map_or(next, |w| w.min(next)));
         }
-        if changed && genie {
-            // The frame is due but a genie holds the device: present it once the animation is over.
+        if changed && (genie || self.dirty) {
+            // A deferred or lost presentation still needs a retry on a static desktop.
             self.dirty = true;
-            let retry = now + Duration::from_millis(120);
+            let retry = now + Duration::from_millis(if self.backdrop_pending { 12 } else { 120 });
             self.wake_at = Some(self.wake_at.map_or(retry, |w| w.min(retry)));
         }
         if moving && !genie {
@@ -1497,8 +1492,8 @@ impl App {
             origin: [0; 2],
             frame_size: (0, 0),
             capture_rect: None,
-            lum: -1.0,
-            lum_target: 0.0,
+            lum: 0.0,
+            backdrop_pending: false,
             last_frame: None,
             shown: false,
             full: false,
@@ -4485,20 +4480,6 @@ mod tests {
         assert!(insert_pins(pins, vec![pin("x")], &order, &apps, 0).is_none());
         let (_, order) = insert_pins(vec![], vec![pin("z")], &[], &apps, 1).unwrap();
         assert_eq!(order, ["c", "z"]);
-    }
-
-    #[test]
-    fn glass_tracks_light_and_dark_within_five_frames() {
-        assert_eq!(glass_luminance(-1.0, 0.6, 0.0), 0.6);
-        assert_eq!(glass_luminance(0.0, 1.0, 0.001), 1.0);
-        assert_eq!(glass_luminance(1.0, 0.0, 0.001), 0.0);
-        for (mut level, target) in [(0.3, 0.6), (0.6, 0.3)] {
-            for _ in 0..5 {
-                level = glass_luminance(level, target, 1.0 / 60.0);
-                assert!((0.0..=1.0).contains(&level));
-            }
-            assert!((level - target).abs() < 0.03);
-        }
     }
 
     #[test]

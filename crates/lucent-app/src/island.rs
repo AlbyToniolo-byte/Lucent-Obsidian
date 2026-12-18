@@ -97,8 +97,19 @@ impl PauseFade {
     }
 }
 
+/// Something the island tells for a moment.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Notice {
+    /// A new Lucent version: a click opens About.
+    Update(String),
+    /// A USB drive plugged in or removed.
+    Usb(String),
+    /// The track that just started (`media:state`), while the player is on the dock.
+    Track(Value),
+}
+
 pub struct Island {
-    pub notice: Option<String>,
+    pub notice: Option<Notice>,
     pub open_about: bool,
     pub panel: Panel,
     pub data: Data,
@@ -305,10 +316,11 @@ impl Island {
     }
 
     pub fn draw(&mut self, style: &Style) -> Frame {
-        if let Some(label) = self.notice.as_deref().filter(|_| !self.has_track()) {
+        // Alone in the pill; with a track on show it is a row under the player (below).
+        if let Some(notice) = self.notice.as_ref().filter(|_| !self.has_track()) {
             self.grip = [0.0; 4];
             self.panel.resize((W, H));
-            return self.panel.draw(style, &self.data, |ui, r| self.open_about = update_row(ui, r, label));
+            return self.panel.draw(style, &self.data, |ui, r| self.open_about = notice_row(ui, r, notice));
         }
         let recheck = self.commit();
         // The live state (status, position, abilities) with the track on screen.
@@ -348,7 +360,7 @@ impl Island {
         };
         let has_lyrics = lyric_alpha > 0.0;
         let recheck = recheck.into_iter().chain(lyric_wake.filter(|_| self.panel.shown)).reduce(f32::min);
-        let notice = self.notice.as_deref();
+        let notice = self.notice.as_ref();
         let (w, h) = if self.big { (BIG.0, if has_lyrics { BIG.1 + LYRIC_BIG } else { BIG.1 }) } else { (W, if has_lyrics { H + LYRIC_H } else { H }) };
         self.panel.resize((w, h + if notice.is_some() { H } else { 0.0 }));
         let pos = Self::position(&m);
@@ -381,9 +393,9 @@ impl Island {
         let vol = &mut self.vol;
         // Keep the new row outside the drag, wheel and playback hit areas.
         let mut player_rect = |ui: &mut Ui, mut r: [f32; 4]| {
-            if let Some(label) = notice {
+            if let Some(notice) = notice {
                 r[3] = h;
-                self.open_about = update_row(ui, [r[0], r[1] + h, w, H], label);
+                self.open_about = notice_row(ui, [r[0], r[1] + h, w, H], notice);
             }
             r
         };
@@ -579,6 +591,63 @@ impl Island {
     }
 }
 
+/// A notice in its pill; true when a click asks for About.
+fn notice_row(ui: &mut Ui, r: [f32; 4], notice: &Notice) -> bool {
+    if let Notice::Update(label) = notice {
+        return update_row(ui, r, label);
+    }
+    // Its own ground: the island draws none of its own under a cover's colours.
+    let menu = ui.cx.theme.menu;
+    ui.quad(Quad::new(r[0], r[1], r[2], H, menu).radius(RADIUS));
+    match notice {
+        Notice::Usb(label) => usb_row(ui, r, label),
+        Notice::Track(m) => track_row(ui, r, m),
+        Notice::Update(_) => {}
+    }
+    false
+}
+
+fn usb_row(ui: &mut Ui, r: [f32; 4], label: &str) {
+    let (text_c, accent) = (ui.cx.theme.text, ui.cx.theme.accent);
+    let cy = r[1] + H / 2.0;
+    ui.glyph(glyph::USB, 16.0, ui.at(r, 12.0, 16.0) + 8.0, cy, accent);
+    ui.label(label, 12.5, 600, ui.at(r, 37.0, r[2] - 51.0), r[2] - 51.0, cy, Align::Start, text_c);
+}
+
+/// The small player's art, title and artist, without its controls.
+fn track_row(ui: &mut Ui, r: [f32; 4], m: &Value) {
+    let cx = ui.cx;
+    let cy = r[1] + H / 2.0;
+    let art = [ui.at(r, INSET, ART), r[1] + INSET, ART, ART];
+    ui.quad(Quad::new(art[0], art[1], art[2], art[3], cx.theme.card_hover).radius(RADIUS - INSET));
+    let (thumb, title, artist) = (text(m, "thumbnail"), text(m, "title"), text(m, "artist"));
+    if thumb.is_empty() || !ui.picture(&cover_key(thumb), thumb, art, true, RADIUS - INSET) {
+        ui.music_note(art, cx.theme.text);
+    }
+    let tx = INSET + ART + 9.0;
+    let (x, w) = (ui.at(r, tx, r[2] - tx - 14.0), r[2] - tx - 14.0);
+    ui.label(title, 12.0, 600, x, w, if artist.is_empty() { cy } else { cy - 6.5 }, Align::Start, cx.theme.text);
+    ui.label(artist, 10.5, 400, x, w, cy + 7.0, Align::Start, cx.theme.muted);
+}
+
+/// What changed between two drive listings: the text of its notice (the new drive, else « removed »), if anything did.
+pub fn usb_change(before: &[String], now: &Value, lang: Lang) -> Option<String> {
+    use lucent_core::i18n::{ui, ui_fill};
+    let now = now.as_array()?;
+    if let Some(d) = now.iter().find(|d| !before.iter().any(|b| b == text(d, "id"))) {
+        let (label, letter) = (text(d, "label"), text(d, "letter"));
+        let name = if label.is_empty() { letter.to_string() } else { format!("{label} ({letter})") };
+        return Some(ui_fill(lang, "island.usbAdded", &[("name", &name)]));
+    }
+    (now.len() < before.len()).then(|| ui(lang, "island.usbRemoved").to_string())
+}
+
+/// What `media:state` says is playing, as a track's key. None while nothing plays.
+pub fn track_key(m: &Value) -> Option<String> {
+    let title = text(m, "title");
+    (flag(m, "available") && text(m, "status") == "Playing" && !title.is_empty()).then(|| format!("{title}\0{}", text(m, "artist")))
+}
+
 fn update_row(ui: &mut Ui, r: [f32; 4], label: &str) -> bool {
     let cy = r[1] + H / 2.0;
     let bg = if ui.hovered(r) { 0.94 } else { 0.82 };
@@ -604,6 +673,27 @@ mod tests {
         assert_eq!(fade.sample(true, 3_000, true).0, 1.0);
         assert_eq!(fade.sample(true, 3_500, true), (0.0, None));
     }
+    #[test]
+    fn usb_notices_name_the_new_drive_and_stay_quiet_otherwise() {
+        let d = |id: &str, label: &str, letter: &str| serde_json::json!({ "id": id, "label": label, "letter": letter });
+        let before = vec!["a".to_string()];
+        assert_eq!(usb_change(&before, &Value::Array(vec![d("a", "Old", "E:"), d("b", "KINGSTON", "F:")]), Lang::It).as_deref(), Some("KINGSTON (F:) collegato"));
+        assert_eq!(usb_change(&before, &Value::Array(vec![d("a", "Old", "E:"), d("b", "", "F:")]), Lang::It).as_deref(), Some("F: collegato"));
+        assert_eq!(usb_change(&before, &Value::Array(vec![]), Lang::It).as_deref(), Some("Unità USB rimossa"));
+        // The same drives (only their free space moved): nothing to say.
+        assert_eq!(usb_change(&before, &Value::Array(vec![d("a", "Old", "E:")]), Lang::It), None);
+        assert_eq!(usb_change(&before, &Value::Null, Lang::It), None);
+    }
+
+    #[test]
+    fn only_a_playing_track_has_a_key() {
+        let m = |status: &str, title: &str| serde_json::json!({ "available": true, "status": status, "title": title, "artist": "Ana" });
+        assert_eq!(track_key(&m("Playing", "One")).as_deref(), Some("One\0Ana"));
+        assert_eq!(track_key(&m("Paused", "One")), None);
+        assert_eq!(track_key(&m("Playing", "")), None);
+        assert_eq!(track_key(&Value::Null), None);
+    }
+
     #[test]
     fn a_saved_position_needs_both_coordinates() {
         assert_eq!(saved_pos(None), None);

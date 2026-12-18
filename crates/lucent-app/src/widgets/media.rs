@@ -15,7 +15,8 @@ use serde_json::{Value, json};
 use super::audio::{Pending, resolve, wheel_step};
 use super::data::{flag, num, text};
 use super::format;
-use super::ui::{Ui, glyph};
+use super::caret::Caret;
+use super::ui::{KeyIn, Ui, glyph};
 use super::act::lyrics_key;
 use super::{Act, Cx, DockWidget, Need, Span, tile_height};
 use crate::dock::Measure;
@@ -609,6 +610,25 @@ struct Frame {
     config: Option<FrameConfig>,
     raw: Option<String>,
     asked: bool,
+    /// The link being typed, its caret, whether the field has the keyboard, and whether a download is on its way.
+    link: String,
+    caret: Caret,
+    typing: bool,
+    loading: bool,
+    /// When the last answer came as this one was asked: a newer one is ours.
+    asked_at: Value,
+    /// Why the link gave no picture (a text key).
+    link_error: Option<&'static str>,
+    /// A link kept by Lucent 2.x, already asked for.
+    fetched: Option<String>,
+}
+
+/// What a typed image link means: http or https with a host.
+fn image_link(s: &str) -> Option<String> {
+    let s = s.trim();
+    let lower = s.to_ascii_lowercase();
+    let host = lower.strip_prefix("https://").or_else(|| lower.strip_prefix("http://"))?;
+    (!host.is_empty() && !host.starts_with('/') && !s.contains(char::is_whitespace)).then(|| s.to_string())
 }
 
 impl Frame {
@@ -651,7 +671,13 @@ impl DockWidget for Frame {
                     ui.glyph(glyph::PHOTO, 16.0, r[0] + r[2] / 2.0, r[1] + r[3] / 2.0, cx.theme.muted);
                 }
             }
-            // shortcut: web image URLs are not fetched by the native dock (placeholder); fetch through the providers' HTTP client if wanted.
+            // A link from Lucent 2.x: downloaded once, it becomes a file like any other.
+            Some((k, url)) if k == "url" && self.fetched.as_deref() != Some(url) && !cx.instance.is_empty() => {
+                self.fetched = Some(url.clone());
+                if let Some(url) = image_link(url) {
+                    ui.act(Act::FrameUrl(cx.instance.to_string(), url));
+                }
+            }
             _ => ui.glyph(glyph::PHOTO, 16.0, r[0] + r[2] / 2.0, r[1] + r[3] / 2.0, cx.theme.muted),
         }
         // Concentric glass rim.
@@ -718,17 +744,88 @@ impl DockWidget for Frame {
             c.cover = f == "cover";
             changed = true;
         }
+        // A picture from a link.
+        y += 10.0;
+        let answer = cx.data.get("frame:url");
+        if self.loading && text(answer, "instance") == cx.instance && answer["at"] != self.asked_at {
+            self.loading = false;
+            self.link_error = match text(answer, "error") {
+                "" => None,
+                "frame.badType" => Some("frame.badType"),
+                _ => Some("settings.status.error"),
+            };
+            if self.link_error.is_none() {
+                self.link.clear();
+                self.typing = false;
+            }
+        }
+        let mut go = false;
+        let keys = if self.typing { ui.keys() } else { Vec::new() };
+        for k in keys {
+            match k {
+                KeyIn::Enter => go = true,
+                KeyIn::Escape => self.typing = false,
+                k => {
+                    if self.caret.key(&mut self.link, &k) {
+                        self.link_error = None;
+                    }
+                }
+            }
+            ui.moving = true;
+        }
+        let uw = ui.measure(cx.t("frame.use"), 12.0, 600) + 16.0;
+        let field = [ui.at(r, 0.0, r[2] - uw - 8.0), y, r[2] - uw - 8.0, 32.0];
+        if ui.clicked(field) {
+            self.typing = true;
+            ui.moving = true;
+        }
+        ui.text_field(field, &self.link, cx.t("frame.urlPlaceholder"), self.typing.then_some(&mut self.caret), 12.0);
+        let (_, used) = ui.pill_button(ui.at(r, r[2] - uw, uw), y + 16.0, cx.t("frame.use"), 12.0, false);
+        y += 32.0;
+        if (go || used) && !self.loading {
+            match image_link(&self.link) {
+                Some(url) => {
+                    (self.loading, self.link_error) = (true, None);
+                    self.asked_at = answer["at"].clone();
+                    ui.act(Act::FrameUrl(cx.instance.to_string(), url));
+                }
+                None => self.link_error = Some("frame.badUrl"),
+            }
+            ui.moving = true;
+        }
+        let note = if self.loading { Some("common.loading") } else { self.link_error };
+        if let Some(key) = note {
+            y += 6.0;
+            y += ui.wrapped(cx.t(key), 11.5, 400, r[0], r[2], y, 16.0, muted_c);
+        }
         if changed && self.config.as_ref() != Some(&c) {
             ui.act(Act::NoteSave(format!("media-frame:{}", cx.instance), frame_json(&c, &shape)));
             self.config = Some(c);
         }
         y - r[1]
     }
+
+    fn opened(&mut self, _acts: &mut Vec<Act>) {
+        (self.typing, self.link_error) = (false, None);
+    }
+
+    fn wants_focus(&self) -> bool {
+        self.typing
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_web_links_are_downloaded() {
+        assert_eq!(image_link(" https://a.b/c.gif ").as_deref(), Some("https://a.b/c.gif"));
+        assert_eq!(image_link("HTTP://a.b/C.png").as_deref(), Some("HTTP://a.b/C.png"));
+        for bad in ["", "https://", "https:///x", "file:///C:/x.png", r"C:\x.png", "https://a b", "a.b/c.gif"] {
+            assert_eq!(image_link(bad), None, "{bad}");
+        }
+    }
 
     struct Fixed;
     impl crate::dock::Measure for Fixed {
@@ -738,6 +835,26 @@ mod tests {
         fn has_icons(&self) -> bool {
             true
         }
+    }
+
+    #[test]
+    fn a_link_is_typed_checked_and_fetched_in_the_flyout() {
+        let mut f = Frame { typing: true, ..Default::default() };
+        let mut input = crate::widgets::ui::Input::default();
+        let mut enter = |f: &mut Frame, text: &str| {
+            f.link.clear();
+            input.keys.extend([KeyIn::Text(text.into()), KeyIn::Enter]);
+            with_ui(&mut input, |ui| {
+                f.flyout(ui, [0.0, 0.0, 260.0, 400.0]);
+                ui.acts.iter().any(|a| matches!(a, Act::FrameUrl(_, u) if u == "https://a.b/c.gif"))
+            })
+        };
+        assert!(!enter(&mut f, "c.gif"));
+        assert_eq!((f.link_error, f.loading), (Some("frame.badUrl"), false));
+        assert!(enter(&mut f, "https://a.b/c.gif"));
+        assert_eq!((f.link_error, f.loading), (None, true));
+        // One download at a time.
+        assert!(!enter(&mut f, "https://a.b/c.gif"));
     }
 
     fn with_ui<T>(input: &mut crate::widgets::ui::Input, f: impl FnOnce(&mut Ui) -> T) -> T {

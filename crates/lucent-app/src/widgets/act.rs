@@ -64,6 +64,10 @@ pub enum Act {
     TrayMenu(String, String, bool, bool),
     /// Not run: the dock opens its glass menu with the power choices, at the cursor.
     PowerMenu,
+    /// Not run: the same, with the Win+X tools.
+    WinXMenu,
+    /// One of those tools (`winx::run`).
+    WinX(&'static str),
     /// Windows' notification center: one gone, all gone.
     NoteDismiss(u32),
     NotesClear,
@@ -73,6 +77,9 @@ pub enum Act {
     ClipClear,
     /// An app / shortcut / AppsFolder target (`apps_enum::launch`).
     Launch(String),
+    /// A window found by its title: brought to the front. A hung app the search listed and the user confirmed: ended.
+    FocusWindow(i64),
+    EndHung(u32),
     SearchOpen(super::search_history::Target, Option<char>, bool),
     ClearSearchHistory,
     /// Right click on a search result's app: the dock opens its glass context menu for this path (dock.rs takes
@@ -171,6 +178,8 @@ pub enum Act {
     PrayerReminder(u32),
     /// The prayer place picked in the widget's flyout.
     PrayerPlace(PrayerPlace),
+    /// The weather place picked in the widget's flyout (name, latitude, longitude).
+    WeatherPlace(String, f64, f64),
     /// Bring Liner forward, or start it.
     OpenLiner,
     /// Read a note; answered as the topic `note:<id>` (a string).
@@ -195,6 +204,8 @@ pub enum Act {
     StartImage(isize, String),
     /// Image widget right-click: Windows' Open dialog (owner, widget instance, title); the picture replaces its own.
     FrameImage(isize, String, String),
+    /// Image widget (instance): download the picture behind this link and show it. A failure comes back as `frame:url`.
+    FrameUrl(String, String),
     /// Folder flyout « Picture or GIF… »: same dialog (owner, widget instance, title); the file becomes the folder face.
     FolderImage(isize, String, String),
     /// Start right-click « Faire flotter une image… »: pick one, copy it into `widget_media`, answer `float:add`.
@@ -218,6 +229,16 @@ pub enum Act {
     /// The Tapo LED strip: apply an action (None = just read); answered as `tapo`, its `StripState` or `{ error }`
     /// (`unconfigured` until the account and IP are saved in Settings › Accounts).
     Tapo(Option<tapo_strip::StripAction>),
+}
+
+/// The open windows whose title holds the query (from 2 letters on), in the dock's order.
+fn open_windows(q: &str, apps: &[apps_enum::AppEntry]) -> Vec<Value> {
+    let q = app_search::fold(q.trim());
+    if q.chars().count() < 2 {
+        return Vec::new();
+    }
+    let found = apps.iter().flat_map(|a| a.windows.iter().map(move |w| (a, w))).filter(|(_, w)| app_search::fold(&w.title).contains(&q));
+    found.take(5).map(|(a, w)| serde_json::json!({ "hwnd": w.hwnd, "title": w.title, "app": a.name, "iconKey": a.icon_key })).collect()
 }
 
 fn value<T: Serialize>(v: &T) -> Value {
@@ -558,10 +579,15 @@ fn pick_bytes(owner: isize, title: &str) -> Result<Option<(String, Vec<u8>)>, St
 
 fn frame_image(host: &HostRef, owner: isize, instance: &str, title: &str) -> Result<(), String> {
     let Some((ext, bytes)) = pick_bytes(owner, title)? else { return Ok(()) };
+    set_frame_file(host, instance, &ext, &bytes)
+}
+
+/// An Image widget shows this picture from now on (a copy in `widget_media`); the one it had is deleted.
+fn set_frame_file(host: &HostRef, instance: &str, ext: &str, bytes: &[u8]) -> Result<(), String> {
     let id = format!("media-frame:{instance}");
     let mut v = serde_json::from_str::<Value>(&host.db().get_note(&id)).ok().filter(Value::is_object).unwrap_or_else(|| serde_json::json!({}));
     let old = (v.pointer("/source/kind").and_then(Value::as_str) == Some("file")).then(|| v.pointer("/source/name").and_then(Value::as_str).map(String::from)).flatten();
-    let name = media::save(&ext, &bytes, old.as_deref())?;
+    let name = media::save(ext, bytes, old.as_deref())?;
     v["source"] = serde_json::json!({ "kind": "file", "name": name });
     let text = v.to_string();
     host.db().save_note(&id, &text).map_err(|e| e.to_string())?;
@@ -767,7 +793,11 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
                 }
                 (value(&hits), value(&files))
             };
-            emit("search", serde_json::json!({ "query": q, "hits": hits, "files": files, "paths": app_search::looks_like_path(&q) }));
+            let plain = !app_search::looks_like_path(&q) && !q.trim().starts_with(['/', '#', '>']);
+            let windows = if plain { open_windows(&q, &apps_enum::list_apps()) } else { Vec::new() };
+            // Null while the query is not about hung apps: an empty list means that every app answers.
+            let hung = if plain && super::search::kill_word(&q) { value(&lucent_core::win32::tasks::hung_apps()) } else { Value::Null };
+            emit("search", serde_json::json!({ "query": q, "hits": hits, "files": files, "windows": windows, "hung": hung, "paths": app_search::looks_like_path(&q) }));
         }
         Act::LoadTodos(list) => todos(host, &list, Ok(())),
         Act::TodoAdd(list, text) => {
@@ -848,7 +878,8 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
                 poller.now(Need::Usb);
             })
         }
-        Act::TrayMenu(..) | Act::PowerMenu => {}
+        Act::TrayMenu(..) | Act::PowerMenu | Act::WinXMenu => {}
+        Act::WinX(id) => slow("winx", move || report("windows tool", lucent_core::win32::winx::run(id))),
         Act::Tray(id, action) => {
             let poller = poller.clone();
             slow("tray", move || {
@@ -874,6 +905,8 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
         Act::Launch(t) if t == ACCOUNTS => emit("open:accounts", Value::Null),
         Act::Launch(t) => slow("launch", move || report("launch", apps_enum::launch(&t))),
         Act::PathMenu(_) | Act::StartAppMenu { .. } => {}
+        Act::FocusWindow(hwnd) => slow("window", move || report("window", lucent_core::win32::window_previews::focus(hwnd))),
+        Act::EndHung(pid) => slow("end-task", move || report("end task", lucent_core::win32::tasks::end_hung(pid))),
         Act::SearchOpen(target, initial, admin) => {
             let host = host.clone();
             slow("search", move || report("search", target.open(&host, initial, admin)));
@@ -941,6 +974,19 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
         Act::FrameImage(owner, instance, title) => {
             let host = host.clone();
             slow("frame-image", move || report("image frame", frame_image(&host, owner, &instance, &title)));
+        }
+        Act::FrameUrl(instance, url) => {
+            let host = host.clone();
+            rt.spawn(async move {
+                let r = match media::fetch(&api_poller::CLIENT, &url).await {
+                    Ok((ext, bytes)) => set_frame_file(&host, &instance, ext, &bytes).map_err(|e| {
+                        eprintln!("lucent-obsidian: image frame: {e}");
+                        "settings.status.error"
+                    }),
+                    Err(key) => Err(key),
+                };
+                host.emit("frame:url", serde_json::json!({ "instance": instance, "error": r.err(), "at": chrono::Local::now().timestamp_millis() }));
+            });
         }
         Act::AppIcon(owner, id, title) => {
             let host = host.clone();
@@ -1053,8 +1099,17 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
             "ambiance" => s.music_ambiance = on,
             "bulge" => s.glass_bulge = on,
             "capture" => s.capture_visible = on,
+            "usb-empty" => s.usb_hide_empty = on,
             _ => {}
         }),
+        // The running app reads its providers again once it takes the new place (`take_widget_keys`).
+        Act::WeatherPlace(name, lat, lon) => {
+            edit_settings(host, |s| {
+                s.providers.weather_city = name;
+                (s.providers.weather_latitude, s.providers.weather_longitude) = (lat, lon);
+            });
+            poller.now(Need::Sun);
+        }
         Act::PrayerAlerts(keys) => edit_settings(host, |s| s.prayer.alerts = keys),
         Act::PrayerReminder(m) => edit_settings(host, |s| s.prayer.reminder_minutes = m),
         Act::PrayerPlace(p) => edit_settings(host, |s| match p {
@@ -1083,5 +1138,21 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
                 poller.now(Need::Wifi);
             })
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_are_found_by_title_from_two_letters() {
+        let w = |hwnd: i64, title: &str| apps_enum::AppWindow { hwnd, title: title.into(), is_minimized: false, is_active: false, attention: false };
+        let app = apps_enum::AppEntry { id: "x".into(), name: "Excel".into(), exe_path: None, icon_key: "k".into(), pinned_path: None, launch_path: None, windows: vec![w(1, "Perché no"), w(2, "Altro")], is_active: false };
+        let hits = open_windows(" PERCHE ", std::slice::from_ref(&app));
+        assert_eq!((hits.len(), hits[0]["hwnd"].as_i64(), hits[0]["app"].as_str()), (1, Some(1), Some("Excel")));
+        assert!(open_windows("p", std::slice::from_ref(&app)).is_empty());
+        let many = apps_enum::AppEntry { windows: (0..9).map(|i| w(i, "Nota")).collect(), ..app };
+        assert_eq!(open_windows("nota", &[many]).len(), 5);
     }
 }

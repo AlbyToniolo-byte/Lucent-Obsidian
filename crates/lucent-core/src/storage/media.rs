@@ -40,6 +40,30 @@ pub fn matches_magic(ext: &str, bytes: &[u8]) -> bool {
     }
 }
 
+/// The type an image's first bytes say it is, as a file extension.
+fn sniff(bytes: &[u8]) -> Option<&'static str> {
+    ["gif", "png", "jpg", "webp"].into_iter().find(|e| matches_magic(e, bytes))
+}
+
+/// Download the picture behind a link: its extension (from its bytes, whatever the link or the server says) and its
+/// bytes, never more than `MAX_BYTES`. The error is the text key to show.
+pub async fn fetch(client: &reqwest::Client, url: &str) -> Result<(&'static str, Vec<u8>), &'static str> {
+    const FAILED: &str = "settings.status.error";
+    let mut r = client.get(url).send().await.and_then(|r| r.error_for_status()).map_err(|_| FAILED)?;
+    let mut bytes = Vec::new();
+    while let Some(part) = r.chunk().await.map_err(|_| FAILED)? {
+        if bytes.len() + part.len() > MAX_BYTES {
+            return Err(FAILED);
+        }
+        bytes.extend_from_slice(&part);
+        // A web page instead of a picture: no need to read it all.
+        if bytes.len() >= 16 && sniff(&bytes).is_none() {
+            return Err("frame.badType");
+        }
+    }
+    sniff(&bytes).map(|ext| (ext, bytes)).ok_or("frame.badType")
+}
+
 /// Store an uploaded image; returns its file name. `replace` (the previous file) is deleted.
 pub fn save(ext: &str, bytes: &[u8], replace: Option<&str>) -> Result<String, String> {
     let ext = ext.to_ascii_lowercase();
@@ -87,6 +111,41 @@ mod tests {
             assert!(!valid_name(bad), "{bad}");
         }
         assert!(read("/../lucent.db").is_none());
+    }
+
+    #[test]
+    fn a_downloaded_picture_is_known_by_its_bytes() {
+        assert_eq!(sniff(b"GIF89a....."), Some("gif"));
+        assert_eq!(sniff(&[0xFF, 0xD8, 0xFF, 0xE0]), Some("jpg"));
+        assert_eq!(sniff(b"<!DOCTYPE html><html>"), None);
+    }
+
+    /// A server that answers one request with `body`.
+    fn serve(status: &'static str, body: Vec<u8>) -> String {
+        use std::io::{Read, Write};
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = l.local_addr().unwrap();
+        std::thread::spawn(move || {
+            let (mut s, _) = l.accept().unwrap();
+            let _ = s.read(&mut [0u8; 4096]);
+            let _ = write!(s, "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
+            let _ = s.write_all(&body);
+        });
+        format!("http://{at}/picture")
+    }
+
+    #[test]
+    fn a_link_gives_a_picture_or_says_why_not() {
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let client = reqwest::Client::builder().no_proxy().build().unwrap();
+        let get = |url: String| rt.block_on(fetch(&client, &url));
+        let gif = b"GIF89a..........".to_vec();
+        assert_eq!(get(serve("200 OK", gif.clone())), Ok(("gif", gif)));
+        assert_eq!(get(serve("200 OK", b"<!DOCTYPE html><html></html>".to_vec())), Err("frame.badType"));
+        assert_eq!(get(serve("404 Not Found", Vec::new())), Err("settings.status.error"));
+        let mut big = b"GIF89a".to_vec();
+        big.resize(MAX_BYTES + 1, 0);
+        assert_eq!(get(serve("200 OK", big)), Err("settings.status.error"));
     }
 
     #[test]

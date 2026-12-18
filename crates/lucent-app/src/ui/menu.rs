@@ -11,8 +11,13 @@ pub enum Action {
     /// « Exécuter en tant qu'administrateur » (Windows asks through its UAC prompt).
     RunAsAdmin,
     Close,
-    /// « Fin de tâche »: ends the app's processes, like Task Manager (the middle click does the same).
+    /// « Fin de tâche »: ends the app's processes, like Task Manager. Asks once more in place, as unsaved work is lost.
     EndTask,
+    EndTaskConfirm,
+    /// A browser: the menu becomes the list of its profiles (`profile_entries`); one of them, by index; a new one.
+    Profiles,
+    Profile(u8),
+    NewProfile,
     Pin,
     Unpin,
     /// The widget picker.
@@ -64,7 +69,35 @@ pub enum Action {
     Shutdown,
     RestartConfirm,
     ShutdownConfirm,
+    /// Windows' own Win+X tools, by index in `WINX`; signing out asks once more in place.
+    WinX(u8),
+    SignOut,
+    SignOutConfirm,
+    /// A widget: the menu becomes the list of its sizes; one of them, by index in its catalog entry.
+    WidgetSize,
+    Size(u8),
 }
+
+/// The Win+X tools in Windows' order, by the end of their `winx.` text key (`lucent_core::win32::winx` runs them).
+/// Each group starts with a separator. Restart and shut down stay behind the power button.
+pub const WINX: [(&str, &str, bool); 16] = [
+    ("apps", "winx.apps", false),
+    ("power-options", "winx.power-options", false),
+    ("eventvwr", "winx.eventvwr", false),
+    ("system", "winx.system", false),
+    ("devmgmt", "winx.devmgmt", false),
+    ("network", "winx.network", false),
+    ("diskmgmt", "winx.diskmgmt", false),
+    ("compmgmt", "winx.compmgmt", false),
+    ("terminal", "winx.terminal", false),
+    ("terminal-admin", "winx.terminal-admin", false),
+    ("taskmgr", "winx.taskmgr", true),
+    ("settings", "winx.settings", false),
+    ("explorer", "winx.explorer", false),
+    ("search", "winx.search", false),
+    ("run", "winx.run", false),
+    ("desktop", "winx.desktop", true),
+];
 
 /// Tile colours offered for a Start pin (#41), in the order of the colour list.
 pub const PIN_COLORS: [&str; 8] = ["#4f7cff", "#2bb39a", "#3fae5a", "#e0a030", "#e5673b", "#e04d6a", "#9a63e0", "#7d8590"];
@@ -97,6 +130,8 @@ pub enum Target {
     Tray { id: String, pin: String },
     /// The Start menu's power button.
     Power,
+    /// The Start menu's Windows tools button (Win+X).
+    WinX,
 }
 
 pub const ROW_H: f32 = 28.0;
@@ -116,7 +151,10 @@ impl Action {
             Action::NewWindow => "app-window",
             Action::RunAsAdmin => "shield",
             Action::Close => "x",
-            Action::EndTask => "circle-x",
+            Action::EndTask | Action::EndTaskConfirm => "circle-x",
+            Action::Profiles | Action::Profile(_) => "user-round",
+            Action::NewProfile => "plus",
+            Action::WidgetSize => "ruler",
             Action::Pin | Action::PinStart | Action::PinBoth => "pin",
             Action::Unpin | Action::UnpinStart => "pin-off",
             Action::AddWidgets => "layout-grid",
@@ -140,7 +178,7 @@ impl Action {
             Action::Sleep => "moon",
             Action::Restart | Action::RestartConfirm => "rotate-cw",
             Action::Shutdown | Action::ShutdownConfirm => "power",
-            Action::StartSquare | Action::StartCircle | Action::StartOval | Action::PinColor(_) => return None,
+            Action::StartSquare | Action::StartCircle | Action::StartOval | Action::PinColor(_) | Action::Size(_) | Action::WinX(_) | Action::SignOut | Action::SignOutConfirm => return None,
         })
     }
 }
@@ -152,18 +190,25 @@ fn entry(action: Action, label: &'static str, icon: char, enabled: bool, separat
 /// On an app icon: Open (New window once it runs), Close window(s), then the pin choices (dock, Start menu, both).
 #[cfg(test)]
 pub fn app_entries(lang: Lang, windows: usize, can_launch: bool, pinned: bool) -> Vec<Entry> {
-    app_entries_with(lang, windows, can_launch, pinned, None)
+    app_entries_with(lang, windows, can_launch, pinned, None, false, false)
 }
 
-/// `app_entries` plus the Start menu pins (`in_start`: None = no Start menu choice offered).
-pub fn app_entries_with(lang: Lang, windows: usize, can_launch: bool, pinned: bool, in_start: Option<bool>) -> Vec<Entry> {
+/// `app_entries` plus the Start menu pins (`in_start`: None = no Start menu choice offered), the browser's profiles and
+/// the program's place on disk (`local`).
+pub fn app_entries_with(lang: Lang, windows: usize, can_launch: bool, pinned: bool, in_start: Option<bool>, profiles: bool, local: bool) -> Vec<Entry> {
     let mut e = vec![if windows > 0 {
         entry(Action::NewWindow, i18n::dock(lang, Dock::NewWindow), '\u{E78B}', can_launch, false)
     } else {
         entry(Action::Open, i18n::dock(lang, Dock::Open), '\u{E8A7}', can_launch, false)
     }];
+    if profiles {
+        e.push(entry(Action::Profiles, i18n::ui(lang, "apps.profiles"), '\u{E77B}', true, false));
+    }
     if can_launch {
         e.push(entry(Action::RunAsAdmin, i18n::ui(lang, "menu.runAsAdmin"), '\u{E7EF}', true, false));
+    }
+    if local {
+        e.push(entry(Action::OpenLocation, i18n::ui(lang, "apps.openLocation"), '\u{E838}', true, false));
     }
     if windows > 0 {
         let label = i18n::dock(lang, if windows == 1 { Dock::CloseWindow } else { Dock::CloseWindows });
@@ -192,14 +237,18 @@ pub fn app_entries_with(lang: Lang, windows: usize, can_launch: bool, pinned: bo
 }
 
 /// On a widget (Lucent's « Retirer Cadre image » menu): remove it, then the bar's own entries.
-/// `frame`: an Image widget (Some), with a picture file it can float (true).
-pub fn widget_entries(lang: Lang, name: &'static str, frame: Option<bool>, locked: bool) -> Vec<Entry> {
+/// `frame`: an Image widget (Some), with a picture file it can float (true). `size`: the « size » row's text, for a
+/// widget that has several.
+pub fn widget_entries(lang: Lang, name: &'static str, frame: Option<bool>, size: Option<&'static str>, locked: bool) -> Vec<Entry> {
     let mut e = Vec::new();
     if let Some(has_file) = frame {
         e.push(entry(Action::FramePicture, i18n::ui(lang, "menu.framePicture"), '\u{EB9F}', true, false));
         if has_file {
             e.push(entry(Action::FloatPicture, i18n::ui(lang, "menu.floatPicture"), '\u{E8A7}', true, false));
         }
+    }
+    if let Some(label) = size.filter(|_| !locked) {
+        e.push(entry(Action::WidgetSize, label, '\u{E740}', true, false));
     }
     if !locked {
         e.push(entry(Action::RemoveWidget, name, '\u{E74D}', true, frame.is_some()));
@@ -269,12 +318,36 @@ pub fn pin_color_entries(lang: Lang) -> Vec<Entry> {
     names.iter().enumerate().map(|(k, (fr, en))| entry(Action::PinColor(k as u8), i18n::bi(lang, fr, en), ' ', true, k == PIN_COLORS.len())).collect()
 }
 
+/// A browser's profiles, then « New profile ».
+pub fn profile_entries(lang: Lang, names: &[String]) -> Vec<Entry> {
+    let mut e: Vec<Entry> = names.iter().enumerate().map(|(k, n)| entry(Action::Profile(k as u8), intern(n.clone()), '\u{E77B}', true, false)).collect();
+    e.push(entry(Action::NewProfile, i18n::ui(lang, "apps.newProfile"), '\u{E710}', true, true));
+    e
+}
+
+/// A widget's sizes (`1x1`, `2x1`…), the current one checked.
+pub fn size_entries(sizes: &[&'static str], now: &str) -> Vec<Entry> {
+    sizes.iter().enumerate().map(|(k, s)| entry(Action::Size(k as u8), intern(s.replace('x', " × ")), if *s == now { '\u{E73E}' } else { ' ' }, true, false)).collect()
+}
+
+/// Windows' Win+X tools, then signing out.
+pub fn winx_entries(lang: Lang) -> Vec<Entry> {
+    let mut e: Vec<Entry> = WINX.iter().enumerate().map(|(k, (_, key, sep))| entry(Action::WinX(k as u8), i18n::ui(lang, key), ' ', true, *sep)).collect();
+    e.push(entry(Action::SignOut, i18n::ui(lang, "winx.signout"), ' ', true, false));
+    e
+}
+
 pub fn dock_entries(lang: Lang) -> Vec<Entry> {
     vec![
         entry(Action::Undo, i18n::bi(lang, "Annuler la dernière action", "Undo last change"), '\u{E7A7}', true, false),
         entry(Action::AddWidgets, i18n::ui(lang, "menu.addWidgets"), '\u{E710}', true, false),
         entry(Action::TaskManager, i18n::ui(lang, "winx.taskmgr"), '\u{E9D9}', true, false),
         entry(Action::Settings, i18n::dock(lang, Dock::Settings), '\u{E713}', true, false), entry(Action::Quit, i18n::dock(lang, Dock::RestoreQuit), '\u{E7E8}', true, true)]
+}
+
+/// How tall a menu with these entries is, CSS px.
+pub fn height(entries: &[Entry]) -> f32 {
+    2.0 * PAD_Y + entries.iter().map(|e| ROW_H + if e.separator_before { SEP_H } else { 0.0 }).sum::<f32>()
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -300,7 +373,7 @@ impl Menu {
     /// `below`: a top dock opens its menu under the cursor.
     pub fn placed(target: Target, entries: Vec<Entry>, label_w: f32, anchor: (f32, f32), bounds: (f32, f32), rtl: bool, below: bool) -> Menu {
         let w = (2.0 * ROW_INSET + LABEL_X + label_w + 8.0).max(MIN_W).min(bounds.0 - 16.0);
-        let h = 2.0 * PAD_Y + entries.iter().map(|e| ROW_H + if e.separator_before { SEP_H } else { 0.0 }).sum::<f32>();
+        let h = height(&entries);
         let x = if rtl { anchor.0 - w } else { anchor.0 };
         let left = x.min(bounds.0 - w - 8.0).max(8.0);
         let top = if below { (anchor.1 + 4.0).min(bounds.1 - h - 8.0).max(8.0) } else { (anchor.1 - h - 4.0).max(8.0) };
@@ -315,6 +388,12 @@ impl Menu {
             y += ROW_H;
         }
         Menu { target, entries, rect: [left, top, w, h], rows, seps, hover: None }
+    }
+
+    /// Move the whole panel down by `dy` (the window grew above it).
+    pub fn shift(&mut self, dy: f32) {
+        self.rect[1] += dy;
+        self.rows.iter_mut().chain(&mut self.seps).for_each(|r| r[1] += dy);
     }
 
     pub fn contains(&self, p: (f32, f32)) -> bool {
@@ -362,6 +441,26 @@ mod tests {
         // Nothing can start it again (web app with no Start entry): Open and Pin are greyed out.
         assert!(app_entries(Lang::En, 0, false, false).iter().all(|e| !e.enabled));
         assert_eq!(dock_entries(Lang::Ar)[4].label, "استعادة شريط المهام والخروج");
+        // A browser on disk: its profiles and its folder.
+        let browser = app_entries_with(Lang::It, 0, true, false, None, true, true);
+        assert_eq!(actions(browser.clone()), [Action::Open, Action::Profiles, Action::RunAsAdmin, Action::OpenLocation, Action::Pin, Action::Uninstall]);
+        assert_eq!((browser[1].label, browser[3].label), ("Apri con il profilo", "Apri percorso file"));
+    }
+
+    #[test]
+    fn lists_opened_from_a_menu_are_whole() {
+        let p = profile_entries(Lang::It, &["Alberto".into(), "Lavoro".into()]);
+        assert_eq!(p.iter().map(|e| (e.action, e.label)).collect::<Vec<_>>(), [(Action::Profile(0), "Alberto"), (Action::Profile(1), "Lavoro"), (Action::NewProfile, "Nuovo profilo (altro account)")]);
+        let s = size_entries(&["1x1", "2x1"], "2x1");
+        assert_eq!(s.iter().map(|e| (e.label, e.icon)).collect::<Vec<_>>(), [("1 × 1", ' '), ("2 × 1", '\u{E73E}')]);
+        // Locked widgets keep their size.
+        assert!(widget_entries(Lang::En, "Remove", None, Some("Size"), false).iter().any(|e| e.action == Action::WidgetSize));
+        assert!(!widget_entries(Lang::En, "Remove", None, Some("Size"), true).iter().any(|e| e.action == Action::WidgetSize));
+        // Every Win+X row has its text and something to run.
+        let w = winx_entries(Lang::It);
+        assert_eq!((w.len(), w.last().map(|e| e.action)), (WINX.len() + 1, Some(Action::SignOut)));
+        assert!(w.iter().all(|e| !e.label.starts_with("winx.")));
+        assert!(WINX.iter().all(|(id, ..)| *id == "search" || *id == "desktop" || lucent_core::win32::winx::command(id).is_some()));
     }
 
     #[test]

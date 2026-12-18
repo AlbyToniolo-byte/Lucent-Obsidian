@@ -3,9 +3,8 @@
 //! a web search row. « #text » lists only clipboard texts (Enter pastes), « > ipconfig » runs the line in a Command
 //! Prompt that stays open (Ctrl+Shift+Enter: as administrator), « timer 10m » and « remind 18:00 text » schedule a
 //! Windows notification. ↑ / ↓ select · Enter opens · Esc closes. The open flyout takes the keyboard (`wants_focus`:
-//! the dock window drops WS_EX_NOACTIVATE while it is open).
-//
-// shortcut: window titles and « kill » (hung apps) are not ported yet (Step 3b).
+//! the dock window drops WS_EX_NOACTIVATE while it is open). Open windows are found by their title, and « kill » lists the
+//! apps that stopped responding (a second Enter ends one).
 
 use chrono::{DateTime, Local};
 use lucent_core::win32::app_search::fold;
@@ -50,6 +49,16 @@ const ACTIONS: &[(Cmd, &str, char, &[&str])] = &[
     (Cmd::Power(PowerAction::Shutdown), "sysmenu.shutdown", glyph::POWER, &["shutdown", "shut down", "power off", "éteindre", "arrêter", "apagar", "herunterfahren", "spegni", "afsluiten", "uitschakelen"]),
     (Cmd::NewDesktop, "palette.newDesktop", glyph::DESKTOPS, &["new desktop", "nouveau bureau", "virtual desktop", "bureau virtuel", "nuevo escritorio", "nieuw bureaublad"]),
 ];
+
+/// Words that list the apps that stopped responding.
+const KILL_WORDS: &[&str] = &[
+    "kill", "end task", "not responding", "unresponsive", "frozen", "ne répond pas", "tuer", "fin de tâche", "bloqué", "termina attività", "non risponde", "bloccata", "bloccato",
+    "no responde", "finalizar tarea", "reagiert nicht", "task beenden", "não responde", "taak beëindigen", "reageert niet", "vastgelopen", "nie odpowiada", "не отвечает",
+];
+
+pub(super) fn kill_word(q: &str) -> bool {
+    matches_word(q, KILL_WORDS)
+}
 
 /// A command word matches from 3 letters on, either way round (« redém » and « redémarrer maintenant »).
 fn matches_word(q: &str, words: &[&str]) -> bool {
@@ -173,6 +182,10 @@ pub(super) enum Item {
     Path { path: String, name: String, is_dir: bool, exact: bool },
     App { name: String, path: String, folder: Option<String> },
     Action(usize),
+    /// An open window, by its title.
+    Window { hwnd: i64, title: String, app: String, icon: String },
+    /// An app that stopped responding: ended after a second Enter. None: every app answers.
+    Hung(Option<(u32, String, String)>),
     Quick(Quick),
     /// A clipboard history text (« #… »): Enter pastes it.
     Clip { id: u64, text: String },
@@ -184,7 +197,7 @@ pub(super) enum Item {
 /// from its first letters: the Start menu runs it on Enter before a loosely matching app.
 pub(super) fn said(item: &Item, q: &str) -> bool {
     match item {
-        Item::Answer(Answer::Value { .. } | Answer::Tweak { .. }) | Item::Path { .. } | Item::Say(_) | Item::Quick(_) | Item::Clip { .. } => true,
+        Item::Answer(Answer::Value { .. } | Answer::Tweak { .. }) | Item::Path { .. } | Item::Say(_) | Item::Quick(_) | Item::Clip { .. } | Item::Hung(Some(_)) => true,
         Item::Action(i) => ACTIONS[*i].3.iter().any(|w| fold(q.trim()).starts_with(&fold(w))),
         _ => false,
     }
@@ -266,6 +279,19 @@ impl Search {
             .iter()
             .map(|h| Item::App { name: text(h, "name").into(), path: text(h, "path").into(), folder: h.get("folder").and_then(Value::as_str).map(str::to_string) })
             );
+        if fresh {
+            out.extend(list(r, "windows").iter().map(|w| Item::Window {
+                hwnd: w.get("hwnd").and_then(Value::as_i64).unwrap_or_default(),
+                title: text(w, "title").into(),
+                app: text(w, "app").into(),
+                icon: text(w, "iconKey").into(),
+            }));
+            if let Some(hung) = r.get("hung").and_then(Value::as_array) {
+                let apps = hung.iter().filter_map(|h| Some((h.get("pid")?.as_u64()? as u32, text(h, "name").to_string(), text(h, "iconKey").to_string())));
+                let rows: Vec<Item> = apps.map(|a| Item::Hung(Some(a))).collect();
+                out.extend(if rows.is_empty() { vec![Item::Hung(None)] } else { rows });
+            }
+        }
         let files: &[Value] = if fresh { list(r, "files") } else { &[] };
         out.extend(files.iter().map(|h| Item::File { name: text(h, "name").into(), path: text(h, "path").into(), is_dir: flag(h, "isDir") }));
         // Widgets work right inside search: « weather » offers to put the weather on the dock.
@@ -289,6 +315,8 @@ impl Search {
             Item::Answer(a) => format!("ans:{a:?}"),
             Item::Widget(id) => format!("w:{id}"),
             Item::File { path, .. } => format!("f:{path}"),
+            Item::Window { hwnd, .. } => format!("win:{hwnd}"),
+            Item::Hung(a) => format!("hung:{}", a.as_ref().map_or(0, |a| a.0)),
             Item::Quick(_) => "quick".into(),
             Item::Clip { id, .. } => format!("c:{id}"),
             Item::Url(_) => "url".into(),
@@ -312,6 +340,17 @@ impl Search {
                     return false;
                 }
                 ui.act(cmd.act());
+            }
+            Item::Window { hwnd, .. } => ui.act(Act::FocusWindow(*hwnd)),
+            // Nothing to end: the row only says so.
+            Item::Hung(None) => return false,
+            Item::Hung(Some((pid, ..))) => {
+                let key = Self::key_of(item);
+                if self.armed.as_deref() != Some(&key) {
+                    self.armed = Some(key);
+                    return false;
+                }
+                ui.act(Act::EndHung(*pid));
             }
             Item::Say(s) => {
                 let key = Self::key_of(item);
@@ -370,6 +409,16 @@ impl Search {
                 let (_, label, g, _) = ACTIONS[*k];
                 let title = if is_armed { cx.tf("palette.confirm", &[("action", cx.t(label))]) } else { cx.t(label).to_string() };
                 (title, cx.t("palette.command").into(), Some(g))
+            }
+            Item::Window { title, app, icon: key, .. } => {
+                ui.app_icon(key, icon);
+                (title.clone(), app.clone(), None)
+            }
+            Item::Hung(None) => (cx.t("palette.noneHung").into(), String::new(), Some(glyph::CHECK)),
+            Item::Hung(Some((_, name, key))) => {
+                ui.app_icon(key, icon);
+                let end = cx.tf("palette.endTask", &[("name", name)]);
+                (if is_armed { cx.tf("palette.confirm", &[("action", &end)]) } else { end }, cx.t("palette.notResponding").into(), None)
             }
             Item::Say(s) => {
                 let title = if is_armed { cx.tf("palette.confirm", &[("action", &s.title)]) } else { s.title.clone() };
@@ -671,6 +720,38 @@ mod tests {
         assert!(matches_word("redém", ACTIONS[2].3) && matches_word("shutdown now", ACTIONS[3].3));
         assert!(!matches_word("re", ACTIONS[2].3));
         assert_eq!(encode("a b&é"), "a%20b%26%C3%A9");
+    }
+
+    #[test]
+    fn open_windows_and_hung_apps_are_listed() {
+        let parts = crate::widgets::CxParts {
+            settings: &Default::default(),
+            theme: &crate::ui::theme::theme("dark", ""),
+            size: &crate::ui::theme::size("medium"),
+            lang: lucent_core::i18n::Lang::It,
+            now: Local::now(),
+            card_radius: 14.0,
+            icons: &Default::default(),
+            pictures: &Default::default(),
+        };
+        let rows = |q: &str, answer: Value| {
+            let mut data = crate::widgets::Data::default();
+            data.apply("search", answer);
+            Search { query: q.into(), ..Default::default() }.items(&parts.cx(&data, "search"))
+        };
+        let window = serde_json::json!([{ "hwnd": 42, "title": "Bilancio - Excel", "app": "Excel", "iconKey": "x" }]);
+        let found = rows("bilancio", serde_json::json!({ "query": "bilancio", "hits": [], "files": [], "windows": window, "hung": null }));
+        assert!(found.contains(&Item::Window { hwnd: 42, title: "Bilancio - Excel".into(), app: "Excel".into(), icon: "x".into() }));
+        assert!(!found.iter().any(|i| matches!(i, Item::Hung(_))), "only « kill » asks for hung apps");
+        // An answer to an older query lists nothing.
+        assert!(!rows("bilanci", serde_json::json!({ "query": "bilancio", "windows": window })).iter().any(|i| matches!(i, Item::Window { .. })));
+        let hung = serde_json::json!([{ "pid": 7, "name": "Excel", "title": "Bilancio", "iconKey": "x" }]);
+        let stuck = Item::Hung(Some((7, "Excel".into(), "x".into())));
+        assert!(rows("kill", serde_json::json!({ "query": "kill", "hung": hung })).contains(&stuck));
+        assert!(rows("kill", serde_json::json!({ "query": "kill", "hung": [] })).contains(&Item::Hung(None)));
+        // Enter goes to a hung app at once (it still asks), never to « every app is responding ».
+        assert!(said(&stuck, "kill") && !said(&Item::Hung(None), "kill"));
+        assert!(kill_word("termina attività") && kill_word("Non risponde") && !kill_word("ki") && !kill_word("excel"));
     }
 
     #[test]

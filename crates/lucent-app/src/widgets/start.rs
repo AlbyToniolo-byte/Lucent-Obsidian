@@ -307,7 +307,7 @@ impl StartMenu {
         cmds.retain(|c| !matches!(c, search::Item::App { .. }) && (alone || !matches!(c, search::Item::Web(_))));
         // Commands, then files, then the rest: the room is short.
         cmds.sort_by_key(|c| match c {
-            search::Item::File { .. } => 1,
+            search::Item::File { .. } | search::Item::Window { .. } => 1,
             search::Item::Widget(_) => 2,
             search::Item::Url(_) | search::Item::Web(_) => 3,
             _ => 0,
@@ -1160,7 +1160,12 @@ impl StartMenu {
         }
         let k = 18.0;
         ui.app_icon(crate::settings::DISCORD_ICON, [d[0] + (d[2] - k) / 2.0, d[1] + (d[3] - k) / 2.0, k, k]);
-        let s = d;
+        // Windows' own tools (Win+X), in the dock's glass menu like the power choices.
+        let x = [ui.at(r, r[2] - 4.0 * QUICK - 12.0, QUICK), cy - QUICK / 2.0, QUICK, QUICK];
+        if ui.icon_button(x, '\u{E90F}', 15.0, cx.theme.text, None) {
+            ui.act(Act::WinXMenu);
+        }
+        let s = x;
         // The active profile (or « Profils »): opens the profiles row above the options.
         let label = cx.data.get("profiles").get("active").and_then(Value::as_str).map(str::to_string);
         let label = label.unwrap_or_else(|| super::folder::s(cx.lang, "Profils", "Profiles").to_string());

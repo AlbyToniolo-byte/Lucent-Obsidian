@@ -84,6 +84,19 @@ fn key(vk: VIRTUAL_KEY, up: bool) -> INPUT {
     INPUT { r#type: INPUT_KEYBOARD, Anonymous: INPUT_0 { ki: KEYBDINPUT { wVk: vk, wScan: 0, dwFlags: flags, time: 0, dwExtraInfo: 0 } } }
 }
 
+/// Win+S: Windows' own search, which only its shortcut opens.
+pub fn win_s() -> Result<(), String> {
+    const VK_S: VIRTUAL_KEY = VIRTUAL_KEY(0x53);
+    let inputs = [key(VK_LWIN, false), key(VK_S, false), key(VK_S, true), key(VK_LWIN, true)];
+    if unsafe { SendInput(&inputs, std::mem::size_of::<INPUT>() as i32) } as usize == inputs.len() {
+        Ok(())
+    } else {
+        // A part of them may have gone through: never leave the Windows key down.
+        unsafe { SendInput(&[key(VK_LWIN, true)], std::mem::size_of::<INPUT>() as i32) };
+        Err("Windows blocked the shortcut".into())
+    }
+}
+
 /// Ctrl+Win held, `keys` tapped one by one (Windows animates each switch), then released.
 fn chord(keys: &[VIRTUAL_KEY]) -> Result<(), String> {
     let send = |inputs: &[INPUT]| unsafe { SendInput(inputs, std::mem::size_of::<INPUT>() as i32) } as usize == inputs.len();

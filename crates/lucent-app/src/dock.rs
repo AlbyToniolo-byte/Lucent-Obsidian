@@ -87,6 +87,10 @@ pub enum Key {
 pub enum Command {
     Launch(String),
     NewWindow(String),
+    /// Files dropped on an app's icon: opened with it (launch target, paths).
+    OpenWith(String, Vec<String>),
+    /// A browser (launch target) with one of its profiles (folder), or a new one.
+    BrowserProfile(String, Option<String>),
     RunAsAdmin(String),
     /// Taskbar semantics on this window: focus, minimize when focused, restore when minimized.
     Activate(i64),
@@ -377,6 +381,8 @@ pub struct Dock {
     drag: Option<Drag>,
     /// Gap in the app strip for an incoming Explorer drop.
     pin_slot: Option<usize>,
+    /// The app a file held over its icon would open with (a ring around it).
+    drop_app: Option<String>,
     /// An app list that arrived mid-drag, applied on drop.
     pending: Option<Vec<AppEntry>>,
     /// The press that closed a menu: its release does nothing else.
@@ -437,6 +443,14 @@ pub struct Dock {
     pub pending_cmd: Option<Command>,
     /// Widget side effects chosen in the dock's own menu (hidden icons, Start power): sent with the next frame.
     pending_acts: Vec<Act>,
+    /// The profiles of the browser whose menu is open (`Action::Profile` points in here).
+    profiles: Vec<lucent_core::win32::apps_enum::BrowserProfile>,
+}
+
+/// The file « Open file location » shows: the program itself, else the shortcut that starts it. None for a Store app
+/// known only by its id.
+fn on_disk(app: &AppEntry) -> Option<&str> {
+    [&app.exe_path, &app.launch_path].into_iter().flatten().map(String::as_str).find(|p| lucent_core::win32::app_search::is_local_path(p))
 }
 
 fn approach(v: &mut f32, target: f32, k: f32, eps: f32) -> bool {
@@ -571,6 +585,7 @@ impl Dock {
             press: None,
             drag: None,
             pin_slot: None,
+            drop_app: None,
             pending: None,
             swallow: false,
             slide: 0.0,
@@ -602,6 +617,7 @@ impl Dock {
             placed: 0.0,
             pending_cmd: None,
             pending_acts: Vec::new(),
+            profiles: Vec::new(),
             fold: None,
             scroll: [0.0; 2],
             views: [None, None],
@@ -812,7 +828,11 @@ impl Dock {
         // A side bar lays out the strip in its window turned a quarter (the screen's height is the strip's width).
         self.screen = (w.max(1.0), h.max(1.0));
         let (w, h) = if self.side() { (h, SIDE_STRIP_ROOM) } else { (w, h) };
-        self.window = (w.max(1.0), h.max(1.0));
+        let before = std::mem::replace(&mut self.window, (w.max(1.0), h.max(1.0)));
+        // A bottom bar's window grows upward: an open menu stays where it is on screen.
+        if let Some(menu) = self.menu.as_mut().filter(|_| !self.settings.side() && self.settings.position != "top") {
+            menu.shift(self.window.1 - before.1);
+        }
     }
 
     /// Capsule corner radius (the setting, clamped to a full pill); square corners once stretched edge to edge.
@@ -998,6 +1018,27 @@ impl Dock {
         let Some(Key::App(id)) = self.key_at(self.unfold(p)) else { return None };
         let app = self.apps.iter().find(|a| a.id == id)?;
         app.windows.first().map(|w| w.hwnd)
+    }
+
+    /// Files let go over `p` open with that app: its id and launch target. Not a web link nor one of Lucent's own pages,
+    /// which take no files.
+    pub fn drop_target(&self, p: (f32, f32)) -> Option<(&str, &str)> {
+        if !in_capsule(self.screen_pill(), self.radius(), p) || self.on_shelf(p) {
+            return None;
+        }
+        let Some(Key::App(id)) = self.key_at(self.unfold(p)) else { return None };
+        let app = self.apps.iter().find(|a| a.id == id)?;
+        let target = app.launch_path.as_deref()?;
+        let opens = target.starts_with(lucent_core::win32::apps_enum::APPS_FOLDER_PREFIX)
+            || (lucent_core::win32::app_search::is_local_path(target) && !target.to_ascii_lowercase().ends_with(".url"));
+        opens.then_some((app.id.as_str(), target))
+    }
+
+    /// Ring the app a held file would open with; true when it changed.
+    pub fn preview_drop(&mut self, id: Option<String>) -> bool {
+        let changed = self.drop_app != id;
+        self.drop_app = id;
+        changed
     }
 
     /// The window a left press on an app icon would activate (its genie snapshot can start on the press).
@@ -1755,12 +1796,12 @@ impl Dock {
             }
         }
         // A widget asked for the glass menu (a hidden icon's right click, Start's power button): opened at the cursor.
-        if let Some(req) = acts.iter().position(|a| matches!(a, Act::TrayMenu(..) | Act::PowerMenu)).map(|i| acts.remove(i)) {
+        if let Some(req) = acts.iter().position(|a| matches!(a, Act::TrayMenu(..) | Act::PowerMenu | Act::WinXMenu)).map(|i| acts.remove(i)) {
             self.open_popup(req, m, s);
             // One more frame: its icons load on this one.
             moving = true;
         }
-        acts.retain(|a| !matches!(a, Act::TrayMenu(..) | Act::PowerMenu));
+        acts.retain(|a| !matches!(a, Act::TrayMenu(..) | Act::PowerMenu | Act::WinXMenu));
         acts.append(&mut self.pending_acts);
         moving |= wmoving;
         if let Some(w) = wwake {
@@ -1808,6 +1849,10 @@ impl Dock {
         }
         if let Some([x, y, w, h]) = self.pin_marker() {
             p.quad(Quad::new(x, y, w, h, self.theme.accent).radius(1.5));
+        }
+        if let Some([x, y, w, h]) = self.drop_app.as_deref().and_then(|id| self.icon_rect(id)) {
+            let m = 4.0;
+            p.quad(Quad::new(x - m, y - m, w + 2.0 * m, h + 2.0 * m, with_alpha(self.theme.accent, 0.18)).radius(h * 0.3).border(1.5, self.theme.accent));
         }
         let over = (quads.len(), texts.len());
         quads.append(&mut p.quads);
@@ -2659,32 +2704,44 @@ impl Dock {
                 let (target, action) = (menu.target.clone(), menu.entries[row].action);
                 // First click on Â« DÃ©sinstaller Â»: the row asks for confirmation and the menu stays open.
                 // « Couleur de la tuile »: the same menu becomes the colour list, its bottom (top dock: its top) where it was.
-                if action == menu::Action::TileColor {
+                let list = match (action, &target) {
+                    (Action::TileColor, _) => Some(menu::pin_color_entries(self.lang)),
+                    (Action::Profiles, _) => Some(menu::profile_entries(self.lang, &self.profiles.iter().map(|p| p.name.clone()).collect::<Vec<_>>())),
+                    (Action::WidgetSize, Target::Widget(k)) => {
+                        let it = self.widgets.items.get(*k)?;
+                        Some(menu::size_entries(crate::picker::def(&it.widget)?.sizes, it.span.as_str()))
+                    }
+                    _ => None,
+                };
+                if let Some(entries) = list {
                     let r = menu.rect;
-                    let (rtl, below) = (self.rtl(), self.top());
-                    let anchor = (if rtl { r[0] + r[2] } else { r[0] }, if below { r[1] - 4.0 } else { r[1] + r[3] + 4.0 });
-                    self.menu = Some(Menu::placed(target, menu::pin_color_entries(self.lang), 0.0, anchor, self.window, rtl, below));
+                    let anchor = (if self.rtl() { r[0] + r[2] } else { r[0] }, if self.top() { r[1] - 4.0 } else { r[1] + r[3] + 4.0 });
+                    self.place_menu(target, entries, anchor, m, s);
                     return None;
                 }
-                if action == menu::Action::Uninstall {
+                if matches!(action, Action::Uninstall | Action::EndTask) {
                     let name = match &target {
                         Target::App(id) => self.apps.iter().find(|a| &a.id == id).map(|a| a.name.clone()).unwrap_or_default(),
                         Target::StartApp { name, .. } => name.clone(),
                         _ => String::new(),
                     };
-                    // shortcut: the confirm label is leaked (a few bytes per confirmation); give Entry an owned label if menus grow dynamic text.
-                    let label: &'static str = Box::leak(lucent_core::i18n::ui_fill(self.lang, "apps.uninstallConfirm", &[("name", &name)]).into_boxed_str());
+                    let (key, confirm) = if action == Action::EndTask { ("apps.endTaskConfirm", Action::EndTaskConfirm) } else { ("apps.uninstallConfirm", Action::UninstallConfirm) };
+                    let label = menu::intern(i18n::ui_fill(self.lang, key, &[("name", &name)]));
                     if let Some(m) = self.menu.as_mut() {
-                        m.entries[row].action = menu::Action::UninstallConfirm;
+                        m.entries[row].action = confirm;
                         m.entries[row].label = label;
                     }
                     return None;
                 }
                 // Restart / Shut down: the row asks first (« Restart now? »), the menu stays open.
-                if matches!(action, Action::Restart | Action::Shutdown) {
+                if matches!(action, Action::Restart | Action::Shutdown | Action::SignOut) {
                     let label = Self::confirm_label(self.lang, action);
                     if let Some(m) = self.menu.as_mut() {
-                        m.entries[row].action = if action == Action::Restart { Action::RestartConfirm } else { Action::ShutdownConfirm };
+                        m.entries[row].action = match action {
+                            Action::Restart => Action::RestartConfirm,
+                            Action::Shutdown => Action::ShutdownConfirm,
+                            _ => Action::SignOutConfirm,
+                        };
                         m.entries[row].label = label;
                     }
                     return None;
@@ -2717,7 +2774,8 @@ impl Dock {
             Button::Middle => match press.key? {
                 Key::App(id) if self.key_at(p) == Some(Key::App(id.clone())) => {
                     let a = self.apps.iter().find(|a| a.id == id)?;
-                    (!a.windows.is_empty()).then(|| Command::Kill(a.windows.iter().map(|w| w.hwnd).collect()))
+                    // Closed like its « x », so an app with unsaved work asks first. Ending the process is in the menu.
+                    (!a.windows.is_empty()).then(|| Command::Close(a.windows.iter().map(|w| w.hwnd).collect()))
                 }
                 // Middle click on a widget: it melts out of the bar, like « Retirer ».
                 Key::Widget(k) if self.key_at(p) == Some(Key::Widget(k)) && !self.settings.lock_widgets => self.remove_widget(k),
@@ -2816,7 +2874,7 @@ impl Dock {
         Some(Command::Activate(w.hwnd))
     }
 
-    /// The glass menu for a widget's own popup (`Act::TrayMenu`, `Act::PowerMenu`), at the cursor, over its flyout.
+    /// The glass menu for a widget's own popup (`Act::TrayMenu`, `Act::PowerMenu`, `Act::WinXMenu`), at the cursor, over its flyout.
     fn open_popup(&mut self, req: Act, m: &mut dyn Measure, s: f32) {
         let ui = |key: &'static str| i18n::ui(self.lang, key);
         let e = |action: Action, label: &'static str, sep: bool| menu::Entry { action, label, icon: ' ', enabled: true, separator_before: sep };
@@ -2840,16 +2898,36 @@ impl Dock {
                 ];
                 (Target::Power, v, vec![Self::confirm_label(self.lang, Action::Restart), Self::confirm_label(self.lang, Action::Shutdown)])
             }
+            Act::WinXMenu => (Target::WinX, menu::winx_entries(self.lang), vec![Self::confirm_label(self.lang, Action::SignOut)]),
             _ => return,
         };
         self.close_preview();
         let style = TextStyle { size: MENU_FONT * s, weight: 400, icons: false };
         let label_w = entries.iter().map(|e| e.label).chain(extra).map(|l| m.measure(l, style)[0] / s).fold(0.0, f32::max);
-        self.menu = Some(Menu::placed(target, entries, label_w, self.cursor, self.window, self.rtl(), self.top()));
+        self.show_menu(target, entries, label_w, self.cursor);
+    }
+
+    /// Opens the menu at `at`. One taller than the room above the bar (below a top bar) grows the window, as a flyout
+    /// does: main.rs resizes it after this frame and `set_window` keeps the menu in place.
+    fn show_menu(&mut self, target: Target, entries: Vec<menu::Entry>, label_w: f32, at: (f32, f32)) {
+        let h = menu::height(&entries) + 12.0;
+        let free = if self.top() { self.window.1 - at.1 } else { at.1 };
+        let grow = if self.side() { 0.0 } else { (h - free).clamp(0.0, (self.max_room - self.room).max(0.0)) };
+        self.room += grow;
+        let lift = if self.top() { 0.0 } else { grow };
+        let mut menu = Menu::placed(target, entries, label_w, (at.0, at.1 + lift), (self.window.0, self.window.1 + grow), self.rtl(), self.top());
+        menu.shift(-lift);
+        self.menu = Some(menu);
     }
 
     /// The question a Restart / Shut down row turns into: « Restart now? » (the first sentence of the confirmation).
+    /// « Sign out » has no such sentence: its own name, with that language's question mark.
     fn confirm_label(lang: Lang, action: Action) -> &'static str {
+        if action == Action::SignOut {
+            let mark = Self::confirm_label(lang, Action::Restart).chars().next_back().filter(|c| ['?', '？', '؟'].contains(c)).unwrap_or('?');
+            let space = if lang == Lang::Fr { "\u{a0}" } else { "" };
+            return menu::intern(format!("{}{space}{mark}", i18n::ui(lang, "winx.signout")));
+        }
         let full = i18n::ui(lang, if action == Action::Restart { "sysmenu.confirmRestart" } else { "sysmenu.confirmShutdown" });
         match full.find(['?', '？', '؟']) {
             Some(i) => menu::intern(full[..i + full[i..].chars().next().map_or(1, char::len_utf8)].to_string()),
@@ -2863,7 +2941,12 @@ impl Dock {
         let (target, entries) = match (app, &key) {
             (Some(app), _) => {
                 let in_start = app.launch_path.as_ref().map(|p| self.start_pins.iter().any(|s| s == p));
-                let mut e = menu::app_entries_with(self.lang, app.windows.len(), app.launch_path.is_some(), app.pinned_path.is_some(), in_start);
+                // Read as the menu opens (a small file of the browser): the list is always the current one.
+                let profiles = match (&app.launch_path, &app.exe_path) {
+                    (Some(target), Some(exe)) if lucent_core::win32::apps_enum::has_profiles(exe) => lucent_core::win32::apps_enum::browser_profiles(target),
+                    _ => Vec::new(),
+                };
+                let mut e = menu::app_entries_with(self.lang, app.windows.len(), app.launch_path.is_some(), app.pinned_path.is_some(), in_start, !profiles.is_empty(), on_disk(app).is_some());
                 let at = e.iter().position(|x| x.action == menu::Action::Uninstall).unwrap_or(e.len());
                 let custom = self.settings.app_icons.contains_key(&app.id);
                 let mut icons = vec![menu::Entry { action: menu::Action::AppIcon, label: lucent_core::i18n::bi(self.lang, "Changer l'icône…", "Change icon…"), icon: '\u{EB9F}', enabled: true, separator_before: true }];
@@ -2871,12 +2954,18 @@ impl Dock {
                     icons.push(menu::Entry { action: menu::Action::AppIconReset, label: lucent_core::i18n::bi(self.lang, "Icône d'origine", "Original icon"), icon: '\u{E7A7}', enabled: true, separator_before: false });
                 }
                 e.splice(at..at, icons);
-                (Target::App(app.id.clone()), e)
+                let id = app.id.clone();
+                // Action::Profile holds an index in a byte; a menu of twenty is already taller than most screens need.
+                self.profiles = profiles.into_iter().take(20).collect();
+                (Target::App(id), e)
             }
             (None, Some(Key::Widget(k))) => {
                 let name = self.widgets.items.get(*k).map_or("", |it| crate::picker::widget_name(self.lang, &it.widget));
                 let frame = self.widgets.items.get(*k).filter(|it| it.widget == "media-frame").map(|it| widgets::frame_file(&self.widgets.data, &it.instance).is_some());
-                (Target::Widget(*k), menu::widget_entries(self.lang, menu::intern(i18n::ui_fill(self.lang, "menu.removeWidget", &[("name", name)])), frame, self.settings.lock_widgets))
+                // A side bar shows every widget as one tile, and a widget with a single size has nothing to choose.
+                let sized = !self.side() && self.widgets.items.get(*k).and_then(|it| crate::picker::def(&it.widget)).is_some_and(|d| d.sizes.len() > 1);
+                let size = sized.then(|| menu::intern(i18n::ui_fill(self.lang, "menu.widgetSize", &[("name", name)])));
+                (Target::Widget(*k), menu::widget_entries(self.lang, menu::intern(i18n::ui_fill(self.lang, "menu.removeWidget", &[("name", name)])), frame, size, self.settings.lock_widgets))
             }
             (None, Some(Key::Start)) => {
                 let mut e = menu::start_entries(self.lang, self.settings.start_button_image_path.is_some());
@@ -2892,7 +2981,7 @@ impl Dock {
     fn place_menu(&mut self, target: Target, entries: Vec<menu::Entry>, at: (f32, f32), m: &mut dyn Measure, s: f32) {
         let style = TextStyle { size: MENU_FONT * s, weight: 400, icons: false };
         let label_w = entries.iter().map(|e| m.measure(e.label, style)[0] / s).fold(0.0, f32::max);
-        self.menu = Some(Menu::placed(target, entries, label_w, at, self.window, self.rtl(), self.top()));
+        self.show_menu(target, entries, label_w, at);
     }
 
     /// Take widget `k` off the bar: its drop melts out of the capsule while the slot closes, then main.rs drops it
@@ -3036,6 +3125,16 @@ impl Dock {
             self.pending_acts.push(act);
             return None;
         }
+        if target == Target::WinX {
+            let act = match action {
+                Action::WinX(k) => Act::WinX(menu::WINX.get(k as usize)?.0),
+                Action::SignOutConfirm => Act::Power(lucent_core::win32::power::PowerAction::SignOut),
+                _ => return None,
+            };
+            self.widgets.close();
+            self.pending_acts.push(act);
+            return None;
+        }
         if target == Target::Power {
             use lucent_core::win32::power::PowerAction as P;
             let a = match action {
@@ -3053,6 +3152,11 @@ impl Dock {
             let inst = self.widgets.items.get(*k).map(|it| it.instance.clone());
             match action {
                 Action::RemoveWidget => return self.remove_widget(*k),
+                Action::Size(n) => {
+                    let it = self.widgets.items.get(*k)?;
+                    let span = crate::picker::span_of(crate::picker::def(&it.widget)?.sizes.get(n as usize)?);
+                    return (span != it.span).then(|| Command::SetSpan(it.instance.clone(), span));
+                }
                 Action::FramePicture => return inst.map(Command::PickFramePicture),
                 Action::FloatPicture => return inst.and_then(|i| widgets::frame_file(&self.widgets.data, &i)).map(Command::FloatPicture),
                 _ => {}
@@ -3083,7 +3187,10 @@ impl Dock {
             (Action::NewWindow, Some(a)) => a.launch_path.clone().map(Command::NewWindow),
             (Action::RunAsAdmin, Some(a)) => a.launch_path.clone().map(Command::RunAsAdmin),
             (Action::Close, Some(a)) => Some(Command::Close(a.windows.iter().map(|w| w.hwnd).collect())),
-            (Action::EndTask, Some(a)) => (!a.windows.is_empty()).then(|| Command::Kill(a.windows.iter().map(|w| w.hwnd).collect())),
+            (Action::OpenLocation, Some(a)) => on_disk(a).map(|p| Command::Reveal(p.to_string())),
+            (Action::Profile(k), Some(a)) => Some(Command::BrowserProfile(a.launch_path.clone()?, Some(self.profiles.get(k as usize)?.dir.clone()))),
+            (Action::NewProfile, Some(a)) => a.launch_path.clone().map(|t| Command::BrowserProfile(t, None)),
+            (Action::EndTaskConfirm, Some(a)) => (!a.windows.is_empty()).then(|| Command::Kill(a.windows.iter().map(|w| w.hwnd).collect())),
             (Action::Pin, Some(a)) => a.launch_path.clone().map(|target| Command::Pin { target, name: a.name.clone(), icon_key: a.icon_key.clone() }),
             (Action::Unpin, Some(a)) => a.pinned_path.clone().map(Command::Unpin),
             (Action::UninstallConfirm, Some(a)) => a.launch_path.clone().map(|t| Command::Uninstall(t, a.name.clone())),
@@ -3384,7 +3491,7 @@ mod tests {
                 d.pointer_move((at.0 + to.0, at.1 + to.1));
                 assert_eq!(d.wdrag.is_some() || d.pull.is_some(), !locked, "{to:?}");
             }
-            let menu = menu::widget_entries(Lang::En, "Remove Clock", None, locked);
+            let menu = menu::widget_entries(Lang::En, "Remove Clock", None, None, locked);
             assert_eq!(menu.iter().any(|e| e.action == Action::RemoveWidget), !locked);
         }
     }
@@ -3414,6 +3521,15 @@ mod tests {
         assert_eq!({ let p = centre(&d, "c"); click(&mut d, Button::Right, p) }, None);
         let menu = d.menu.clone().expect("open");
         assert_eq!(menu.entries.iter().map(|e| e.action).collect::<Vec<_>>(), [Action::NewWindow, Action::RunAsAdmin, Action::Close, Action::EndTask, Action::Unpin, Action::PinStart, Action::AppIcon, Action::Uninstall]);
+        // Ending a task loses unsaved work: the row asks, only the second click does it.
+        let end = menu.rows[3];
+        assert_eq!(click(&mut d, Button::Left, (end[0] + 10.0, end[1] + 10.0)), None);
+        assert_eq!(d.menu.as_ref().expect("still open").entries[3].label, "Yes, end C");
+        assert_eq!(click(&mut d, Button::Left, (end[0] + 10.0, end[1] + 10.0)), Some(Command::Kill(vec![8, 9])));
+        assert!(d.menu.is_none());
+        // A middle click closes the windows, as their « x » does.
+        assert_eq!({ let p = centre(&d, "c"); click(&mut d, Button::Middle, p) }, Some(Command::Close(vec![8, 9])));
+        assert_eq!({ let p = centre(&d, "c"); click(&mut d, Button::Right, p) }, None);
         // The Lucent menu keeps its own pins (as WinGlass): a dock pin is not in it until pinned there.
         let row = menu.rows[2];
         assert_eq!(click(&mut d, Button::Left, (row[0] + 10.0, row[1] + 10.0)), Some(Command::Close(vec![8, 9])));
@@ -3458,6 +3574,44 @@ mod tests {
                 assert!(d.pin_marker().is_none());
             }
         }
+    }
+
+    #[test]
+    fn a_menu_taller_than_the_window_grows_it_and_stays_under_the_cursor() {
+        for position in ["bottom", "top"] {
+            let mut d = dock(Lang::En);
+            d.apply_settings(Settings { position: position.into(), ..d.settings.clone() }, Lang::En);
+            let h = d.window_height();
+            d.set_window(1920.0, h);
+            d.frame(1.0, &mut Fixed, 1.0);
+            let at = centre(&d, "a");
+            let names: Vec<String> = (0..14).map(|i| format!("Profile {i}")).collect();
+            d.place_menu(Target::App("a".into()), menu::profile_entries(Lang::En, &names), at, &mut Fixed, 1.0);
+            let grown = d.window_height();
+            assert!(grown > h, "{position}");
+            d.set_window(1920.0, grown);
+            let r = d.menu.as_ref().expect("open").rect;
+            assert!(r[1] >= 8.0 && r[1] + r[3] <= grown - 8.0, "{position}: whole, {r:?} in {grown}");
+            // Still right beside the cursor, which is as far from the bar as before.
+            let edge = if position == "top" { r[1] - at.1 } else { at.1 + (grown - h) - (r[1] + r[3]) };
+            assert!((edge - 4.0).abs() < 0.1, "{position}: {edge}");
+        }
+    }
+
+    #[test]
+    fn a_file_opens_with_the_app_under_it_unless_it_takes_none() {
+        let mut d = dock(Lang::En);
+        let mut apps = vec![app("a", &[]), app("b", &[]), app("c", &[])];
+        apps[0].launch_path = Some(r"C:\Apps\a.exe".into());
+        apps[1].launch_path = Some(r"C:\Games\b.URL".into());
+        apps[2].launch_path = None;
+        d.set_apps(apps);
+        d.frame(1.0, &mut Fixed, 1.0);
+        let on = |d: &Dock, id: &str| d.drop_target(centre(d, id)).map(|(id, t)| (id.to_string(), t.to_string()));
+        assert_eq!(on(&d, "a"), Some(("a".into(), r"C:\Apps\a.exe".into())));
+        assert_eq!((on(&d, "b"), on(&d, "c")), (None, None));
+        assert!(d.drop_target((0.0, 0.0)).is_none());
+        assert!(d.preview_drop(Some("a".into())) && !d.preview_drop(Some("a".into())) && d.preview_drop(None));
     }
 
     #[test]

@@ -116,6 +116,22 @@ The UI follows the **WinGlass** fork's look. Upstream restyles of these areas ar
 - Pins survive app updates (versioned folders, MSIX by AUMID); calendar recurrence rules; `-3^2` in the
   calculator; launched programs get a fresh environment.
 
+- Brought back from Lucent 2.x in 3.0.28 (2026-12-18), each asked for by the user:
+  - App menu: « Open file location », a browser's profiles (the menu turns into their list, as the tile colours do),
+    « End task » asking in place. The middle click closes the windows like their « x »: upstream ends the process.
+  - Widget menu: the size, as a list in the same menu.
+  - Search: open windows by title, « kill » for hung apps (`win32/tasks.rs`; checked again when confirmed).
+  - Win+X tools behind a button in the Lucent menu's footer, in the glass menu (`win32/winx.rs`, fixed ids only).
+  - A file dropped on an app opens with it, when nothing dropped can be pinned (programs, shortcuts and folders pin).
+  - Live Island notices (`island::Notice`): USB drives and a new track, 3 s, never in place of an update's. No track
+    notice while the player floats. Only « Do not disturb » and fullscreen silence them.
+  - Image from a link (downloaded once into `widget_media`, its type read from its bytes), the weather city in its
+    flyout, `usb_hide_empty`.
+  - `dock.rs` `show_menu`: a menu taller than the room above the bar grows the window, as a flyout does.
+- Looked at and left in 2.x: recent files and Bluetooth pairing, minimize / maximize in the previews, the launch bounce,
+  a pinned screen, bug reports, « add an application », custom CSS (the user's choice); the app icon following the theme
+  (the native Lucent has no tray icon and its windows are in neither the taskbar nor Alt+Tab: nothing would show it).
+
 ## Not taken from upstream
 Decided 2026-12-12 while merging 3.0.2–3.0.8:
 - « Dock on every screen » (`dock_all_monitors`), « keep the bar on the other screens during fullscreen »

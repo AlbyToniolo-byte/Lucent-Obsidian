@@ -34,6 +34,7 @@ pub mod recent;
 pub mod screen_time;
 pub mod sentinel;
 pub mod taskbar;
+pub mod tasks;
 pub mod telemetry;
 pub mod tray_icons;
 pub mod uninstall;
@@ -43,6 +44,7 @@ pub mod admin_keys;
 pub mod notifications;
 pub mod tray_host;
 pub mod win_key;
+pub mod winx;
 pub mod working_set;
 pub mod window_previews;
 

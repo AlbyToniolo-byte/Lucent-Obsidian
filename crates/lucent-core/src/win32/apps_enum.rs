@@ -1557,6 +1557,11 @@ fn browser_user_data(exe: &str) -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join(rel))
 }
 
+/// A browser whose profiles `browser_profiles` can read.
+pub fn has_profiles(exe: &str) -> bool {
+    browser_user_data(exe).is_some()
+}
+
 /// Profiles from the browser's `Local State` (`profile.info_cache`), sorted by name.
 fn parse_profiles(local_state: &str) -> Vec<BrowserProfile> {
     let Ok(json) = serde_json::from_str::<serde_json::Value>(local_state) else { return Vec::new() };

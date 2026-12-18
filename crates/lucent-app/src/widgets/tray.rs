@@ -303,8 +303,8 @@ impl DockWidget for Tray {
 struct Usb;
 
 impl DockWidget for Usb {
-    fn width(&mut self, _cx: &Cx, _m: &mut dyn Measure, _span: Span, size: &Size) -> f32 {
-        chevron_width(size) + 4.0
+    fn width(&mut self, cx: &Cx, _m: &mut dyn Measure, _span: Span, size: &Size) -> f32 {
+        if cx.settings.usb_hide_empty && drives(cx).is_empty() { 0.0 } else { chevron_width(size) + 4.0 }
     }
 
     fn tile(&mut self, ui: &mut Ui, r: [f32; 4], _span: Span) {
@@ -345,6 +345,14 @@ impl DockWidget for Usb {
             y += drive_rows(ui, r, y, &list);
         }
         y += eject_status(ui, r, y);
+        // Back on from Settings › Widgets, or from here once a drive is connected.
+        y += 10.0;
+        let (hide, w) = (cx.settings.usb_hide_empty, r[2] - 44.0);
+        let h = ui.wrapped(cx.t("usb.hideEmpty"), 12.0, 400, ui.at(r, 0.0, w), w, y, 16.0, muted_c).max(20.0);
+        if ui.toggle(ui.at(r, r[2] - 34.0, 34.0), y + h / 2.0, hide) {
+            ui.act(Act::Flag("usb-empty", !hide));
+        }
+        y += h + 2.0;
         y - r[1]
     }
 
@@ -357,6 +365,31 @@ impl DockWidget for Usb {
 mod tests {
     use super::*;
     use crate::ui::theme::size;
+
+    #[test]
+    fn the_usb_button_leaves_only_when_asked_and_empty() {
+        struct Fixed;
+        impl Measure for Fixed {
+            fn measure(&mut self, _: &str, _: lucent_render::TextStyle) -> [f32; 2] {
+                [49.0, 16.0]
+            }
+            fn has_icons(&self) -> bool {
+                true
+            }
+        }
+        let w = |hide: bool, list: Value| {
+            let settings = lucent_core::storage::settings::Settings { usb_hide_empty: hide, ..Default::default() };
+            let size = size("medium");
+            let parts = crate::widgets::CxParts { settings: &settings, theme: &crate::ui::theme::theme("dark", ""), size: &size, lang: lucent_core::i18n::Lang::It, now: chrono::Local::now(), card_radius: 14.0, icons: &Default::default(), pictures: &Default::default() };
+            let mut data = crate::widgets::Data::default();
+            data.apply("usb", list);
+            Usb.width(&parts.cx(&data, "usb"), &mut Fixed, Span::Auto, &size)
+        };
+        let drive = serde_json::json!([{ "id": "a" }]);
+        assert!(w(false, serde_json::json!([])) > 0.0);
+        assert_eq!(w(true, serde_json::json!([])), 0.0);
+        assert!(w(true, drive) > 0.0);
+    }
 
     #[test]
     fn the_card_follows_the_bar_instead_of_fixed_pixels() {

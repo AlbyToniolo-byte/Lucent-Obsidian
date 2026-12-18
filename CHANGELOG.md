@@ -2,6 +2,19 @@
 
 Ogni sezione `## <versione>` è mostrata nell'app (Impostazioni › Info) al primo avvio dopo l'aggiornamento a quella versione. Una voce per riga, con il trattino.
 
+## 3.0.28
+- Menu delle app nel dock: «Apri percorso file» e, per i browser, l’apertura con un altro profilo o con uno nuovo.
+- «Termina attività» chiede conferma. Il clic centrale su un’app ne chiude le finestre normalmente, così puoi salvare il lavoro.
+- La ricerca trova anche le finestre aperte dal titolo. Scrivi «kill» per vedere le app che non rispondono e terminarle con una conferma.
+- Nel menu Lucent un nuovo pulsante apre gli strumenti di Windows (Win+X), compreso «Disconnetti».
+- Trascina un file sull’icona di un’app per aprirlo con quella app.
+- La Live Island avvisa per un momento quando colleghi o rimuovi un’unità USB e quando cambia il brano. Resta in silenzio con Non disturbare e a schermo intero.
+- Widget Immagine: puoi usare un’immagine da un link.
+- Meteo: cambi città direttamente dal riquadro.
+- Unità USB: il widget può nascondersi quando non c’è nessuna unità collegata.
+- La dimensione dei widget si cambia anche con il clic destro.
+- I menu più alti dello spazio sopra il dock si vedono per intero.
+
 ## 3.0.27
 - Se Lucent parte mentre il driver grafico si aggiorna, torna da solo sulla scheda grafica appena è di nuovo disponibile, mai durante un gioco.
 - Le notifiche restano ferme quando la barra a scomparsa scorre.

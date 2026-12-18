@@ -506,6 +506,8 @@ fn run(cmd: Command, icon: Option<[i32; 4]>, wake: Sender<()>) {
             Command::LaunchAdmin(target) => apps_enum::launch_admin(target),
             Command::Reveal(path) => lucent_core::win32::app_search::open_path(path),
             Command::NewWindow(target) => apps_enum::launch_new_window(target),
+            Command::OpenWith(target, files) => openable(files).and_then(|files| apps_enum::open_files_with(target, files)),
+            Command::BrowserProfile(target, dir) => apps_enum::launch_browser_profile(target, dir.clone()),
             Command::RunAsAdmin(target) => apps_enum::launch_elevated(target),
             Command::Activate(hwnd) => genie::activate_window(*hwnd, icon.filter(|_| !motion::reduced())),
             Command::Focus(hwnd) => window_previews::focus(*hwnd),
@@ -541,6 +543,17 @@ fn run(cmd: Command, icon: Option<[i32; 4]>, wake: Sender<()>) {
         }
         let _ = wake.send(());
     });
+}
+
+/// The dropped files an app can be given: real local ones, whose quoted paths cannot end the argument early.
+fn openable(files: &[String]) -> Result<Vec<String>, String> {
+    const MOST: usize = 64;
+    let ok: Vec<String> = files.iter().filter(|f| lucent_core::win32::app_search::is_local_path(f) && !f.contains('"') && std::path::Path::new(f).is_file()).cloned().collect();
+    match ok.len() {
+        0 => Err("no local file to open".into()),
+        n if n > MOST => Err(format!("more than {MOST} files")),
+        _ => Ok(ok),
+    }
 }
 
 /// One dock: its window on one monitor, its renderer, its UI state.
@@ -600,6 +613,9 @@ struct Bar {
     stone: Option<String>,
 }
 
+/// How long a USB or track notice stays, and how long a new track's details have to settle before it is told.
+const FLASH_FOR: Duration = Duration::from_millis(3000);
+const TRACK_SETTLES: Duration = Duration::from_millis(700);
 /// How long a live-glass bar waits for its first picture of the desktop.
 const FIRST_PICTURE_WAIT: Duration = Duration::from_millis(1500);
 /// How long a bar may look wrong (slid away yet not auto-hidden, or meant to show yet hidden) before it is put back.
@@ -1056,6 +1072,11 @@ struct App {
     pending_version: Option<String>,
     announced_version: String,
     notice_until: Option<Instant>,
+    /// The USB drives last listed (their ids) and the track last told: the first of each is only where changes start.
+    usb_seen: Option<Vec<String>>,
+    track_seen: Option<String>,
+    /// A new track, told once its details stop changing (players send the title first, then artist and cover).
+    track_due: Option<(String, Instant)>,
     /// The toast overlay; when its next timer runs out.
     toasts: toast::Toasts,
     toast_due: Option<Instant>,
@@ -2192,10 +2213,70 @@ impl App {
         self.ensure_island(event_loop);
         if let Some(is) = &mut self.island {
             let label = i18n::tr(self.lang, i18n::Text::UpdateAvailable).replace("{version}", &self.announced_version);
-            is.notice = Some(format!("Lucent · {label}"));
+            is.notice = Some(island::Notice::Update(format!("Lucent · {label}")));
             is.sync_visible();
             is.panel.redraw();
             self.notice_until = Some(now + Duration::from_secs(10));
+        }
+    }
+
+    /// A USB or track notice, for a moment. Silent like the update's, and never in its place.
+    fn flash(&mut self, event_loop: &ActiveEventLoop, notice: island::Notice) {
+        let quiet = self.bars.first().is_none_or(|b| b.full) || self.settings.do_not_disturb;
+        if quiet || matches!(self.island.as_ref().and_then(|is| is.notice.as_ref()), Some(island::Notice::Update(_))) {
+            return;
+        }
+        self.ensure_island(event_loop);
+        if let Some(is) = &mut self.island {
+            is.notice = Some(notice);
+            is.sync_visible();
+            is.panel.redraw();
+            self.notice_until = Some(Instant::now() + FLASH_FOR);
+        }
+    }
+
+    /// The drives changed: tell which one came or went.
+    fn usb_listed(&mut self, event_loop: &ActiveEventLoop, v: &serde_json::Value) {
+        let Some(list) = v.as_array() else { return };
+        let ids = list.iter().map(|d| widgets::data::text(d, "id").to_string()).collect();
+        let Some(before) = self.usb_seen.replace(ids) else { return };
+        if let Some(label) = island::usb_change(&before, v, self.lang) {
+            self.flash(event_loop, island::Notice::Usb(label));
+        }
+    }
+
+    /// A media event: a track not told yet is due in a moment, and the cover of the one on show may come late.
+    fn track_heard(&mut self, v: &serde_json::Value) {
+        let Some(key) = island::track_key(v) else { return };
+        if self.track_seen.as_ref() == Some(&key) {
+            self.track_due = None;
+            if let Some(is) = &mut self.island {
+                // An unchanged cover is left out of the event: only one that brings a cover has news.
+                let cover = !widgets::data::text(v, "thumbnail").is_empty();
+                if cover && matches!(&is.notice, Some(island::Notice::Track(old)) if island::track_key(old).as_ref() == Some(&key)) {
+                    is.notice = Some(island::Notice::Track(v.clone()));
+                    is.panel.redraw();
+                }
+            }
+        } else if self.track_due.as_ref().is_none_or(|(k, _)| *k != key) {
+            self.track_due = Some((key, Instant::now() + TRACK_SETTLES));
+        }
+    }
+
+    fn track_notice(&mut self, event_loop: &ActiveEventLoop, now: Instant) {
+        if self.track_due.as_ref().is_none_or(|(_, at)| now < *at) {
+            return;
+        }
+        let Some((key, _)) = self.track_due.take() else { return };
+        let first = self.track_seen.replace(key.clone()).is_none();
+        // The floating player slides to the new track by itself.
+        if first || self.island_item.is_some() {
+            return;
+        }
+        let Some(m) = self.bars.first().map(|b| b.dock.widgets.data.get("media:state").clone()) else { return };
+        // Paused or skipped meanwhile: nothing to tell any more.
+        if island::track_key(&m) == Some(key) {
+            self.flash(event_loop, island::Notice::Track(m));
         }
     }
 
@@ -2305,7 +2386,7 @@ impl App {
         let thumb = widgets::data::text(m, "thumbnail");
         let dock_wanted = self.dock_ambiance_enabled(m);
         // The floating player always wants it (its glass takes the cover's colours), playing or paused.
-        if !(dock_wanted || self.island.is_some()) {
+        if !(dock_wanted || (self.island.is_some() && self.island_item.is_some())) {
             self.ambient_key.clear();
             self.ambient_cover_due = None;
             self.ambiance = Default::default();
@@ -3477,6 +3558,8 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Shell(shell::Event::Resumed) => {
                 self.rebuild_at = Some(Instant::now() + Duration::from_secs(2));
             }
+            // The drives are read off this thread; the list comes back as `usb`.
+            UserEvent::Shell(shell::Event::DevicesChanged) => self.runner.send(Act::Poke(widgets::Need::Usb)),
             UserEvent::Shell(shell::Event::TaskbarRecreated) => {
                 if let Some(t) = &self.taskbar {
                     t.explorer_restarted();
@@ -3640,6 +3723,12 @@ impl ApplicationHandler<UserEvent> for App {
                     return;
                 }
                 // The mixer too: the wheel over the floating player sets the playing app's volume.
+                if topic == "media:state" {
+                    self.track_heard(&v);
+                }
+                if topic == "usb" {
+                    self.usb_listed(event_loop, &v);
+                }
                 if topic == "media:state" || topic == "mixer" {
                     self.island_data(event_loop, &topic, v.clone());
                 }
@@ -3683,6 +3772,11 @@ impl ApplicationHandler<UserEvent> for App {
                 if bar.dock.preview_pin(slot) {
                     bar.redraw();
                 }
+                // A document: ring the app that would open it.
+                let app = p.filter(|_| !pinnable).and_then(|p| bar.dock.drop_target(p)).map(|(id, _)| id.to_string());
+                if bar.dock.preview_drop(app) {
+                    bar.redraw();
+                }
                 let window = p.filter(|_| slot.is_none()).and_then(|p| bar.dock.drag_hover_window(p));
                 match (window, &mut self.drag_hover) {
                     (None, _) => self.drag_hover = None,
@@ -3714,6 +3808,12 @@ impl ApplicationHandler<UserEvent> for App {
                     return;
                 }
                 let Dropped::Files(paths) = what else { return };
+                // Documents let go on an app open with it, as on the Windows taskbar. Programs, shortcuts and folders pin.
+                let pinnable = paths.iter().any(|p| apps_enum::drop_name(std::path::Path::new(p)).is_some());
+                if let Some((_, target)) = bar.dock.drop_target(p).filter(|_| !pinnable) {
+                    run(Command::OpenWith(target.to_string(), paths), None, self.wake.clone());
+                    return;
+                }
                 if shelf {
                     let pics: Vec<_> = paths.iter().filter(|p| p.rsplit('.').next().is_some_and(|e| media::content_type(&e.to_ascii_lowercase()).is_some())).cloned().collect();
                     if !pics.is_empty() {
@@ -3949,6 +4049,7 @@ impl ApplicationHandler<UserEvent> for App {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let now = Instant::now();
         self.update_notice(event_loop, now);
+        self.track_notice(event_loop, now);
         if self.ambient_cover_due.is_some_and(|due| now >= due) {
             self.ambient_cover_due = None;
             self.ambiance = Default::default();
@@ -4118,7 +4219,7 @@ impl ApplicationHandler<UserEvent> for App {
             }
         }
         let save = self.island.as_ref().and_then(|is| is.save_at);
-        let next = self.bars.iter().filter_map(|b| b.wake_at).chain(self.media_due).chain(self.anims.values().map(|a| a.2)).chain(self.floaters.iter().filter_map(|f| f.due)).chain(self.pinned.iter().flat_map(|p| [p.wake, p.save_at]).flatten()).chain(self.island_wake).chain(self.notice_until).chain(save).chain(self.toast_due).chain(self.prayer_due).chain(self.calendar_due).chain(self.picker.as_ref().and_then(|p| p.wake)).chain(self.settings_panel.as_ref().and_then(|p| p.wake)).chain(self.settings_save).chain(self.switcher.as_ref().and_then(|s| s.due)).min();
+        let next = self.bars.iter().filter_map(|b| b.wake_at).chain(self.media_due).chain(self.anims.values().map(|a| a.2)).chain(self.floaters.iter().filter_map(|f| f.due)).chain(self.pinned.iter().flat_map(|p| [p.wake, p.save_at]).flatten()).chain(self.island_wake).chain(self.notice_until).chain(self.track_due.as_ref().map(|t| t.1)).chain(save).chain(self.toast_due).chain(self.prayer_due).chain(self.calendar_due).chain(self.picker.as_ref().and_then(|p| p.wake)).chain(self.settings_panel.as_ref().and_then(|p| p.wake)).chain(self.settings_save).chain(self.switcher.as_ref().and_then(|s| s.due)).min();
         let next = next.into_iter().chain(self.ambiance.due()).chain(self.ambient_cover_due).min();
         event_loop.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
@@ -4420,6 +4521,8 @@ fn main() {
     let rt_handle = rt.handle().clone();
     let _ = std::thread::Builder::new().name("lucent-providers".into()).spawn(move || rt.block_on(std::future::pending::<()>()));
     let poller = Poller::start(host.clone());
+    // The drives there at the start: only later changes are told.
+    poller.now(widgets::Need::Usb);
     let runner = Runner::start(host.clone(), rt_handle.clone(), poller.clone());
     let automations = automations::Automations::load(host.db(), chrono::Utc::now().timestamp_millis());
     let db_pinned = host.db().kv_get(pinned::KV).map(|j| pinned::parse(&j)).unwrap_or_default();
@@ -4474,6 +4577,9 @@ fn main() {
         pending_version: None,
         announced_version: String::new(),
         notice_until: None,
+        usb_seen: None,
+        track_seen: None,
+        track_due: None,
         island_item: db_island,
         toasts: toast::Toasts::default(),
         toast_due: None,
@@ -4541,6 +4647,17 @@ mod tests {
         // Refused at the start and still there, or no card at all: no restart loop.
         assert!(!card_came_back(&[(0, 7)], &[(0, 7)]));
         assert!(!card_came_back(&[(0, 7)], &[]));
+    }
+
+    #[test]
+    fn only_real_local_files_are_handed_to_an_app() {
+        let f = std::env::temp_dir().join(format!("lucent open with {}.txt", std::process::id()));
+        std::fs::write(&f, "x").unwrap();
+        let p = f.to_string_lossy().into_owned();
+        assert_eq!(openable(&[p.clone(), r"\\server\share\a.txt".into(), r"C:\no such file.txt".into(), format!("{p}\"")]), Ok(vec![p.clone()]));
+        assert!(openable(&[r"C:\no such file.txt".into()]).is_err());
+        assert!(openable(&vec![p; 65]).is_err());
+        let _ = std::fs::remove_file(f);
     }
 
     #[test]

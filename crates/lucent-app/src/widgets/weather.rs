@@ -1,8 +1,5 @@
 //! Weather (WeatherWidget.tsx): Open-Meteo through the `weather` provider. A themed tile with the condition,
-//! city and temperature; the flyout has the hourly strip and the 7-day forecast.
-//
-// shortcut: the inline city search (Open-Meteo geocoding + a settings write) is not ported; the city is set in the
-// Tauri app's Settings until the native Settings window lands (Step 3b).
+//! city and temperature; the flyout has the hourly strip and the 7-day forecast, and changes the city (Open-Meteo geocoding).
 
 use chrono::{NaiveDate, NaiveDateTime};
 use lucent_render::Quad;
@@ -11,13 +8,14 @@ use serde_json::Value;
 use super::data::{list, num, text};
 use super::format;
 use super::provider::{Mark, state_tile, view};
-use super::ui::{Ui, glyph};
-use super::{DockWidget, Need, Span};
+use super::caret::Caret;
+use super::ui::{KeyIn, Ui, glyph};
+use super::{Act, DockWidget, Need, Span};
 use crate::ui::paint::Align;
 use crate::ui::theme::oklch;
 
 pub fn make(id: &str) -> Option<Box<dyn DockWidget>> {
-    (id == "weather").then(|| Box::new(Weather) as Box<dyn DockWidget>)
+    (id == "weather").then(|| Box::new(Weather::default()) as Box<dyn DockWidget>)
 }
 
 /// WMO weather code -> condition label (`conditionKey`).
@@ -87,7 +85,12 @@ fn weather_glyph(ui: &mut Ui, code: Option<i64>, is_day: bool, cx: f32, cy: f32,
     }
 }
 
-struct Weather;
+#[derive(Default)]
+struct Weather {
+    /// The city being typed while « Change » is open.
+    city: Option<String>,
+    caret: Caret,
+}
 
 impl DockWidget for Weather {
     fn tile(&mut self, ui: &mut Ui, r: [f32; 4], span: Span) {
@@ -133,11 +136,19 @@ impl DockWidget for Weather {
         let (text_c, muted, card) = (cx.theme.text, cx.theme.muted, cx.theme.card);
         let is_day = d.get("isDay").and_then(Value::as_bool).unwrap_or(true);
         let mut y = r[1];
-        ui.label(text(d, "city"), 14.0, 700, r[0], r[2] - 36.0, y + 12.0, Align::Start, text_c);
+        let bw = ui.measure(cx.t("weather.change"), 11.5, 600) + 16.0;
+        let w = r[2] - 36.0 - bw - 8.0;
+        ui.label(text(d, "city"), 14.0, 700, ui.at(r, 0.0, w), w, y + 12.0, Align::Start, text_c);
+        if ui.pill_button(ui.at(r, r[2] - 36.0 - bw, bw), y + 12.0, cx.t("weather.change"), 11.5, false).1 {
+            self.city = if self.city.is_some() { None } else { Some(String::new()) };
+            self.caret = Caret::default();
+            ui.moving = true;
+        }
         if ui.icon_button([ui.at(r, r[2] - 28.0, 28.0), y - 2.0, 28.0, 28.0], glyph::CLOSE, 12.0, muted, None) {
             ui.close_flyout = true;
         }
         y += 32.0;
+        y += self.city_search(ui, r, y);
         // Now: glyph, temperature, condition · H / L.
         weather_glyph(ui, code(d), is_day, ui.at(r, 4.0, 40.0) + 20.0, y + 20.0, 40.0);
         let temp = deg(num(d, "current"));
@@ -183,14 +194,133 @@ impl DockWidget for Weather {
         y - r[1]
     }
 
+    fn opened(&mut self, _acts: &mut Vec<Act>) {
+        self.city = None;
+    }
+
+    fn wants_focus(&self) -> bool {
+        self.city.is_some()
+    }
+
     fn needs(&self, _open: bool) -> Vec<Need> {
         vec![Need::Providers]
+    }
+}
+
+impl Weather {
+    /// « Change »: the search field and up to 5 cities; a pick saves the place. Returns its height (0 while closed).
+    fn city_search(&mut self, ui: &mut Ui, r: [f32; 4], y0: f32) -> f32 {
+        let cx = ui.cx;
+        let t = cx.theme;
+        let Some(mut q) = self.city.take() else { return 0.0 };
+        let before = q.clone();
+        for k in ui.keys() {
+            if k == KeyIn::Escape {
+                ui.moving = true;
+                return 0.0;
+            }
+            self.caret.key(&mut q, &k);
+            ui.moving = true;
+        }
+        let typed = q.trim().to_string();
+        let ask = typed.chars().count() >= 2;
+        if q != before && ask {
+            ui.act(Act::Geocode("weather", typed.clone(), cx.lang.code()));
+        }
+        ui.text_field([r[0], y0, r[2], 34.0], &q, cx.t("weather.searchCity"), Some(&mut self.caret), 12.5);
+        let mut y = y0 + 38.0;
+        let v = cx.data.get("geocode");
+        // Answers for another query (still typing), or for the prayer widget, are not shown.
+        if ask && text(v, "target") == "weather" && text(v, "query") == typed {
+            for place in list(v, "places").iter().take(5) {
+                let row = [r[0], y, r[2], 32.0];
+                let name = text(place, "name");
+                if ui.row(row) {
+                    if let (Some(lat), Some(lon)) = (num(place, "latitude"), num(place, "longitude")) {
+                        ui.act(Act::WeatherPlace(name.to_string(), lat, lon));
+                        ui.moving = true;
+                        return y - y0;
+                    }
+                }
+                let region = [text(place, "admin"), text(place, "country")].into_iter().filter(|s| !s.is_empty()).collect::<Vec<_>>().join(", ");
+                let w = r[2] / 2.0 - 12.0;
+                ui.label(name, 12.5, 500, ui.at(row, 10.0, w), w, y + 16.0, Align::Start, t.text);
+                ui.label(&region, 11.5, 400, ui.at(row, r[2] / 2.0, w), w, y + 16.0, Align::End, t.faint);
+                y += 34.0;
+            }
+            if !v["error"].is_null() {
+                ui.label(cx.t("settings.status.error"), 11.5, 400, r[0], r[2], y + 10.0, Align::Start, t.muted);
+                y += 22.0;
+            }
+        }
+        self.city = Some(q);
+        y + 6.0 - y0
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct Fixed;
+    impl crate::dock::Measure for Fixed {
+        fn measure(&mut self, _: &str, _: lucent_render::TextStyle) -> [f32; 2] {
+            [49.0, 16.0]
+        }
+        fn has_icons(&self) -> bool {
+            true
+        }
+    }
+
+    #[test]
+    fn a_city_is_searched_and_picked_in_the_flyout() {
+        use crate::widgets::ui::Input;
+        use serde_json::json;
+        let parts = crate::widgets::CxParts {
+            settings: &Default::default(),
+            theme: &crate::ui::theme::theme("dark", ""),
+            size: &crate::ui::theme::size("medium"),
+            lang: lucent_core::i18n::Lang::It,
+            now: chrono::Local::now(),
+            card_radius: 14.0,
+            icons: &Default::default(),
+            pictures: &Default::default(),
+        };
+        let mut data = crate::widgets::Data::default();
+        data.apply("provider:update", json!({ "id": "weather", "status": "ok", "data": { "city": "Roma", "current": 20.0 } }));
+        let (mut w, mut input) = (Weather::default(), Input::default());
+        let frame = |w: &mut Weather, input: &mut Input, data: &crate::widgets::Data| {
+            let cx = parts.cx(data, "weather");
+            let mut p = crate::ui::paint::Painter::new(1.0, (400.0, 600.0));
+            let mut acts = Vec::new();
+            let h = w.flyout(&mut Ui::new(&mut p, &mut Fixed, input, &mut acts, &cx, 1.0), [0.0, 0.0, 340.0, 560.0]);
+            input.end_frame();
+            (h, acts)
+        };
+        let click = |input: &mut Input, p: (f32, f32)| {
+            input.pointer_down(crate::dock::Button::Left, p);
+            input.pointer_up(crate::dock::Button::Left, p);
+        };
+        let closed = frame(&mut w, &mut input, &data).0;
+        assert!(closed > 0.0 && !w.wants_focus());
+        // « Change » sits left of the close button.
+        click(&mut input, (340.0 - 36.0 - 30.0, 12.0));
+        frame(&mut w, &mut input, &data);
+        assert!(w.wants_focus());
+        input.keys.push(KeyIn::Text("Mi".into()));
+        let (h, acts) = frame(&mut w, &mut input, &data);
+        assert!(h > closed && acts.iter().any(|a| matches!(a, Act::Geocode("weather", q, _) if q == "Mi")));
+        // The prayer widget's answer is not ours.
+        let places = json!([{ "name": "Milano", "admin": "Lombardia", "country": "Italia", "latitude": 45.46, "longitude": 9.19 }]);
+        data.apply("geocode", json!({ "target": "prayer", "query": "Mi", "places": places, "error": null }));
+        let other = frame(&mut w, &mut input, &data).0;
+        data.apply("geocode", json!({ "target": "weather", "query": "Mi", "places": places, "error": null }));
+        assert!(frame(&mut w, &mut input, &data).0 > other);
+        click(&mut input, (100.0, 32.0 + 38.0 + 16.0));
+        let (_, acts) = frame(&mut w, &mut input, &data);
+        assert!(acts.iter().any(|a| matches!(a, Act::WeatherPlace(n, lat, _) if n == "Milano" && *lat == 45.46)));
+        assert!(!w.wants_focus());
+    }
 
     #[test]
     fn wmo_codes_map_like_the_webview() {

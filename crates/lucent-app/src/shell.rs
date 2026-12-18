@@ -32,6 +32,8 @@ pub enum Event {
     SearchHotkey,
     /// The PC woke from sleep: the bars are made again.
     Resumed,
+    /// A drive arrived or left.
+    DevicesChanged,
 }
 
 /// `lucent-obsidian --lucent-guardian <pid>`: the guardian copy of this exe (started by `guardian::spawn`). Runs it and
@@ -161,6 +163,7 @@ pub fn start_sentinel<E: From<Event> + 'static + Send + std::fmt::Debug>(proxy: 
             SentinelEvent::DisplayReturned => Event::DisplayReturned,
             SentinelEvent::ForegroundChanged(_) => Event::Foreground,
             SentinelEvent::SearchHotkey => Event::SearchHotkey,
+            SentinelEvent::DevicesChanged => Event::DevicesChanged,
             SentinelEvent::Resumed => {
                 exit_log("lucent-obsidian: woke from sleep");
                 Event::Resumed

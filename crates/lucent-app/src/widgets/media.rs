@@ -107,8 +107,9 @@ impl Media {
         }
     }
 
-    /// The seek bar along `r`: a click seeks there (never mirrored).
-    fn seek_bar(&mut self, ui: &mut Ui, r: [f32; 4], m: &Value) {
+    /// The seek bar along `r`: a click seeks there (never mirrored). Returns the position it shows: the pointer's
+    /// while it scrubs.
+    fn seek_bar(&mut self, ui: &mut Ui, r: [f32; 4], m: &Value) -> i64 {
         let dur = num(m, "durationMs").unwrap_or(0.0) as i64;
         let pos = self.position(m);
         let hit = [r[0], r[1] - 5.0, r[2], r[3] + 8.0];
@@ -131,6 +132,7 @@ impl Media {
         let frac = scrub.unwrap_or(if dur > 0 { pos as f32 / dur as f32 } else { 0.0 });
         let accent = ui.t().accent;
         ui.progress_ltr(r, frac, accent);
+        scrub.map_or(pos, |f| (f as f64 * dur as f64) as i64)
     }
 
     /// Wheel over the tile: the source app's own mixer volume, with a short « Spotify 45% » badge.
@@ -269,8 +271,7 @@ impl DockWidget for Media {
         let seek = [r[0] + pad, sy, r[2] - 2.0 * pad, 4.0];
         let dur = num(m, "durationMs").unwrap_or(0.0);
         if dur > 0.0 {
-            self.seek_bar(ui, seek, m);
-            let pos = self.position(m);
+            let pos = self.seek_bar(ui, seek, m);
             ui.label_ltr(&format::clock(pos as f64 / 1000.0), 10.5, 500, seek[0], seek[2], sy + 14.0, Align::Start, muted);
             ui.label_ltr(&format::clock(dur / 1000.0), 10.5, 500, seek[0], seek[2], sy + 14.0, Align::End, muted);
         }
@@ -464,8 +465,7 @@ impl DockWidget for Media {
         ui.label(&second, small, 400, r[0], r[2], y + 8.0, Align::Start, muted_c);
         y += 26.0;
         if flag(m, "canSeek") && num(m, "durationMs").unwrap_or(0.0) > 0.0 {
-            self.seek_bar(ui, [r[0], y, r[2], 4.0], m);
-            let pos = self.position(m);
+            let pos = self.seek_bar(ui, [r[0], y, r[2], 4.0], m);
             let dur = num(m, "durationMs").unwrap_or(0.0) as i64;
             y += 14.0;
             ui.label_ltr(&format::clock(pos as f64 / 1000.0), small, 500, r[0], r[2], y, Align::Start, muted_c);
@@ -729,6 +729,51 @@ impl DockWidget for Frame {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct Fixed;
+    impl crate::dock::Measure for Fixed {
+        fn measure(&mut self, _: &str, _: lucent_render::TextStyle) -> [f32; 2] {
+            [49.0, 16.0]
+        }
+        fn has_icons(&self) -> bool {
+            true
+        }
+    }
+
+    fn with_ui<T>(input: &mut crate::widgets::ui::Input, f: impl FnOnce(&mut Ui) -> T) -> T {
+        let parts = crate::widgets::CxParts {
+            settings: &Default::default(),
+            theme: &crate::ui::theme::theme("dark", ""),
+            size: &crate::ui::theme::size("medium"),
+            lang: lucent_core::i18n::Lang::En,
+            now: chrono::Local::now(),
+            card_radius: 14.0,
+            icons: &Default::default(),
+            pictures: &Default::default(),
+        };
+        let data = crate::widgets::Data::default();
+        let cx = parts.cx(&data, "media");
+        let mut p = crate::ui::paint::Painter::new(1.0, (400.0, 400.0));
+        let out = f(&mut Ui::new(&mut p, &mut Fixed, input, &mut Vec::new(), &cx, 1.0));
+        input.end_frame();
+        out
+    }
+
+    #[test]
+    fn the_clock_follows_the_thumb_while_it_is_dragged() {
+        use crate::dock::Button;
+        let m = json!({ "status": "Paused", "positionMs": 12_000, "positionAt": 0, "durationMs": 200_000 });
+        let (mut media, mut input) = (Media::default(), crate::widgets::ui::Input::default());
+        let mut shown = |input: &mut crate::widgets::ui::Input| with_ui(input, |ui| media.seek_bar(ui, [0.0, 50.0, 200.0, 4.0], &m));
+        assert_eq!(shown(&mut input), 12_000);
+        input.pointer_down(Button::Left, (20.0, 52.0));
+        assert!((shown(&mut input) - 20_000).abs() < 50);
+        input.cursor = (130.0, 52.0);
+        assert!((shown(&mut input) - 130_000).abs() < 50, "held: the target, not the player's position");
+        input.pointer_up(Button::Left, (130.0, 52.0));
+        assert!((shown(&mut input) - 130_000).abs() < 50);
+        assert!((shown(&mut input) - 130_000).abs() < 50, "and it stays there until the player answers");
+    }
 
     #[test]
     fn source_names_and_mixer_keys_match_the_webview() {

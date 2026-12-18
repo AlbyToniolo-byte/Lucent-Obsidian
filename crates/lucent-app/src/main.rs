@@ -207,6 +207,8 @@ struct Options {
 
 /// Start, closing the running copy first (see `quit_running`).
 const RESTART_FLAG: &str = "--restart";
+/// How long a graphics card must be back before Lucent restarts on it (the driver setup may still be running).
+const CARD_SETTLES: Duration = Duration::from_secs(5);
 /// How long « Visible dans les captures » stays on.
 const CAPTURE_VISIBLE_FOR: Duration = Duration::from_secs(5 * 60);
 
@@ -1095,8 +1097,11 @@ struct App {
     ambient_cover_due: Option<Instant>,
     /// The PC woke from sleep: the bars are made again then, once the screens are back.
     rebuild_at: Option<Instant>,
-    /// A copy that takes over was started (GPU device lost).
+    /// A copy that takes over was started (GPU device lost, or a graphics card came back).
     restarting: bool,
+    /// The graphics cards present when Lucent started, and since when a new one is there (see `card_came_back`).
+    cards: Vec<(i32, u32)>,
+    card_since: Option<Instant>,
     /// « Visible dans les captures » turns itself off then (`CAPTURE_VISIBLE_FOR` after it was turned on or Lucent started).
     capture_off_at: Option<Instant>,
 }
@@ -1467,8 +1472,11 @@ impl App {
         } else {
             body
         };
-        if gpu.is_software && self.body == Body::Live {
-            self.body = Body::Solid;
+        if gpu.is_software {
+            lucent_core::win32::exit_log(&format!("lucent-obsidian: dock {label} drawn by the processor, no graphics card could"));
+            if self.body == Body::Live {
+                self.body = Body::Solid;
+            }
         }
         if !self.genie_installed && !self.options.cpu_genie && !gpu.is_software {
             self.genie_installed = true;
@@ -2072,11 +2080,16 @@ impl App {
             }
             watch::Event::Tick => {
                 // A lost GPU device draws nothing again: a new copy of Lucent takes over (it closes this one, taskbar first).
-                if lucent_render::device_lost() && !self.restarting {
-                    self.restarting = true;
-                    lucent_core::win32::exit_log("lucent-obsidian: restarting with a new GPU device");
-                    if let Ok(exe) = std::env::current_exe() {
-                        let _ = std::process::Command::new(exe).arg(RESTART_FLAG).spawn();
+                if lucent_render::device_lost() {
+                    self.restart("restarting with a new GPU device");
+                }
+                // A driver update takes the card away for some seconds, and Lucent started meanwhile on the processor: it
+                // moves to the card once that is back for good. Not behind a game, where a restart could take its focus.
+                if !self.restarting && self.gaming.is_none() && self.software() {
+                    if !card_came_back(&self.cards, &lucent_core::win32::telemetry::graphics_cards()) {
+                        self.card_since = None;
+                    } else if self.card_since.get_or_insert_with(Instant::now).elapsed() >= CARD_SETTLES {
+                        self.restart("a graphics card is back, restarting on it");
                     }
                 }
                 // « Visible dans les captures » is for a screenshot or a recording: it goes back to live glass by itself.
@@ -3128,10 +3141,27 @@ impl App {
         }
     }
 
+    /// A new copy of Lucent takes over: it closes this one, taskbar first.
+    fn restart(&mut self, why: &str) {
+        if std::mem::replace(&mut self.restarting, true) {
+            return;
+        }
+        lucent_core::win32::exit_log(&format!("lucent-obsidian: {why}"));
+        if let Ok(exe) = std::env::current_exe() {
+            let _ = std::process::Command::new(exe).arg(RESTART_FLAG).spawn();
+        }
+    }
+
+    /// The bars are drawn by the processor: no graphics card here can.
+    fn software(&self) -> bool {
+        self.gpus.iter().any(|g| g.is_software)
+    }
+
     /// Where toasts stack: on the main dock's capsule, away from its screen edge.
     fn toast_anchor(&self) -> Option<toast::Anchor> {
         let bar = self.bars.first()?;
-        let p = bar.to_screen(bar.dock.pill());
+        // At rest: following a bar that slides in redraws both windows each frame, which halves its frame rate.
+        let p = bar.to_screen(bar.dock.target_pill());
         let mid = (bar.monitor_rect.top + bar.monitor_rect.bottom) as f32 / 2.0;
         let up = p[1] + p[3] / 2.0 > mid;
         Some(toast::Anchor { center_x: (p[0] + p[2] / 2.0) as i32, edge_y: if up { p[1] } else { p[1] + p[3] } as i32, up, scale: bar.scale })
@@ -4404,6 +4434,8 @@ fn main() {
         settings,
         rebuild_at: None,
         restarting: false,
+        cards: lucent_core::win32::telemetry::graphics_cards(),
+        card_since: None,
         capture_off_at: None,
         lang,
         media: None,
@@ -4493,8 +4525,23 @@ fn main() {
     }
 }
 
+/// A card is there that was not at the start. One already there was tried and refused: trying again would loop.
+fn card_came_back(at_start: &[(i32, u32)], now: &[(i32, u32)]) -> bool {
+    now.iter().any(|card| !at_start.contains(card))
+}
+
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn only_a_new_graphics_card_restarts_lucent() {
+        assert!(card_came_back(&[], &[(0, 7)]));
+        // The same card with a new LUID, after its driver started again.
+        assert!(card_came_back(&[(0, 7)], &[(0, 9)]));
+        // Refused at the start and still there, or no card at all: no restart loop.
+        assert!(!card_came_back(&[(0, 7)], &[(0, 7)]));
+        assert!(!card_came_back(&[(0, 7)], &[]));
+    }
 
     #[test]
     fn no_state_keeps_the_dock_off_screen() {

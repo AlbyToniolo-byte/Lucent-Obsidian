@@ -1051,6 +1051,9 @@ struct App {
     /// The LiveIsland, made on the first track; when it wants its next frame.
     island: Option<island::Island>,
     island_wake: Option<Instant>,
+    pending_version: Option<String>,
+    announced_version: String,
+    notice_until: Option<Instant>,
     /// The toast overlay; when its next timer runs out.
     toasts: toast::Toasts,
     toast_due: Option<Instant>,
@@ -2133,11 +2136,23 @@ impl App {
     /// A media event for the LiveIsland, made the first time a track shows up.
     fn island_data(&mut self, event_loop: &ActiveEventLoop, topic: &str, v: serde_json::Value) {
         let has_track = v.get("available").and_then(serde_json::Value::as_bool) == Some(true) && v.get("title").and_then(serde_json::Value::as_str).is_some_and(|t| !t.is_empty());
-        if self.island.is_none() && has_track && self.island_item.is_some() {
+        if self.island_item.is_none() {
+            return;
+        }
+        if has_track {
+            self.ensure_island(event_loop);
+        }
+        if let Some(is) = &mut self.island {
+            is.apply(topic, v);
+        }
+    }
+
+    fn ensure_island(&mut self, event_loop: &ActiveEventLoop) {
+        if self.island.is_none() {
             // The first media state can come before the docks exist: placed from the primary monitor, not a dock.
             let Some(monitor) = event_loop.primary_monitor().or_else(|| event_loop.available_monitors().next()) else { return };
             let Some((work, _)) = overlay::areas(hmonitor(&monitor)) else { return };
-            let pos = island::saved_pos(self.host.db().kv_get(island::KV_POS).as_deref()).unwrap_or_else(|| island::default_pos(work, monitor.scale_factor()));
+            let pos = self.island_item.as_ref().and_then(|_| island::saved_pos(self.host.db().kv_get(island::KV_POS).as_deref())).unwrap_or_else(|| island::default_pos(work, monitor.scale_factor()));
             let exclude = self.panels_excluded();
             match island::Island::new(event_loop, &mut self.gpus, self.lang, pos, exclude) {
                 Ok(is) => {
@@ -2148,8 +2163,37 @@ impl App {
                 Err(e) => eprintln!("lucent-obsidian: live island: {e}"),
             }
         }
+    }
+
+    fn update_notice(&mut self, event_loop: &ActiveEventLoop, now: Instant) {
+        let Some(bar) = self.bars.first() else { return };
+        let quiet = bar.full || self.settings.do_not_disturb;
+        if self.notice_until.is_some_and(|until| now >= until || quiet) {
+            self.dismiss_notice();
+        }
+        if quiet {
+            return;
+        }
+        let Some(version) = self.pending_version.take() else { return };
+        self.announced_version = version;
+        self.ensure_island(event_loop);
         if let Some(is) = &mut self.island {
-            is.apply(topic, v);
+            let label = i18n::tr(self.lang, i18n::Text::UpdateAvailable).replace("{version}", &self.announced_version);
+            is.notice = Some(format!("Lucent · {label}"));
+            is.sync_visible();
+            is.panel.redraw();
+            self.notice_until = Some(now + Duration::from_secs(10));
+        }
+    }
+
+    fn dismiss_notice(&mut self) {
+        self.notice_until = None;
+        if self.island_item.is_none() {
+            self.island = None;
+        } else if let Some(is) = &mut self.island {
+            is.notice = None;
+            is.sync_visible();
+            is.panel.redraw();
         }
     }
 
@@ -3547,6 +3591,12 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             UserEvent::Data(topic, v) => {
+                if topic == "update" {
+                    self.pending_version = update::available_version(&v).filter(|v| *v != self.announced_version).map(str::to_owned);
+                    if self.notice_until.is_some() {
+                        self.dismiss_notice();
+                    }
+                }
                 if topic == "lyrics" {
                     if let Some(is) = &mut self.island {
                         is.apply(&topic, v.clone());
@@ -3655,7 +3705,12 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, id: WindowId, event: WindowEvent) {
         if self.island.as_ref().is_some_and(|is| is.panel.window.id() == id) {
-            return self.island_event(event);
+            self.island_event(event);
+            if self.island.as_mut().is_some_and(|is| std::mem::take(&mut is.open_about)) {
+                self.dismiss_notice();
+                self.open_settings(event_loop, Some(settings::Tab::About));
+            }
+            return;
         }
         if self.toasts.owns(id) {
             return self.toast_event(id, event);
@@ -3863,6 +3918,7 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let now = Instant::now();
+        self.update_notice(event_loop, now);
         if self.ambient_cover_due.is_some_and(|due| now >= due) {
             self.ambient_cover_due = None;
             self.ambiance = Default::default();
@@ -4032,7 +4088,7 @@ impl ApplicationHandler<UserEvent> for App {
             }
         }
         let save = self.island.as_ref().and_then(|is| is.save_at);
-        let next = self.bars.iter().filter_map(|b| b.wake_at).chain(self.media_due).chain(self.anims.values().map(|a| a.2)).chain(self.floaters.iter().filter_map(|f| f.due)).chain(self.pinned.iter().flat_map(|p| [p.wake, p.save_at]).flatten()).chain(self.island_wake).chain(save).chain(self.toast_due).chain(self.prayer_due).chain(self.calendar_due).chain(self.picker.as_ref().and_then(|p| p.wake)).chain(self.settings_panel.as_ref().and_then(|p| p.wake)).chain(self.settings_save).chain(self.switcher.as_ref().and_then(|s| s.due)).min();
+        let next = self.bars.iter().filter_map(|b| b.wake_at).chain(self.media_due).chain(self.anims.values().map(|a| a.2)).chain(self.floaters.iter().filter_map(|f| f.due)).chain(self.pinned.iter().flat_map(|p| [p.wake, p.save_at]).flatten()).chain(self.island_wake).chain(self.notice_until).chain(save).chain(self.toast_due).chain(self.prayer_due).chain(self.calendar_due).chain(self.picker.as_ref().and_then(|p| p.wake)).chain(self.settings_panel.as_ref().and_then(|p| p.wake)).chain(self.settings_save).chain(self.switcher.as_ref().and_then(|s| s.due)).min();
         let next = next.into_iter().chain(self.ambiance.due()).chain(self.ambient_cover_due).min();
         event_loop.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
@@ -4383,6 +4439,9 @@ fn main() {
         mods: ModifiersState::default(),
         island: None,
         island_wake: None,
+        pending_version: None,
+        announced_version: String::new(),
+        notice_until: None,
         island_item: db_island,
         toasts: toast::Toasts::default(),
         toast_due: None,

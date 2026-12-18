@@ -738,7 +738,7 @@ impl GlassRenderer {
             }));
         }
         // Frosted popups: the same frame, blurred much deeper (`POPUP_BLUR`).
-        if glass.frost.is_some() {
+        if glass.frost.is_some() && quads.iter().any(|q| q.tex[3] > 1.5) {
             let radius = POPUP_BLUR * look.dpr;
             let levels = (radius / 3.0).log2().ceil().clamp(2.0, 6.0) as u32;
             let deep = Frost { levels, offset: radius / 2f32.powi(levels as i32), gauss: 3.0, ..look.frost };

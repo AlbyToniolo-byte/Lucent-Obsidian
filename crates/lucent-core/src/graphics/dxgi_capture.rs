@@ -6,7 +6,7 @@
 //!   allocated up front and reused; they are only re-created when the dock rect changes size.
 //!   Rows are copied as-is (BGRA): the WebGL shader swizzles, so there is no per-pixel CPU work.
 //! * Idle gating: frames whose `AccumulatedFrames` is zero, that only moved the cursor, or whose
-//!   dirty/move rects do not intersect the dock rect are released without any readback, so a
+//!   dirty/move rects miss the dock between safety checks are released without readback, so a
 //!   static desktop costs no GPU copies and no IPC.
 //! * Full pause: while the theme is not liquid glass, or the dock is hidden (fullscreen app, auto-hide),
 //!   the duplication and D3D device are released and the thread parks on a condition variable
@@ -57,7 +57,7 @@ use windows::Win32::Graphics::Dxgi::{
     IDXGIAdapter1, IDXGIFactory1, IDXGIOutput1, IDXGIOutputDuplication, IDXGIResource,
 };
 use windows::Win32::Foundation::POINT;
-use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetWindowDisplayAffinity, IsWindow, IsWindowVisible, SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WINDOW_DISPLAY_AFFINITY};
+use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetForegroundWindow, GetWindowDisplayAffinity, IsWindow, IsWindowVisible, SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WINDOW_DISPLAY_AFFINITY};
 use windows::core::Interface;
 
 use super::FrameBuffer;
@@ -122,8 +122,10 @@ const MAX_FPS: u64 = 60;
 /// « Mode économie » or Windows battery saver: the dock's glass refreshes at most this often.
 const ECO_MAX_FPS: u64 = 15;
 
-fn capture_interval(eco: bool) -> Duration {
-    let fps = if eco { ECO_MAX_FPS } else { MAX_FPS };
+// DXGI blocks on a still desktop. Check for the first change promptly, but bound duplicate readbacks
+// (DWM may report the dock itself as dirty) and keep continuous animation at 60 uploads per second.
+fn capture_interval(eco: bool, published: bool) -> Duration {
+    let fps = if eco { ECO_MAX_FPS } else if published { MAX_FPS } else { 240 };
     Duration::from_secs_f64(1.0 / fps as f64)
 }
 
@@ -433,11 +435,13 @@ fn extra_loop(label: String, slot: Arc<ExtraSlot>) {
             std::thread::sleep(Duration::from_millis(200));
             continue;
         };
+        let mut published = false;
         let started = Instant::now();
         let force = slot.force.load(Ordering::SeqCst);
         let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
         let mut resource: Option<IDXGIResource> = None;
-        match unsafe { cap.duplication.AcquireNextFrame(if force { 100 } else { ACQUIRE_TIMEOUT_MS }, &mut info, &mut resource) } {
+        let reusable = !snap && cap.dock_read.is_some_and(|read| contains_rect(&read, &pill));
+        match unsafe { cap.duplication.AcquireNextFrame(acquire_timeout(force, reusable), &mut info, &mut resource) } {
             Ok(()) => failures = 0,
             Err(err) if err.code() == DXGI_ERROR_WAIT_TIMEOUT => {
                 if force {
@@ -460,10 +464,9 @@ fn extra_loop(label: String, slot: Arc<ExtraSlot>) {
                 continue;
             }
         }
-        let presented = info.AccumulatedFrames > 0 && info.LastPresentTime != 0;
         if let Some(texture) = resource.as_ref().and_then(|r| r.cast::<ID3D11Texture2D>().ok()) {
             let watch = cap.dock_read.map_or(local, |read| union(&read, &local));
-            if force || (presented && (cap.read_at.elapsed() >= STALE_READ || cap.region_changed(&info, &watch))) {
+            if force || cap.dock_changed(&info, &watch) {
                 if let Ok(seq) = cap.read_region(&texture, &local, inner_rect(&local, &pill), 0, &slot.frame) {
                     cap.dock_read = Some(local);
                     cap.read_at = Instant::now();
@@ -472,6 +475,7 @@ fn extra_loop(label: String, slot: Arc<ExtraSlot>) {
                         snapped = snap && overlay;
                     }
                     if let Some(seq) = seq {
+                        published = true;
                         notify(&label, "glass:frame", seq);
                     }
                 }
@@ -484,7 +488,7 @@ fn extra_loop(label: String, slot: Arc<ExtraSlot>) {
         // Extra docks follow the desktop at 60 fps like the main one (frames identical to the last are still dropped,
         // so a still wallpaper costs nothing); eco mode keeps them at 15 (an animated wallpaper re-reads, sends and
         // re-blurs a frame every tick: ~40 % of one core at 30 fps in a debug build).
-        let budget = capture_interval(crate::win32::os::eco());
+        let budget = capture_interval(crate::win32::os::eco(), published);
         if let Some(rest) = budget.checked_sub(started.elapsed()) {
             std::thread::sleep(rest);
         }
@@ -543,7 +547,7 @@ fn union(a: &RECT, b: &RECT) -> RECT {
 /// Re-creating the D3D device and duplication instead re-captured everything for each small move and flickered on
 /// multi-monitor setups. `None`: the pill reaches past it, or there is no frame.
 fn republish(frame: &Mutex<FrameBuffer>, read: &RECT, pill: &RECT) -> Option<u64> {
-    if pill.left < read.left || pill.top < read.top || pill.right > read.right || pill.bottom > read.bottom {
+    if !contains_rect(read, pill) {
         return None;
     }
     let mut frame = frame.lock();
@@ -616,10 +620,26 @@ struct Capture {
     /// When the dock region was last read: `STALE_READ` later a presented frame re-reads it whatever its dirty rects
     /// say (Wallpaper Engine's transitions left the glass on the previous wallpaper).
     read_at: Instant,
+    foreground: HWND,
 }
 
 /// See `Capture::read_at`. Frames identical to the published one are still dropped, so a still desktop costs nothing.
-const STALE_READ: Duration = Duration::from_secs(2);
+const STALE_READ: Duration = Duration::from_millis(100);
+
+fn contains_rect(read: &RECT, pill: &RECT) -> bool {
+    pill.left >= read.left && pill.top >= read.top && pill.right <= read.right && pill.bottom <= read.bottom
+}
+
+/// Give a new duplication time for its first frame. A static desktop with reusable pixels needs only a short check.
+fn acquire_timeout(forced: bool, reusable: bool) -> u32 {
+    if !forced {
+        ACQUIRE_TIMEOUT_MS
+    } else if reusable {
+        8
+    } else {
+        100
+    }
+}
 
 fn contains_point(r: &RECT, x: i32, y: i32) -> bool {
     x >= r.left && x < r.right && y >= r.top && y < r.bottom
@@ -707,7 +727,7 @@ impl Capture {
             let device = device.ok_or("no D3D11 device")?;
             let context = context.ok_or("no D3D11 context")?;
             let duplication = output.DuplicateOutput(&device).map_err(|e| format!("DuplicateOutput: {e}"))?;
-            Ok(Capture { device, context, duplication, desktop: desc.DesktopCoordinates, staging: [None, None], metadata: Vec::new(), scratch: Vec::new(), dock_read: None, read_at: Instant::now() })
+            Ok(Capture { device, context, duplication, desktop: desc.DesktopCoordinates, staging: [None, None], metadata: Vec::new(), scratch: Vec::new(), dock_read: None, read_at: Instant::now(), foreground: HWND::default() })
         }
     }
 
@@ -718,6 +738,15 @@ impl Capture {
         let right = screen.right.min(self.desktop.right) - self.desktop.left;
         let bottom = screen.bottom.min(self.desktop.bottom) - self.desktop.top;
         if right - left < 4 || bottom - top < 4 { None } else { Some(RECT { left, top, right, bottom }) }
+    }
+
+    /// On a window switch or a present without damage information, inspect the pixels immediately.
+    fn dock_changed(&mut self, info: &DXGI_OUTDUPL_FRAME_INFO, watch: &RECT) -> bool {
+        if info.AccumulatedFrames == 0 || info.LastPresentTime == 0 {
+            return false;
+        }
+        let foreground = unsafe { GetForegroundWindow() };
+        std::mem::replace(&mut self.foreground, foreground) != foreground || info.TotalMetadataBufferSize == 0 || self.read_at.elapsed() >= STALE_READ || self.region_changed(info, watch)
     }
 
     /// True if any dirty or move rect of the current frame touches `local`.
@@ -809,7 +838,8 @@ impl Capture {
             let mut frame = target.lock();
             let src = mapped.pData as *const u8;
             let row = |y: usize| std::slice::from_raw_parts(src.add(y * mapped.RowPitch as usize), row_bytes);
-            let same_size = frame.seq != 0 && frame.inner == inner && frame.width == w && frame.height == h && frame.bgra.len() == row_bytes * h as usize;
+            let origin = [self.desktop.left + local.left, self.desktop.top + local.top];
+            let same_size = frame.seq != 0 && frame.origin == origin && frame.inner == inner && frame.width == w && frame.height == h && frame.bgra.len() == row_bytes * h as usize;
             if same_size && frame.bgra.chunks_exact(row_bytes).enumerate().all(|(y, old)| old == row(y)) {
                 self.context.Unmap(&staging, 0);
                 return Ok(None);
@@ -823,7 +853,7 @@ impl Capture {
             frame.width = w;
             frame.height = h;
             frame.inner = inner;
-            frame.origin = [self.desktop.left + local.left, self.desktop.top + local.top];
+            frame.origin = origin;
             frame.seq = SEQ.fetch_add(1, Ordering::SeqCst) + 1;
             Ok(Some(frame.seq))
         }
@@ -1000,6 +1030,7 @@ pub fn start(sink: Sink) {
                     continue;
                 }
 
+                let mut published = false;
                 let started = Instant::now();
                 let mut info = DXGI_OUTDUPL_FRAME_INFO::default();
                 let mut resource: Option<IDXGIResource> = None;
@@ -1018,7 +1049,8 @@ pub fn start(sink: Sink) {
                     continue;
                 }
                 let forced = dock_force || panel_force;
-                let timeout = if forced { 100 } else { ACQUIRE_TIMEOUT_MS };
+                let reusable = !snap && !panel_force && cap.dock_read.zip(dock_region).is_some_and(|(read, (_, pill))| contains_rect(&read, &pill));
+                let timeout = acquire_timeout(forced, reusable);
                 match unsafe { cap.duplication.AcquireNextFrame(timeout, &mut info, &mut resource) } {
                     Ok(()) => failures = 0,
                     Err(err) if err.code() == DXGI_ERROR_WAIT_TIMEOUT => {
@@ -1059,7 +1091,7 @@ pub fn start(sink: Sink) {
                 if let (Some(texture), Some((local, pill))) = (texture.as_ref(), dock_region) {
                     // After a republish the frame still holds the older region: a change in either refreshes it.
                     let watch = cap.dock_read.map_or(local, |read| union(&read, &local));
-                    if dock_force || (presented && (cap.read_at.elapsed() >= STALE_READ || cap.region_changed(&info, &watch))) {
+                    if dock_force || cap.dock_changed(&info, &watch) {
                         match cap.read_region(texture, &local, inner_rect(&local, &pill), 0, &LATEST) {
                             Ok(seq) => {
                                 cap.dock_read = Some(local);
@@ -1068,6 +1100,7 @@ pub fn start(sink: Sink) {
                                     FORCE_FULL.store(false, Ordering::SeqCst);
                                 }
                                 if let Some(seq) = seq {
+                                    published = true;
                                     notify("dock", "glass:frame", seq);
                                 }
                                 // Snapshot taken: the dock shows in captures again, the duplication parks.
@@ -1121,10 +1154,7 @@ pub fn start(sink: Sink) {
                 unsafe {
                     let _ = cap.duplication.ReleaseFrame();
                 }
-                // Cap the loop at MAX_FPS whether or not a region changed: changes elsewhere on screen
-                // (video, scrolling) would otherwise wake this thread at the refresh rate. DXGI
-                // accumulates dirty rects across the frames skipped meanwhile.
-                let frame_budget = capture_interval(crate::win32::os::eco());
+                let frame_budget = capture_interval(crate::win32::os::eco(), published);
                 let spent = started.elapsed();
                 if spent < frame_budget {
                     std::thread::sleep(frame_budget - spent);
@@ -1139,9 +1169,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn static_dock_reuses_pixels_without_shortening_the_first_capture() {
+        assert_eq!(acquire_timeout(true, true), 8);
+        assert_eq!(acquire_timeout(true, false), 100);
+        assert_eq!(acquire_timeout(false, true), ACQUIRE_TIMEOUT_MS);
+    }
+
+    #[test]
     fn capture_budget_keeps_eco_at_fifteen_fps() {
-        assert_eq!(capture_interval(true), Duration::from_secs_f64(1.0 / 15.0));
-        assert_eq!(capture_interval(false), Duration::from_secs_f64(1.0 / 60.0));
+        assert_eq!(capture_interval(false, false), Duration::from_secs_f64(1.0 / 240.0));
+        assert_eq!(capture_interval(true, false), capture_interval(true, true));
+        assert_eq!(capture_interval(true, true), Duration::from_secs_f64(1.0 / 15.0));
+        assert_eq!(capture_interval(false, true), Duration::from_secs_f64(1.0 / 60.0));
     }
 
     #[test]

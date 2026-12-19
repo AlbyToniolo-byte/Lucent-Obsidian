@@ -1023,7 +1023,8 @@ impl StartMenu {
         let dark = self.dark();
         let opts: Vec<(char, &str, Opt)> = ordered_opts(&st.sysmenu_order)
             .into_iter()
-            .filter(|(id, ..)| !st.sysmenu_hidden.iter().any(|h| h == id))
+            // Clean glass never swells: its switch would do nothing.
+            .filter(|(id, ..)| !st.sysmenu_hidden.iter().any(|h| h == id) && !(*id == "bulge" && st.clean_glass_on()))
             .map(|(id, key, g)| match id {
                 "wifi" if ethernet => (glyph::ETHERNET, "sysmenu.ethernet", Opt::Link("ms-settings:network-ethernet")),
                 "wifi" => (g, key, Opt::Radio(0)),

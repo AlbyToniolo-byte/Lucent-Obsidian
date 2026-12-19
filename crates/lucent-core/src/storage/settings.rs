@@ -278,6 +278,9 @@ pub struct Settings {
     pub show_lyrics: bool,
     /// « Effet de bulle »: the capsule swells under the cursor (shader droplet + icon room).
     pub glass_bulge: bool,
+    /// « Clean glass »: the bar's glass as a flat, sharp pane with a narrow rim, a rigid capsule, and icons that keep up with
+    /// the cursor. Off by default: the other looks stay as they are.
+    pub clean_glass: bool,
     /// App icons grow and make room under the cursor (macOS magnification). Off: they stay put, the bubble remains.
     pub icon_magnify: bool,
     /// An app whose windows are all minimized has its dock icon faded to `minimized_opacity`.
@@ -422,6 +425,7 @@ impl Default for Settings {
             music_ambiance: false,
             show_lyrics: false,
             glass_bulge: true,
+            clean_glass: false,
             icon_magnify: true,
             dim_minimized: true,
             minimized_opacity: DEFAULT_MINIMIZED_OPACITY,
@@ -486,6 +490,16 @@ impl Settings {
             let _ = settings.save(db);
         }
         settings
+    }
+
+    /// « Clean glass » acts on the glass themes only.
+    pub fn clean_glass_on(&self) -> bool {
+        self.clean_glass && matches!(self.theme.as_str(), "liquid-glass" | "matte-glass")
+    }
+
+    /// The capsule swells under the cursor (clean glass keeps it rigid; the user's own choice is not touched).
+    pub fn bulge_on(&self) -> bool {
+        self.glass_bulge && !self.clean_glass_on()
     }
 
     /// Parse a stored document, upgrading older revisions. Returns `(settings, changed)`.
@@ -860,6 +874,16 @@ mod tests {
         assert!(json.contains(r#""language":"en""#) && json.contains(r#""glassFrostLevel":0.75"#));
         let back: Settings = serde_json::from_str(&json).expect("parse");
         assert_eq!((back.language.as_str(), back.glass_frost_level), ("en", 0.75));
+    }
+
+    #[test]
+    fn clean_glass_is_opt_in_and_leaves_the_bulge_choice_alone() {
+        let (mut s, _) = Settings::parse(r#"{"schema":11,"theme":"liquid-glass","glassBulge":true}"#);
+        assert!(!s.clean_glass_on() && s.bulge_on());
+        s.clean_glass = true;
+        assert!(s.clean_glass_on() && !s.bulge_on() && s.glass_bulge);
+        s.theme = "obsidian".into();
+        assert!(!s.clean_glass_on() && s.bulge_on(), "solid themes ignore it");
     }
 
     #[test]

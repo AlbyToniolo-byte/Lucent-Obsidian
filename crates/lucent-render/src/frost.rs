@@ -23,6 +23,13 @@ pub struct Frost {
     pub pure: f32,
 }
 
+impl Frost {
+    /// « Clean glass »: the lens kept inside its narrow rim, colours close to the desktop's own.
+    pub fn clean(self) -> Frost {
+        Frost { refraction: self.refraction * 0.4, vibrancy: self.vibrancy.min(1.15), ..self }
+    }
+}
+
 struct Optics {
     tint_rgb: [f32; 3],
     frost: [f32; 2],

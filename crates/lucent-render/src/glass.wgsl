@@ -87,7 +87,7 @@ struct CompU {
     inner: vec4f, // pill rect inside the captured frame: xy = offset, zw = scale (uv; y scale negative)
     tint: vec4f,  // veil colour + base opacity
     body: vec4f,  // rgb = solid theme surface, w = pure (1 = flat body)
-    amb0: vec4f,  // live ambient palette (rgb), [0] tints highlights
+    amb0: vec4f,  // live ambient palette (rgb), [0] tints highlights; [0].w = clean glass (0 / 1)
     amb1: vec4f,
     amb2: vec4f,
     p0: vec4f,    // radius, dpr, refract, clarity
@@ -100,7 +100,7 @@ struct CompU {
 }
 
 @group(0) @binding(0) var t_blur: texture_2d<f32>;  // frosted desktop
-@group(0) @binding(1) var t_sharp: texture_2d<f32>; // first pyramid level: barely blurred, seen through the rim
+@group(0) @binding(1) var t_sharp: texture_2d<f32>; // first pyramid level: barely blurred, seen through the rim (clean glass: the capture itself)
 @group(0) @binding(2) var s_comp: sampler;
 @group(0) @binding(3) var<uniform> cu: CompU;
 
@@ -119,6 +119,8 @@ fn u_hoverRadius() -> f32 { return cu.p2.w; }
 fn u_edgeDir() -> f32 { return cu.p3.x; }
 fn u_ambientMix() -> f32 { return cu.p3.y; }
 fn u_tintFill() -> f32 { return cu.p3.z; }
+// « Clean glass »: a flat, sharp pane with a narrow rim and no reflections. 0 leaves every look as it is.
+fn u_clean() -> f32 { return cu.amb0.w; }
 
 // GLSL pow(0, y) is 0 in practice; WGSL leaves it to exp2(y * log2(x)), so keep the base positive.
 fn pw(x: f32, y: f32) -> f32 {
@@ -241,8 +243,10 @@ fn fs_composite(v: VsOut) -> @location(0) vec4f {
     let prox = u_hoverActive() * exp(-0.5 * dxc * dxc / (sigma() * sigma()));
     let puv = (p + hp) / pill_size;
 
-    // Curved meniscus: glass height rises from 0 at the rim to 1 on the flat, 26px in.
-    let s = clamp(-d / (26.0 * dpr * (1.0 + 0.5 * dropW)), 0.0, 1.0);
+    // Curved meniscus: glass height rises from 0 at the rim to 1 on the flat, 26px in. Clean glass: 10px, since 26
+    // from each side meet in the middle of a 48px bar and bend all of it.
+    let clean = u_clean();
+    let s = clamp(-d / (mix(mix(26.0, 10.0, clean), 39.0, dropW) * dpr), 0.0, 1.0);
     let h = sqrt(max(0.0, 1.0 - (1.0 - s) * (1.0 - s)));
     let rimF = 1.0 - h;
     let bend = pw(rimF, 1.85);
@@ -260,8 +264,9 @@ fn fs_composite(v: VsOut) -> @location(0) vec4f {
 
     // Prism rim: R and B pulled apart along the normal, outermost 3px bevel only, none under the droplet.
     let bevel2 = smoothstep(-mix(3.0, 12.0, dropW) * dpr, 0.0, d);
-    let disp = n * mix(0.0018 * (1.0 - prox), 0.009, dropW) * bevel2 * vec2f(1.0, pill_size.x / pill_size.y);
-    let centreSharp = 0.55 * (1.0 - smoothstep(0.4, 0.8, u_lum()));
+    let disp = n * mix(0.0018 * (1.0 - prox) * (1.0 - clean), 0.009, dropW) * bevel2 * vec2f(1.0, pill_size.x / pill_size.y);
+    // Clean glass keeps some blur over bright desktops only: the widgets' text has to stay readable.
+    let centreSharp = mix(0.55 * (1.0 - smoothstep(0.4, 0.8, u_lum())), 1.0 - 0.7 * smoothstep(0.5, 0.85, u_lum()), clean);
     let sharpMix = u_clarity() * mix(centreSharp, 1.0, pw(rimF, 0.8));
     var col: vec3f;
     col.r = mix(frost(uv + disp).r, clearTex(uv + disp).r, sharpMix);
@@ -275,7 +280,7 @@ fn fs_composite(v: VsOut) -> @location(0) vec4f {
     // Adaptive veil from the scene luminance, then a faint white lift.
     let veil = clamp(0.26 * cu.tint.a + 0.07 * smoothstep(0.35, 0.95, u_lum()) + 0.04 * smoothstep(0.55, 0.98, luma), 0.0, 0.9);
     col = mix(col, cu.tint.rgb, veil);
-    col = mix(col, vec3f(1.0), 0.02 + 0.2 * cu.tint.a);
+    col = mix(col, vec3f(1.0), 0.02 + 0.05 * clean + 0.2 * cu.tint.a);
 
     // Chosen glass tint sweeping left -> right across the palette.
     let sweep = mix(mix(cu.amb0.rgb, cu.amb1.rgb, clamp(puv.x * 2.0, 0.0, 1.0)), cu.amb2.rgb, clamp(puv.x * 2.0 - 1.0, 0.0, 1.0));
@@ -293,16 +298,16 @@ fn fs_composite(v: VsOut) -> @location(0) vec4f {
     let bottom = smoothstep(0.25, 0.9, -n.y);
     // Layer 1: crisp 1px Fresnel edge, brightest on top.
     let fresnel = smoothstep(-1.0 * dpr, 0.0, d) * (1.0 - smoothstep(0.0, 0.6 * dpr, d));
-    col = mix(col, hl, min(fresnel * max(u_rim(), dropW) * (0.18 + 0.34 * top + 0.12 * bottom) * (1.0 + 1.6 * dropW), 1.0));
+    col = mix(col, hl, min(fresnel * max(u_rim(), dropW) * mix(0.18 + 0.34 * top + 0.12 * bottom, 0.26 + 0.12 * top + 0.04 * bottom, clean) * (1.0 + 1.6 * dropW), 1.0));
     // Definition line just inside the rim, only over bright desktops.
     let defLine = smoothstep(-2.4 * dpr, -1.6 * dpr, d) * (1.0 - smoothstep(-1.2 * dpr, -0.8 * dpr, d));
     col *= 1.0 - defLine * 0.2 * smoothstep(0.45, 0.95, u_lum()) * step(0.001, u_rim());
     // Layer 2: thick-glass top lip lit from above.
-    col = mix(col, hl, pw(rimF, 1.3) * top * (1.0 - fresnel) * 0.34 * u_rim());
+    col = mix(col, hl, pw(rimF, 1.3) * top * (1.0 - fresnel) * mix(0.34, 0.10, clean) * u_rim());
     // Polished sheen over the upper glass.
-    col = mix(col, hl, smoothstep(0.05, 1.0, p.y / hp.y) * (1.0 - fresnel) * 0.11 * u_rim());
+    col = mix(col, hl, smoothstep(0.05, 1.0, p.y / hp.y) * (1.0 - fresnel) * 0.11 * (1.0 - clean) * u_rim());
     // Caustic along the bottom inside edge.
-    col = mix(col, hl, pw(rimF, 1.6) * bottom * (1.0 - fresnel) * 0.14 * u_rim());
+    col = mix(col, hl, pw(rimF, 1.6) * bottom * (1.0 - fresnel) * mix(0.14, 0.06, clean) * u_rim());
     // Specular glint gliding along the warped rim with the cursor.
     let centreSide = select(smoothstep(0.0, 0.95, -n.y), top, u_edgeDir() > 0.0);
     let band = smoothstep(-5.0 * dpr, -0.5 * dpr, d) * (1.0 - smoothstep(-0.5 * dpr, 0.6 * dpr, d));

@@ -44,6 +44,8 @@ pub struct Hover {
 #[derive(Clone, Copy, Debug)]
 pub struct Look {
     pub frost: Frost,
+    /// « Clean glass »: flat sharp middle, narrow rim, no reflections (with `Frost::clean`).
+    pub clean: bool,
     /// Corner radius, CSS px.
     pub radius: f32,
     /// Transparent canvas around the pill on every side, CSS px (droplet, stretch, shadow room).
@@ -142,6 +144,8 @@ pub struct GlassRenderer {
     glass_chain: Chain,
     popup_chain: Chain,
     comp_group: Option<wgpu::BindGroup>,
+    /// `comp_group` was made for clean glass (it reads the capture itself).
+    comp_clean: bool,
     frame_seq: u64,
     /// Bytes handed to `write_texture` since the last submit. Each upload sits in a staging buffer until a submit: a
     /// bar that draws nothing (behind a fullscreen game) while its captures keep coming filled the GPU and froze the PC.
@@ -623,6 +627,7 @@ impl GlassRenderer {
             comp_uniforms,
             source: None,
             comp_group: None,
+            comp_clean: false,
             frame_seq: 0,
             staged: 0,
         })
@@ -724,8 +729,9 @@ impl GlassRenderer {
         let view = frame.texture.create_view(&wgpu::TextureViewDescriptor::default());
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("glass") });
         let source = self.source.as_ref().expect("source texture");
-        if self.glass_chain.encode(&self.device, &self.queue, &mut encoder, &self.blur, source, self.frame_seq, &look.frost) || self.comp_group.is_none() {
-            let (blurred, sharp) = (self.glass_chain.out(), &self.glass_chain.targets[0].view);
+        if self.glass_chain.encode(&self.device, &self.queue, &mut encoder, &self.blur, source, self.frame_seq, &look.frost) || self.comp_group.is_none() || self.comp_clean != look.clean {
+            self.comp_clean = look.clean;
+            let (blurred, sharp) = (self.glass_chain.out(), if look.clean { &source.view } else { &self.glass_chain.targets[0].view });
             self.comp_group = Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("composite"),
                 layout: &self.comp_layout,
@@ -766,7 +772,7 @@ impl GlassRenderer {
             inner: [ix / sw, (iy + ih) / sh, iw / sw, -ih / sh],
             tint: [f.tint_rgb[0], f.tint_rgb[1], f.tint_rgb[2], f.tint],
             body: [look.body[0], look.body[1], look.body[2], f.pure],
-            amb: [[a[0][0], a[0][1], a[0][2], 0.0], [a[1][0], a[1][1], a[1][2], 0.0], [a[2][0], a[2][1], a[2][2], 0.0]],
+            amb: [[a[0][0], a[0][1], a[0][2], if look.clean { 1.0 } else { 0.0 }], [a[1][0], a[1][1], a[1][2], 0.0], [a[2][0], a[2][1], a[2][2], 0.0]],
             p0: [look.radius * dpr, dpr, f.refraction * dpr, f.clarity],
             p1: [f.rim, f.vibrancy, look.lum.max(0.0), hover.active * look.bulge],
             p2: [(hover.x + look.pad) * dpr, hover.y, hover.vel, hover.radius * dpr],

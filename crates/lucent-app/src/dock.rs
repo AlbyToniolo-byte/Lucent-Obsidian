@@ -1629,10 +1629,11 @@ impl Dock {
         let over = self.on_bar(self.cursor);
         let slots: Vec<(usize, f32, f32)> = self.layout.slots();
         let strip: Vec<(f32, f32)> = slots.iter().map(|&(i, _, w)| (pill[2] / 2.0 + self.pos.get(&self.key(Node::App(i))).copied().unwrap_or(0.0) - w / 2.0, w)).collect();
-        let bulge = if self.settings.glass_bulge { magnify::GLASS_BULGE } else { 0.0 };
+        let bulge = if self.settings.bulge_on() { magnify::GLASS_BULGE } else { 0.0 };
         let cap = magnify::max_icon_scale(self.size.height / 2.0, self.size.icon / 2.0, 0.0, self.size.height, bulge, magnify::MAG_LIFT);
         let km = 1.0 - (-dt * magnify::SPRING).exp();
         let calm = self.drag.is_none() && self.pin_slot.is_none() && self.wdrag.is_none() && self.menu.is_none();
+        self.mag.brisk = self.settings.clean_glass_on();
         let mut st = self.mag.step(km, &strip, cx, over && calm && !crate::motion::reduced() && !self.side(), cap);
         if !self.settings.icon_magnify {
             // « Icons grow on hover » off: the icons stay put, the name label and the droplet still follow the cursor.

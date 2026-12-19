@@ -474,6 +474,7 @@ impl Panel {
         }
         Look {
             frost,
+            clean: false,
             radius: self.radius,
             pad: PAD,
             dpr: self.scale as f32,

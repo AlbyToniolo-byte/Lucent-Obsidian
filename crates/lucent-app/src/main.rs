@@ -105,10 +105,12 @@ use widgets::act::{Poller, Runner};
 use widgets::ui::KeyIn;
 use widgets::{Act, Need};
 
-/// Cursor polling: fast while it is near the dock (or a menu is open), slow otherwise.
 /// Room above and below the capsule for the music's swell (CSS px).
 const WAVE_REACH: f32 = 70.0;
+/// Cursor polling: fast while it is near the dock (or a menu is open), slow at rest. In between while it moves elsewhere:
+/// at the slow rate it could be over the dock for a tenth of a second before anything reacted.
 const POLL_NEAR: Duration = Duration::from_millis(8);
+const POLL_MOVING: Duration = Duration::from_millis(25);
 const POLL_FAR: Duration = Duration::from_millis(100);
 /// How close (physical px) the cursor must come to the window for fast polling.
 const NEAR_PX: i32 = 48;
@@ -300,13 +302,14 @@ fn key_down(vk: u16) -> bool {
     unsafe { GetAsyncKeyState(vk as i32) as u16 & 0x8000 != 0 }
 }
 
-/// Polls the cursor for dock `index` (no hook): every 100 ms while it is away, every 8 ms near the dock or while a
-/// menu is open, and only sends positions while near (plus the one that leaves). A resting cursor sends nothing.
+/// Polls the cursor for dock `index` (no hook): every 100 ms while it rests away from it, every 25 ms while it
+/// moves there, every 8 ms near the dock or while a menu is open, and only sends positions while near (plus the one that leaves). A resting cursor sends nothing.
 /// While a menu is open it also watches Escape and presses outside Lucent: the dock never takes the keyboard focus
 /// (WS_EX_NOACTIVATE), and a press on another window never reaches it.
 fn start_cursor_thread(index: usize, proxy: EventLoopProxy<UserEvent>, shared: Arc<Shared>) {
     let _ = std::thread::Builder::new().name(format!("lucent-cursor-{index}")).spawn(move || {
         let mut last = (i32::MIN, i32::MIN);
+        let mut seen = None;
         let (mut was_near, mut was_down, mut was_esc) = (false, true, true);
         while !shared.gone.load(Ordering::Relaxed) {
             let r = shared.window();
@@ -328,7 +331,8 @@ fn start_cursor_thread(index: usize, proxy: EventLoopProxy<UserEvent>, shared: A
                 let _ = proxy.send_event(UserEvent::Dismiss(index));
             }
             (was_down, was_esc) = (down, esc);
-            std::thread::sleep(if is_near || menu { POLL_NEAR } else { POLL_FAR });
+            let moved = std::mem::replace(&mut seen, p) != p;
+            std::thread::sleep(if is_near || menu { POLL_NEAR } else if moved { POLL_MOVING } else { POLL_FAR });
         }
     });
 }
@@ -841,6 +845,10 @@ impl Bar {
         let t = &d.theme;
         let mut frost = frost_preset(&t.id, d.settings.glass_frost_level as f32);
         frost.refraction *= d.settings.glass_refraction as f32;
+        let clean = d.settings.clean_glass_on();
+        if clean {
+            frost = frost.clean();
+        }
         let mut frost = bright_diffusion(frost, (10.0 * smoothstep(0.4, 0.8, self.lum)).round() / 10.0);
         let mut body = [0.0; 3];
         if self.test_pill {
@@ -861,13 +869,14 @@ impl Bar {
         let tint = if self.live() { d.ambient.or_else(|| ui::theme::tint_palette(&d.settings.glass_tint)) } else { None };
         Look {
             frost,
+            clean,
             radius: d.radius(),
             pad: PAD,
             dpr: self.scale as f32,
             lum: self.lum.max(0.0),
             body,
             // Lucent's own switch decides: Windows' « Animation effects » is off on many tuned PCs and silently killed it.
-            bulge: if d.settings.glass_bulge { 1.0 } else { 0.0 },
+            bulge: if d.settings.bulge_on() { 1.0 } else { 0.0 },
             edge_dir: if d.top() { -1.0 } else { 1.0 },
             ambient: tint.unwrap_or([[1.0; 3]; 3]),
             ambient_mix: if tint.is_some() { 1.0 } else { 0.0 },

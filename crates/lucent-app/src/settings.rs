@@ -1139,6 +1139,7 @@ fn build() -> Table {
     b.row(K("settings.surface"), None, Ctl::Custom(Custom::Themes(false))).show = |s| material_of(s) == "solid";
     b.sec(K("settings.glassCard"), None);
     b.row(K("settings.glassStyle"), Some("settings.glassStyleHint"), seg(&STYLE_SEG, |s| style_of(s).unwrap_or("custom").into(), apply_style, |l, v| dk(l, &format!("style.{v}"), if v == "aura" { "Aura" } else { v }))).show = glass_theme;
+    b.row(K("settings.cleanGlass"), Some("settings.cleanGlassHint"), toggle!(clean_glass)).show = glass_theme;
     // Same ranges as SettingsModal's dials and the core's load-time clamps (50..200 %); moving one makes the style « Custom ».
     b.row(K("settings.frost"), None, Ctl::Slider { get: |s| s.glass_frost_level, set: |s, v| s.glass_frost_level = v, min: 0.0, max: 1.0, step: 0.05, fmt: pct }).show = glass_theme;
     b.row(K("settings.refraction"), Some("settings.refractionHint"), Ctl::Slider { get: |s| s.glass_refraction, set: |s, v| s.glass_refraction = v, min: 0.5, max: 2.0, step: 0.05, fmt: pct }).show = glass_theme;
@@ -1168,7 +1169,7 @@ fn build() -> Table {
     );
     // The whole spectrum under the swatches: a rainbow track, any hue.
     b.row(Label::None, None, Ctl::Slider { get: accent_hue, set: |s, v| s.accent = hue_hex(v), min: 0.0, max: 359.0, step: 1.0, fmt: deg });
-    b.row(K("sysmenu.bulge"), Some("sysmenu.bulgeHint"), toggle!(glass_bulge));
+    b.row(K("sysmenu.bulge"), Some("sysmenu.bulgeHint"), toggle!(glass_bulge)).show = |s| !s.clean_glass_on();
     b.sec(K("settings.glassAdvanced"), None);
     b.row(K("settings.barBackground"), Some("settings.barBackgroundHint"), seg(&["single", "separate"], |s| if s.clear_mode { "separate" } else { "single" }.into(), |s, v| s.clear_mode = v == "separate", |l, v| dk(l, &format!("settings.barBackground.{v}"), v)));
     b.row(K("sysmenu.captureVisible"), Some("settings.captureVisibleHint"), toggle!(capture_visible)).show = glass_theme;

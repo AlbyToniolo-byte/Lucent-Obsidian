@@ -961,7 +961,7 @@ impl Bar {
         // A widget redrawn by an event that changed nothing visible (the same CPU %) presents nothing.
         let scene = scene_hash(&glass, &frame.quads, &frame.texts);
         // Defer widget-only changes during a minimize animation, never a new desktop image.
-        let genie = !self.backdrop_pending && lucent_core::win32::genie::busy();
+        let genie = !self.backdrop_pending && lucent_core::win32::genie::holds_dock();
         let changed = self.dirty || scene != self.last_scene;
         if changed && !genie {
             self.dirty = false;

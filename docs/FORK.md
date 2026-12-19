@@ -114,6 +114,7 @@ The UI follows the **WinGlass** fork's look. Upstream restyles of these areas ar
 
 ## Links
 - README.md links to this fork’s releases so users install the matching updater. Keep upstream attribution and CREDITS.md, and omit upstream contributor lists, thanks, chat and donation links.
+- Settings › About links to this fork’s GitHub (`GITHUB_URL`), with no Ko-fi or Discord row: both belong to upstream.
 
 ## From the Tauri Lucent fork (AlbyToniolo-byte/Lucent)
 - Pins survive app updates (versioned folders, MSIX by AUMID); calendar recurrence rules; `-3^2` in the

@@ -145,6 +145,9 @@ fn eject_status(ui: &mut Ui, r: [f32; 4], y: f32) -> f32 {
     18.0
 }
 
+/// Height of the chevron on a side bar.
+const SIDE_CHEVRON: f32 = 28.0;
+
 /// Size of a kept icon and its slot.
 fn pin_size(size: &Size) -> (f32, f32) {
     let icon = (size.icon * 0.72).round();
@@ -152,6 +155,11 @@ fn pin_size(size: &Size) -> (f32, f32) {
 }
 
 impl DockWidget for Tray {
+    /// The kept icons two by two, over the chevron.
+    fn side_height(&mut self, cx: &Cx, _span: Span, _cell: f32) -> f32 {
+        SIDE_CHEVRON + kept(cx).len().div_ceil(2) as f32 * pin_size(cx.size).1
+    }
+
     fn width(&mut self, cx: &Cx, _m: &mut dyn Measure, _span: Span, size: &Size) -> f32 {
         self.pinned = !cx.settings.tray_pinned.is_empty();
         chevron_width(size) + kept(cx).len() as f32 * pin_size(size).1
@@ -161,15 +169,18 @@ impl DockWidget for Tray {
         let cx = ui.cx;
         let (icon_w, slot) = pin_size(cx.size);
         let chevron = chevron_width(cx.size).min(r[2]);
-        // A left / right bar only has room for the chevron: the kept icons stay in the card.
-        let fit = ((r[2] - chevron + 0.5) / slot).max(0.0) as usize;
+        // A column squeezed to the screen only has room for the chevron: the kept icons stay in the card.
+        let side = ui.side.is_some();
+        let rows = ((r[3] - SIDE_CHEVRON + 0.5) / slot).max(0.0) as usize;
+        let fit = if side { rows * 2 } else { ((r[2] - chevron + 0.5) / slot).max(0.0) as usize };
         self.own_menu.clear();
         for (i, icon) in kept(cx).into_iter().take(fit).enumerate() {
-            let b = [ui.at(r, i as f32 * slot, slot), r[1], slot, r[3]];
+            let half = r[2] / 2.0;
+            let b = if side { [ui.at(r, (i % 2) as f32 * half, half), r[1] + (i / 2) as f32 * slot, half, slot] } else { [ui.at(r, i as f32 * slot, slot), r[1], slot, r[3]] };
             if ui.hovered(b) {
                 ui.quad(Quad::new(b[0], b[1], b[2], b[3], cx.theme.card_hover).radius(cx.card_radius.min(8.0)));
             }
-            draw_icon(ui, icon, [b[0] + (slot - icon_w) / 2.0, r[1] + (r[3] - icon_w) / 2.0, icon_w, icon_w]);
+            draw_icon(ui, icon, [b[0] + (b[2] - icon_w) / 2.0, b[1] + (b[3] - icon_w) / 2.0, icon_w, icon_w]);
             let id = text(icon, "id").to_string();
             if flag(icon, "hasMenu") {
                 self.own_menu.push(b);
@@ -189,13 +200,20 @@ impl DockWidget for Tray {
                 ui.act(Act::Tray(id, if again { Action::DoubleClick } else { Action::Click }));
             }
         }
-        let r = [ui.at(r, r[2] - chevron, chevron), r[1], chevron, r[3]];
+        let pins = if side { rows.min(kept(cx).len().div_ceil(2)) as f32 * slot } else { 0.0 };
+        let r = if side { [r[0], r[1] + pins, r[2], r[3] - pins] } else { [ui.at(r, r[2] - chevron, chevron), r[1], chevron, r[3]] };
         if ui.card(r, true) {
             ui.toggle_flyout = true;
         }
         // ^ docked at the bottom (the card opens above).
         let muted = ui.t().muted;
-        ui.glyph(glyph::UP, 13.0, r[0] + r[2] / 2.0, r[1] + r[3] / 2.0 - 1.0, muted);
+        // On a side bar the card opens beside the column.
+        let g = match (side, cx.settings.position.as_str()) {
+            (true, "left") => glyph::CHEVRON_RIGHT,
+            (true, _) => glyph::CHEVRON_LEFT,
+            _ => glyph::UP,
+        };
+        ui.glyph(g, 13.0, r[0] + r[2] / 2.0, r[1] + r[3] / 2.0 - if side { 0.0 } else { 1.0 }, muted);
     }
 
     fn flyout_width(&self, cx: &Cx) -> Option<f32> {

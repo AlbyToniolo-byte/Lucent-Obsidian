@@ -250,6 +250,13 @@ impl DockWidget for AiUsage {
         }
         // No alert ring round the tile (removed on request: a red / amber outline clashed with the bar); the quota
         // toasts still warn at the thresholds.
+        if ui.side.is_some() {
+            let top = all.iter().max_by(|a, b| a.percent.partial_cmp(&b.percent).unwrap_or(std::cmp::Ordering::Equal));
+            let value = top.map_or_else(|| "–".to_string(), |t| format::percent(cx.lang, t.percent));
+            let healthy = if self.id == "chatgpt" { cx.theme.accent } else { cx.theme.text };
+            ui.stacked_brand(r, self.id, &value, top.map_or(cx.theme.text, |t| usage_color(t.percent, healthy)));
+            return;
+        }
         let one = span == Span::One;
         let s = if one { 26.0 } else { 24.0 };
         let x = provider::mark(ui, r, self.id, s);

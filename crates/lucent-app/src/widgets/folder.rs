@@ -234,6 +234,12 @@ impl Folder {
 }
 
 impl DockWidget for Folder {
+    /// As wide as the column: its stored width becomes its height, the picture keeps its shape.
+    fn side_height(&mut self, cx: &Cx, _span: Span, cell: f32) -> f32 {
+        let w = super::column::width(cx.size);
+        (w / self.config.ratio.max(0.1)).clamp(cell * 0.75, w * 1.6)
+    }
+
     fn width(&mut self, cx: &Cx, _m: &mut dyn Measure, _span: Span, size: &Size) -> f32 {
         self.sync(cx);
         tile_height(size) * self.config.ratio

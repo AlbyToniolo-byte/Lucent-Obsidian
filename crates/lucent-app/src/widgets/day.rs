@@ -40,7 +40,45 @@ fn timeline_window(day: i64, events: &[(i64, i64)], now: i64) -> (i64, i64) {
 
 struct DayTimeline;
 
+/// The timeline of a side bar: time runs down, the hours at the reading start, the events along their line, now in red.
+/// `(from, to, now, day)` in ms, `day` = local midnight. One cell: the time left before the next event.
+fn side_timeline(ui: &mut Ui, r: [f32; 4], (from, to, now, day): (i64, i64, i64, i64), timed: &[(i64, i64, &str)], time_format: &str) {
+    let cx = ui.cx;
+    let (accent, track, faint) = (cx.theme.accent, cx.theme.track, cx.theme.faint);
+    if r[3] < super::column::cell(cx.size) * 1.5 {
+        let next = timed.iter().map(|e| e.0).filter(|&s| s > now).min();
+        let left = next.map_or_else(|| "–".to_string(), |s| format::countdown(cx.lang, (s - now) as f64 / 60_000.0, true));
+        ui.stacked_glyph(r, glyph::CALENDAR, accent, &left, cx.theme.text);
+        return;
+    }
+    let (top, h) = (r[1] + 10.0, r[3] - 20.0);
+    let y_of = |ms: i64| top + ((ms - from) as f32 / (to - from).max(1) as f32).clamp(0.0, 1.0) * h;
+    // The hours' column, then the line and its events.
+    let hours = r[2] * 0.5;
+    let x = ui.at(r, hours + 4.0, r[2] - hours - 10.0);
+    let w = r[2] - hours - 10.0;
+    ui.quad(Quad::new(x + w / 2.0 - 1.0, top, 2.0, h, track).radius(1.0));
+    let step = 4 * HOUR;
+    let mut t = day + (from - day + step - 1) / step * step;
+    while t <= to {
+        let label = format::hour(cx.lang, time_format, ((t - day) / HOUR) as u32 % 24);
+        ui.fit(&label, 9.0, 400, [ui.at(r, 2.0, hours), r[1], hours, r[3]], y_of(t), faint);
+        t += step;
+    }
+    for &(s, e, _) in timed {
+        let (y0, y1) = (y_of(s), y_of(e));
+        let c = if s <= now && now < e { GREEN } else { accent };
+        ui.quad(Quad::new(x, y0, w, (y1 - y0).max(3.0), if e <= now { with_alpha(c, 0.4) } else { c }).radius(3.0));
+    }
+    ui.quad(Quad::new(x - 2.0, y_of(now) - 1.0, w + 4.0, 2.0, RED).radius(1.0));
+}
+
 impl DockWidget for DayTimeline {
+    /// The day runs down the column.
+    fn side_height(&mut self, _cx: &Cx, _span: Span, cell: f32) -> f32 {
+        cell * 3.0
+    }
+
     fn tile(&mut self, ui: &mut Ui, r: [f32; 4], span: Span) {
         let cx = ui.cx;
         let v = provider::view(cx, "calendar");
@@ -76,6 +114,10 @@ impl DockWidget for DayTimeline {
             cx.t("timeline.free").to_string()
         };
 
+        if ui.side.is_some() {
+            side_timeline(ui, r, (from, to, now, day), &timed, &cx.settings.time_format);
+            return;
+        }
         let (ix, iw) = (r[0] + 10.0, r[2] - 20.0);
         let inner = [ix, r[1], iw, r[3]];
         let three = span == Span::Three;
@@ -153,6 +195,9 @@ impl DockWidget for Sun {
         let (font, small) = (cx.size.font, cx.size.small);
         let iw = r[2] - 20.0;
         if sun.is_null() {
+            if ui.side.is_some() {
+                return ui.stacked_glyph(r, glyph::SUNRISE, AMBER, "…", muted);
+            }
             ui.label(cx.t("common.loading"), font, 400, ui.at(r, 10.0, iw), iw, cy, Align::Start, muted);
             return;
         }

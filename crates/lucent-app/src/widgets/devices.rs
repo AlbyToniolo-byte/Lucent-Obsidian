@@ -76,6 +76,11 @@ impl Devices {
             (Some(d), Some(p)) => format!("{}{}", if flag(d, "about") { "~" } else { "" }, format::percent(cx.lang, p)),
             _ => "–".to_string(),
         };
+        if ui.side.is_some() {
+            let (x, y, s) = ui.stacked(r, &value, color);
+            ui.loaded_mask(glyph_key(dev.map_or("mouse", |v| text(v, "kind"))), [x - s / 2.0, y - s / 2.0, s, s], color);
+            return;
+        }
         let lead = if icon { GLYPH + GAP } else { 0.0 };
         if icon {
             let key = glyph_key(dev.map_or("mouse", |v| text(v, "kind")));
@@ -97,6 +102,11 @@ impl Devices {
 }
 
 impl DockWidget for Devices {
+    /// One device under the other.
+    fn side_height(&mut self, cx: &Cx, span: Span, cell: f32) -> f32 {
+        cell * Self::shown(cx, span) as f32
+    }
+
     fn width(&mut self, cx: &Cx, m: &mut dyn Measure, span: Span, size: &Size) -> f32 {
         let lead = if span == Span::One { 0.0 } else { GLYPH + GAP };
         let slot = 2.0 * PAD + lead + text_w(m, WIDEST, size.font, 600);
@@ -108,6 +118,13 @@ impl DockWidget for Devices {
             ui.act(Act::Open("ms-settings:bluetooth".into()));
         }
         let list: Vec<Value> = ui.cx.data.get("batteries").as_array().cloned().unwrap_or_default();
+        if let Some(span) = ui.side {
+            let n = Self::shown(ui.cx, span).min((r[3] / super::column::cell(ui.cx.size)).round() as usize).max(1);
+            for i in 0..n {
+                Self::slot(ui, super::column::row(r, i, n), list.get(i), true);
+            }
+            return;
+        }
         let shown = Self::shown(ui.cx, span);
         let step = r[2] / shown as f32;
         for i in 0..shown {

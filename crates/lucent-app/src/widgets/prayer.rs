@@ -153,6 +153,9 @@ impl DockWidget for Prayer {
         let Some(d) = v.data else {
             if v.status == "unconfigured" {
                 ui.card(r, false);
+                if ui.side.is_some() {
+                    return ui.stacked_glyph(r, glyph::MOON, cx.theme.text, cx.t("common.setup"), cx.theme.muted);
+                }
                 let cy = r[1] + r[3] / 2.0;
                 ui.glyph(glyph::MOON, 18.0, ui.at(r, 10.0, 18.0) + 9.0, cy, cx.theme.text);
                 let w = r[2] - 44.0;
@@ -172,6 +175,10 @@ impl DockWidget for Prayer {
         tinted(ui, r, tint(&all, now), cx.card_radius);
         let cy = r[1] + r[3] / 2.0;
         let (text_c, muted) = (cx.theme.text, cx.theme.muted);
+        if ui.side.is_some() {
+            let at = nx.as_ref().map_or_else(|| "–".to_string(), |n| format::time(cx.lang, &cx.settings.time_format, &n.at));
+            return ui.stacked_glyph(r, glyph::MOON, oklch(0.84, 0.1, 85.0, 1.0), &at, text_c);
+        }
         let gs = if span == Span::One { 18.0 } else { 20.0 };
         ui.glyph(glyph::MOON, gs, ui.at(r, 10.0, gs) + gs / 2.0, cy, oklch(0.84, 0.1, 85.0, 1.0));
         let x = 10.0 + gs + 8.0;

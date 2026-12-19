@@ -74,6 +74,9 @@ The UI follows the **WinGlass** fork's look. Upstream restyles of these areas ar
   for compatibility with existing profiles (PR #27).
 
 ## Widgets
+- Side bar (left / right): each widget has its own stacked tile (`Ui::side`, `DockWidget::side_height`, helpers in
+  `widgets/column.rs`), one width for all and a height of its own; a column too tall for the screen falls back to
+  one-cell tiles. A widget taken from upstream needs its side tile too.
 - Search results: right click opens the bar's glass context menu (run as admin, open location), not pills over the results (PR #27).
 - Widget tiles can show a hover label over the bar (`Ui::hint`); device batteries name the hovered device, 1x1 lists them all (PR #27).
 - Music bubble strength goes down to 5 %; wheel volume replaces the title on the music tile; 1x1 shelf is 46 px (PR #26).

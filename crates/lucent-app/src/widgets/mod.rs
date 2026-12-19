@@ -139,6 +139,11 @@ pub fn tile_height(size: &Size) -> f32 {
     size.height - 2.0 * size.padding
 }
 
+/// Diameter of a tile's charge ring (`Ui::ring`): the tile's height less a 4 px margin.
+pub fn ring_size(size: &Size) -> f32 {
+    tile_height(size) - 8.0
+}
+
 /// Card corner radius: concentric with the capsule (`concentric(radius, padding)` = max(8, r − p − 1)).
 pub fn card_radius(dock_radius: f32, size: &Size) -> f32 {
     (dock_radius - size.padding - 1.0).max(8.0)

@@ -191,3 +191,8 @@ Decided 2026-12-19 for upstream 3.0.22 (up to b3cb750):
   and `layout` differ); open panels following « Visible in captures » and that option no longer ending after 5 min (60cd011).
 - Not taken: the locked notch's buttons (7ebf75d), as the locked notch itself; volume, battery and date on a side bar
   (5f147f0): the fork's own side tiles cover every widget, and leave the floating ones alone.
+
+Decided 2026-12-19, battery tiles (ours, at the user's request):
+- The PC's battery and the device batteries are charge rings with the device drawn inside (`Ui::ring`, `Quad::arc` in
+  `ui.wgsl`), on the bar, the side bar and in the flyouts; upstream keeps an icon and a bar. Same colours: blue charging,
+  green over 50 %, yellow over 20 %, else red, now on the PC's battery too.

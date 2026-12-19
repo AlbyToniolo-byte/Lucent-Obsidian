@@ -11,6 +11,8 @@ pub const MAG_LIFT: f32 = 4.0;
 pub const GLASS_BULGE: f32 = 8.5;
 /// Envelope / scale easing rate, 1/s (settles in ~0.22 s, no overshoot).
 pub const SPRING: f32 = 18.0;
+/// `Magnifier::brisk`: how many times faster than `SPRING` each icon follows its own target (90 /s, about a frame).
+const FOLLOW: f32 = 5.0;
 
 /// Profile value at a (fractional) slot distance; cosine-eased between the key points.
 pub fn magnify_scale(distance_in_slots: f32) -> f32 {
@@ -98,6 +100,9 @@ pub struct SlotMotion {
 /// The magnifier's springs for one icon strip.
 #[derive(Default)]
 pub struct Magnifier {
+    /// « Clean glass »: the envelope alone eases the way in and out, the icons keep up with a moving cursor instead of
+    /// trailing it.
+    pub brisk: bool,
     weight: f32,
     scales: Vec<f32>,
 }
@@ -136,10 +141,11 @@ impl Magnifier {
             moving = true;
         }
         let cx = cursor_x.clamp(left, right);
+        let follow = if self.brisk { 1.0 - (1.0 - k).powf(FOLLOW) } else { k };
         for (i, &(l, w)) in slots.iter().enumerate() {
             let profile = magnify_scale((cx - (l + w / 2.0)) / slot.max(1.0));
             let target = 1.0 + (profile.min(cap) - 1.0) * self.weight;
-            self.scales[i] += (target - self.scales[i]) * k;
+            self.scales[i] += (target - self.scales[i]) * follow;
             if (target - self.scales[i]).abs() > 0.002 {
                 moving = true;
             }
@@ -215,6 +221,22 @@ mod tests {
         let mut m = Magnifier::default();
         let s = m.step(0.3, &slots, 720.0, true, MAG_PEAK);
         assert!(s.slots.iter().all(|m| m.scale == 1.0 && m.shift == 0.0) && s.best.is_none() && s.radius.is_none());
+    }
+
+    #[test]
+    fn brisk_icons_keep_up_with_a_moving_cursor() {
+        let slots: Vec<(f32, f32)> = (0..5).map(|i| (i as f32 * 44.0, 42.0)).collect();
+        let k = 1.0 - (-SPRING / 60.0f32).exp();
+        // Settled on one icon, then two frames (33 ms) on the next.
+        let next = |brisk| {
+            let mut m = Magnifier { brisk, ..Magnifier::default() };
+            for _ in 0..60 {
+                m.step(k, &slots, 65.0, true, MAG_PEAK);
+            }
+            m.step(k, &slots, 109.0, true, MAG_PEAK);
+            m.step(k, &slots, 109.0, true, MAG_PEAK).slots[2].scale
+        };
+        assert!(next(true) > 1.28 && next(false) < 1.15, "{} {}", next(true), next(false));
     }
 
     #[test]

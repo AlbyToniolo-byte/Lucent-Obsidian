@@ -41,6 +41,10 @@ The UI follows the **WinGlass** fork's look. Upstream restyles of these areas ar
 - Theme lists are small bars over a sample desktop; glass styles apply to glass themes only (frost, refraction,
   tint inert on solid themes).
 
+- « Clean glass » (`clean_glass`, off by default, Settings › Appearance › glass; from a video of Yadokari, 2026-12-19): the
+  bar's glass as a flat sharp pane with a 10 px rim, no reflections, a rigid capsule and icons that keep up with the
+  cursor (`Magnifier::brisk`). One switch over any glass style; off, every look is exactly as before.
+
 ## Lucent menu (Start)
 - Its own pins (`kv.start_pins`, WinGlass `startPins` imported once); no fallback to the dock pins.
   Upstream's pin tile colours and « Pin to dock » / « Open file location » (3.0.10) are taken, but a colour is

@@ -59,6 +59,11 @@ impl DockWidget for Desktops {
         let (accent, track, text_c, muted) = (cx.theme.accent, cx.theme.track, cx.theme.text, cx.theme.muted);
         if span == Span::One {
             let n = (current + 1).to_string();
+            if ui.side.is_some() {
+                ui.stacked_glyph(r, glyph::DESKTOPS, accent, &n, text_c);
+                ui.toggle_flyout |= card_clicked;
+                return;
+            }
             let nw = ui.measure(&n, cx.size.font, 600);
             let total = 16.0 + 6.0 + nw;
             let x0 = r[0] + (r[2] - total) / 2.0;

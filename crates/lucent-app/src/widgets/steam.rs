@@ -134,6 +134,10 @@ impl DockWidget for Steam {
         let n = online.len().to_string();
         let count_c = if online.is_empty() { cx.theme.text } else { BLUE };
         let cy = r[1] + r[3] / 2.0;
+        if ui.side.is_some() {
+            ui.stacked_brand(r, "steam", &n, count_c);
+            return;
+        }
         let x = provider::mark(ui, r, "steam", 22.0);
         if span == Span::One {
             let w = r[2] - x - 8.0;

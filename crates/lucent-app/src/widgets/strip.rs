@@ -159,7 +159,11 @@ impl DockWidget for Strip {
         let cy = r[1] + r[3] / 2.0;
         let pad = 10.0;
         let lit = s.filter(|s| s.on);
-        ui.glyph(BULB, 18.0, ui.at(r, pad, 18.0) + 9.0, cy, lit.map_or(cx.theme.muted, State::color));
+        let side = ui.side.is_some();
+        let bulb = lit.map_or(cx.theme.muted, State::color);
+        if !side {
+            ui.glyph(BULB, 18.0, ui.at(r, pad, 18.0) + 9.0, cy, bulb);
+        }
         let button = if span == Span::One { 0.0 } else { 30.0 };
         let x = pad + 26.0;
         let w = r[2] - x - pad - button;
@@ -176,9 +180,13 @@ impl DockWidget for Strip {
             }
         };
         let name_size = if span == Span::One { small } else { cx.size.font };
-        ui.label(name, name_size, 600, ui.at(r, x, w), w, cy - crate::widgets::ls(7.0), Align::Start, cx.theme.text);
         let sub_c = if !error.is_empty() && !unconfigured { RED } else { cx.theme.muted };
-        ui.label(&sub, small, 400, ui.at(r, x, w), w, cy + crate::widgets::ls(8.0), Align::Start, sub_c);
+        if side {
+            ui.stacked_glyph(r, BULB, bulb, &sub, sub_c);
+        } else {
+            ui.label(name, name_size, 600, ui.at(r, x, w), w, cy - crate::widgets::ls(7.0), Align::Start, cx.theme.text);
+            ui.label(&sub, small, 400, ui.at(r, x, w), w, cy + crate::widgets::ls(8.0), Align::Start, sub_c);
+        }
         if span != Span::One && s.is_some() {
             let b = [ui.at(r, r[2] - pad - 26.0, 28.0), cy - 14.0, 28.0, 28.0];
             self.power(ui, b, s, 14.0);

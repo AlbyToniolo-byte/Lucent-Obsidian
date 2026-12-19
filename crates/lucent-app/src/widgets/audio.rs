@@ -102,10 +102,8 @@ impl DockWidget for Volume {
         let gc = if muted || !available || shown <= 0.0 { RED } else { cx.theme.text };
         let cy = r[1] + r[3] / 2.0;
         let label = if !available { "–".to_string() } else if muted { "0%".to_string() } else { format!("{}%", shown.round()) };
-        // A side bar's tile is too narrow for glyph and number in a row: one above the other.
-        if span == Span::One && cx.settings.side() {
-            ui.glyph(g, 15.0, r[0] + r[2] / 2.0, cy - crate::widgets::ls(6.0), gc);
-            ui.label_ltr(&label, cx.size.small, 600, r[0] + 2.0, r[2] - 4.0, cy + crate::widgets::ls(8.0), Align::Center, cx.theme.text);
+        if ui.side.is_some() {
+            ui.stacked_glyph(r, g, gc, &label, cx.theme.text);
             return;
         }
         if span == Span::One {
@@ -394,9 +392,15 @@ impl DockWidget for Brightness {
             }
         }
         let main = list.first().map(|d| d.2);
+        let sun = if main.is_some_and(|v| v < 40.0) { '\u{EC8A}' } else { glyph::SUN };
+        if ui.side.is_some() {
+            let value = main.map_or_else(|| "–".to_string(), |v| format::percent(cx.lang, v));
+            ui.stacked_glyph(r, sun, AMBER, &value, cx.theme.text);
+            return;
+        }
         let cy = r[1] + r[3] / 2.0;
         let pad = 10.0;
-        ui.glyph(if main.is_some_and(|v| v < 40.0) { '\u{EC8A}' } else { glyph::SUN }, 18.0, ui.at(r, pad, 18.0) + 9.0, cy, AMBER);
+        ui.glyph(sun, 18.0, ui.at(r, pad, 18.0) + 9.0, cy, AMBER);
         let w = r[2] - pad * 2.0 - 26.0;
         let x = ui.at(r, pad + 26.0, w);
         let loaded = !cx.data.get("brightness").is_null();

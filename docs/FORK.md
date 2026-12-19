@@ -74,6 +74,9 @@ The UI follows the **WinGlass** fork's look. Upstream restyles of these areas ar
   for compatibility with existing profiles (PR #27).
 
 ## Widgets
+- Side bar (left / right): each widget has its own stacked tile (`Ui::side`, `DockWidget::side_height`, helpers in
+  `widgets/column.rs`), one width for all and a height of its own; a column too tall for the screen falls back to
+  one-cell tiles. A widget taken from upstream needs its side tile too.
 - Search results: right click opens the bar's glass context menu (run as admin, open location), not pills over the results (PR #27).
 - Widget tiles can show a hover label over the bar (`Ui::hint`); device batteries name the hovered device, 1x1 lists them all (PR #27).
 - Music bubble strength goes down to 5 %; wheel volume replaces the title on the music tile; 1x1 shelf is 46 px (PR #26).
@@ -182,9 +185,9 @@ Decided 2026-12-18 for upstream 3.0.21 (a full merge gives ~200 conflicts in 38 
 Decided 2026-12-19 for upstream 3.0.22 (up to b3cb750):
 - Taken with `cherry-pick -x`, bugs the fork had too: only the Genie style holds the dock's redraws (b6b36d1, 38ae816,
   keeping our `backdrop_pending` rule); a pinned shortcut with no readable program takes its app's windows (449aacf); the
-  still of « Visible in captures » is taken again once the Windows taskbar is gone (ff7a47c); volume, battery and date fit
-  a side bar's tile (5f147f0); a hidden icon that answers no click opens its own app (710e1ef, without upstream's rule for
-  services, which the fork does not have).
+  still of « Visible in captures » is taken again once the Windows taskbar is gone (ff7a47c); a hidden icon that
+  answers no click opens its own app (710e1ef, without upstream's rule for services, which the fork does not have).
 - Left for the user to decide: the bar shown twice for a frame when a menu makes its window taller (d7ca104, our `draw`
   and `layout` differ); open panels following « Visible in captures » and that option no longer ending after 5 min (60cd011).
-- Not taken: the locked notch's buttons (7ebf75d), as the locked notch itself.
+- Not taken: the locked notch's buttons (7ebf75d), as the locked notch itself; volume, battery and date on a side bar
+  (5f147f0): the fork's own side tiles cover every widget, and leave the floating ones alone.

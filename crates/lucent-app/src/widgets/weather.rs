@@ -108,6 +108,11 @@ impl DockWidget for Weather {
         let c = code(d);
         let temp = deg(num(d, "current"));
         let big = cx.size.font + 2.0;
+        if ui.side.is_some() {
+            let (x, y, s) = ui.stacked(r, &temp, cx.theme.text);
+            weather_glyph(ui, c, is_day, x, y, s + 2.0);
+            return;
+        }
         if span == Span::One {
             let tw = ui.measure(&temp, big, 300);
             let w = 20.0 + 6.0 + tw;

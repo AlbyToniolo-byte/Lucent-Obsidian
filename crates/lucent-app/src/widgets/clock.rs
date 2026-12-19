@@ -124,8 +124,13 @@ impl DockWidget for Clock {
         let time = format::time(cx.lang, &cx.settings.time_format, &cx.now);
         let today = cx.now.date_naive();
         let date = format::ordered_date(&cx.settings.date_format, today).unwrap_or_else(|| if one { format::numeric_date(cx.lang, today) } else { format::medium_date(cx.lang, today) });
-        // A side bar's tile fits no year.
-        let date = if cx.settings.side() { format::without_year(&date, chrono::Datelike::year(&today)) } else { date };
+        if ui.side.is_some() {
+            // The weekday and the day: a whole date is wider than the column.
+            let date = format!("{} {}", format::weekday_short(cx.lang, chrono::Datelike::weekday(&today).num_days_from_monday()), chrono::Datelike::day(&today));
+            ui.fit(&time, cx.size.font + 2.0, 600, r, cy - cx.size.small * 0.65, cx.theme.text);
+            ui.fit(&date, small, 400, r, cy + cx.size.font * 0.75, cx.theme.muted);
+            return;
+        }
         let gap = 1.0;
         let top = cy - (big * 1.2 + small * 1.2 + gap) / 2.0;
         ui.label_ltr(&time, big, 600, r[0] + 4.0, r[2] - 8.0, top + big * 0.6, Align::Center, cx.theme.text);
@@ -305,6 +310,11 @@ fn capitalize(s: &str) -> String {
 struct WorldClocks;
 
 impl DockWidget for WorldClocks {
+    /// One dial under the other, with its city and time.
+    fn side_height(&mut self, cx: &Cx, span: Span, cell: f32) -> f32 {
+        zones(cx).len().min(span.units() as usize).max(1) as f32 * (cell + cx.size.small * 1.3 + 4.0)
+    }
+
     fn tile(&mut self, ui: &mut Ui, r: [f32; 4], span: Span) {
         let cx = ui.cx;
         ui.card(r, false);
@@ -314,8 +324,27 @@ impl DockWidget for WorldClocks {
             _ => 3,
         };
         let clocks: Vec<_> = zones(cx).into_iter().take(n).collect();
-        let cy = r[1] + r[3] / 2.0;
         let small = cx.size.small;
+        if let Some(span) = ui.side {
+            let unit = super::column::cell(cx.size);
+            let mut all = zones(cx);
+            all.truncate((span.units() as usize).min((r[3] / (unit + 8.0)) as usize).max(1));
+            for (i, (label, zone)) in all.iter().enumerate() {
+                let b = super::column::row(r, i, all.len());
+                let t = in_zone(cx, zone);
+                let time = t.map_or_else(|| cx.t("worldClocks.badZone").to_string(), |t| format::time(cx.lang, &cx.settings.time_format, &t));
+                // Squeezed into one cell: the city and its time alone.
+                let dial = if b[3] > unit + 8.0 { 22.0 * cx.size.font / 13.0 } else { 0.0 };
+                let top = b[1] + (b[3] - dial - small * 2.6) / 2.0;
+                if let Some(t) = t.filter(|_| dial > 0.0) {
+                    small_dial(ui, (b[0] + b[2] / 2.0, top + dial / 2.0), dial, t);
+                }
+                ui.fit(label, small, 600, b, top + dial + small * 0.75, cx.theme.text);
+                ui.fit(&time, small, 400, b, top + dial + small * 1.95, cx.theme.muted);
+            }
+            return;
+        }
+        let cy = r[1] + r[3] / 2.0;
         let cell = (r[2] - 8.0) / clocks.len().max(1) as f32;
         for (i, (label, zone)) in clocks.iter().enumerate() {
             let x = ui.at([r[0] + 4.0, r[1], r[2] - 8.0, r[3]], i as f32 * cell, cell);

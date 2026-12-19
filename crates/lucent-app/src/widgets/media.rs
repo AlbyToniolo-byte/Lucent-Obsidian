@@ -204,6 +204,71 @@ impl Media {
         ui.label_ltr(&label, small, 600, b[0], b[2], b[1] + b[3] / 2.0, Align::Center, theme.text);
     }
 
+    /// The tile of a side bar: the cover across the column (a click opens the player) over the three buttons. In a
+    /// single cell the cover alone, with play / pause on it.
+    fn side_tile(&mut self, ui: &mut Ui, r: [f32; 4], m: &Value) {
+        let cx = ui.cx;
+        let idle = idle(m);
+        let clicked = ui.card(r, !idle);
+        let small = r[3] < r[2];
+        let side = r[2].min(r[3]) - 8.0;
+        let art = [r[0] + (r[2] - side) / 2.0, r[1] + 4.0, side, side];
+        let radius = (cx.card_radius - 4.0).max(6.0);
+        let thumb = text(m, "thumbnail");
+        ui.quad(Quad::new(art[0], art[1], side, side, cx.theme.card_hover).radius(radius));
+        let cover = !idle && !thumb.is_empty() && ui.picture(&hash_key("cover", thumb), thumb, art, true, radius);
+        if idle {
+            ui.music_note(art, cx.theme.text);
+            if ui.clicked(art) {
+                ui.act(Act::OpenLiner);
+            }
+            return;
+        }
+        self.wheel(ui, r, m);
+        let volume = self.badge_label(ui, m);
+        let play = if text(m, "status") == "Playing" { glyph::PAUSE } else { glyph::PLAY };
+        let mut hit = false;
+        if small {
+            if cover {
+                ui.quad(Quad::new(art[0], art[1], side, side, [0.0, 0.0, 0.0, 0.4]).radius(radius));
+            }
+            let ink = if cover { [1.0; 4] } else { cx.theme.text };
+            hit = ui.icon_button(art, play, 14.0, ink, None);
+            if hit {
+                ui.act(Act::Media(MediaCommand::TogglePlayPause));
+            }
+        } else {
+            if !cover {
+                ui.music_note(art, cx.theme.text);
+            }
+            let (top, h) = (art[1] + side, r[1] + r[3] - art[1] - side);
+            if let Some(v) = volume {
+                // Right after a wheel notch the volume takes the buttons' place.
+                ui.fit(&v, cx.size.small, 600, r, top + h / 2.0, cx.theme.text);
+            } else {
+                let w = (r[2] - 4.0) / 3.0;
+                let (text_c, faint) = (cx.theme.text, with_alpha(cx.theme.text, 0.3));
+                let buttons = [
+                    (glyph::PREV, 11.0, flag(m, "canPrevious"), MediaCommand::Previous),
+                    (play, 13.0, true, MediaCommand::TogglePlayPause),
+                    (glyph::NEXT, 11.0, flag(m, "canNext"), MediaCommand::Next),
+                ];
+                // Left to right whatever the language, like the wide tile's.
+                for (i, (g, s, can, cmd)) in buttons.into_iter().enumerate() {
+                    if ui.icon_button([r[0] + 2.0 + i as f32 * w, top, w, h], g, s, if can { ui.media_ink(text_c) } else { faint }, None) {
+                        hit = true;
+                        if can {
+                            ui.act(Act::Media(cmd));
+                        }
+                    }
+                }
+            }
+        }
+        if clicked && !hit {
+            ui.toggle_flyout = true;
+        }
+    }
+
     /// Prev / play / next, left to right whatever the language, the group at the reading end. True: one was hit.
     fn transport(&mut self, ui: &mut Ui, r: [f32; 4], m: &Value, full: bool, on_cover: bool) -> bool {
         let playing = text(m, "status") == "Playing";
@@ -239,7 +304,18 @@ impl Media {
     }
 }
 
+/// Nothing to show: no player, or one without a title.
+fn idle(m: &Value) -> bool {
+    !flag(m, "available") || text(m, "title").is_empty()
+}
+
 impl DockWidget for Media {
+    /// The cover, then previous / play / next under it.
+    fn side_height(&mut self, cx: &Cx, _span: Span, _cell: f32) -> f32 {
+        let w = super::column::width(cx.size);
+        if idle(cx.data.get("media:state")) { w } else { w + 28.0 }
+    }
+
     fn expanded(&mut self, ui: &mut Ui, r: [f32; 4]) -> bool {
         let cx = ui.cx;
         let m = cx.data.get("media:state");
@@ -308,7 +384,10 @@ impl DockWidget for Media {
     fn tile(&mut self, ui: &mut Ui, r: [f32; 4], span: Span) {
         let cx = ui.cx;
         let m = cx.data.get("media:state");
-        let idle = !flag(m, "available") || text(m, "title").is_empty();
+        if ui.side.is_some() {
+            return self.side_tile(ui, r, m);
+        }
+        let idle = idle(m);
         let (text_c, muted_c) = (cx.theme.text, cx.theme.muted);
         let (font, small) = (cx.size.font, cx.size.small);
         let cy = r[1] + r[3] / 2.0;
@@ -644,6 +723,12 @@ impl Frame {
 }
 
 impl DockWidget for Frame {
+    /// As wide as the column: its stored width becomes its height, the picture keeps its shape.
+    fn side_height(&mut self, cx: &Cx, _span: Span, cell: f32) -> f32 {
+        let w = super::column::width(cx.size);
+        (w / self.config(cx).ratio.max(0.1)).clamp(cell * 0.75, w * 1.6)
+    }
+
     fn width(&mut self, cx: &Cx, _m: &mut dyn Measure, _span: Span, size: &Size) -> f32 {
         tile_height(size) * self.config(cx).ratio
     }

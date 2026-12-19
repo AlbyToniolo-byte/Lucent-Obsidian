@@ -14,6 +14,7 @@ pub mod answer;
 pub mod say;
 pub mod games;
 pub mod caret;
+pub mod column;
 pub mod data;
 pub mod format;
 pub mod ui;
@@ -97,9 +98,6 @@ impl Span {
         }
     }
 }
-
-/// Widest tile on a left / right bar (CSS px).
-pub const SIDE_TILE: f32 = 56.0;
 
 /// The size a widget shows: its own, or one tile on a side bar.
 fn span_on(span: Span, side: bool) -> Span {
@@ -325,6 +323,11 @@ pub trait DockWidget {
     }
     /// Paint the tile in `r` (CSS px in the window) and answer its input.
     fn tile(&mut self, ui: &mut Ui, r: [f32; 4], span: Span);
+    /// Height of its tile on a left / right bar: `span` is its stored size, `cell` one « icon over reading » cell. It
+    /// must also draw in a single cell (a column too long for the screen).
+    fn side_height(&mut self, _cx: &Cx, _span: Span, cell: f32) -> f32 {
+        cell
+    }
     /// Width of its flyout, when it has one.
     fn flyout_width(&self, _cx: &Cx) -> Option<f32> {
         None
@@ -428,6 +431,8 @@ pub struct Widgets {
     pub items: Vec<Item>,
     inst: Vec<Box<dyn DockWidget>>,
     pub widths: Vec<f32>,
+    /// Tile heights on a side bar (empty on a top / bottom one).
+    pub heights: Vec<f32>,
     pub data: Data,
     pub input: Input,
     pub flyout: Option<Flyout>,
@@ -453,7 +458,7 @@ impl Widgets {
         let (mut items, mut inst): (Vec<Item>, Vec<Box<dyn DockWidget>>) = items.into_iter().filter(|i| i.widget != "apps").filter_map(|i| make(&i.widget).map(|w| (i, w))).unzip();
         items.push(Item { instance: MENU.into(), widget: MENU.into(), span: Span::Auto });
         inst.push(start::make());
-        Widgets { tile_clip: None, widths: vec![0.0; items.len()], tiles: vec![[0.0; 4]; items.len()], items, inst, data: Data::default(), input: Input::default(), flyout: None, want_icons: Vec::new(), want_pictures: Vec::new(), side: false, pending: Vec::new(), hint: None }
+        Widgets { tile_clip: None, widths: vec![0.0; items.len()], heights: Vec::new(), tiles: vec![[0.0; 4]; items.len()], items, inst, data: Data::default(), input: Input::default(), flyout: None, want_icons: Vec::new(), want_pictures: Vec::new(), side: false, pending: Vec::new(), hint: None }
     }
 
     /// A new layout from the picker: instances that stay are kept (a running Pomodoro keeps running), the others
@@ -579,11 +584,16 @@ impl Widgets {
 
     /// Tile widths for this frame (CSS px).
     pub fn measure(&mut self, cx: &CxParts, m: &mut dyn Measure) -> &[f32] {
+        self.heights.clear();
+        let cell = column::cell(cx.size);
         for (i, w) in self.inst.iter_mut().enumerate() {
             let c = cx.cx(&self.data, &self.items[i].instance);
             let width = w.width(&c, m, span_on(self.items[i].span, self.side), cx.size).max(0.0);
-            // A side column stays slim: a tile is at most `SIDE_TILE` wide there (its text is shortened).
-            self.widths[i] = if self.side { width.min(SIDE_TILE) } else { width };
+            // A side column: every tile as wide as the others (0 = not shown), as tall as it needs.
+            self.widths[i] = if self.side && width > 0.0 { column::width(cx.size) } else { width };
+            if self.side {
+                self.heights.push(w.side_height(&c, self.items[i].span, cell).round());
+            }
         }
         &self.widths
     }
@@ -604,6 +614,7 @@ impl Widgets {
             let mut ui = Ui::new(out.painter, m, &mut self.input, &mut out.acts, &c, 1.0);
             ui.id_base = i as u64 * 1_000_003;
             ui.open = open == Some(i);
+            ui.side = self.side.then_some(self.items[i].span);
             self.inst[i].tile(&mut ui, r, span_on(self.items[i].span, self.side));
             out.moving |= ui.moving;
             self.want_icons.append(&mut ui.icons);

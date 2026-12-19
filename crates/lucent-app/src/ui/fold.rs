@@ -56,22 +56,21 @@ impl Fold {
         let mut order: Vec<&Slot> = slots.iter().collect();
         order.sort_by(|a, b| a.v[0].total_cmp(&b.v[0]));
         let shown: Vec<&Slot> = order.iter().copied().filter(|s| !s.hidden).collect();
-        let cell_h = shown.iter().map(|s| s.v[3]).fold(0.0, f32::max);
         let col_w = shown.iter().map(|s| s.v[2] + 2.0 * pad).fold(vpill[3], f32::max);
         let n = shown.len() as f32;
-        let len = (n * cell_h + (n - 1.0).max(0.0) * gap + 2.0 * pad).max(vpill[3]);
+        // Every cell is as tall as its content: a widget may take several icons' worth of column.
+        let len = (shown.iter().map(|s| s.v[3]).sum::<f32>() + (n - 1.0).max(0.0) * gap + 2.0 * pad).max(vpill[3]);
         let col_x = if left { vpill[1] } else { screen.0 - (vh - (vpill[1] + vpill[3])) - col_w };
         let col_y = ((screen.1 - len) / 2.0).max(0.0);
         let col = [col_x, col_y, col_w, len];
         let mut cells = Vec::with_capacity(order.len());
-        let mut k = 0.0;
+        let mut top = col_y + pad;
         for (i, s) in order.iter().enumerate() {
             let lo = if i == 0 { f32::MIN } else { (order[i - 1].v[0] + order[i - 1].v[2] + s.v[0]) / 2.0 };
             let hi = order.get(i + 1).map_or(f32::MAX, |n| (s.v[0] + s.v[2] + n.v[0]) / 2.0);
-            let top = col_y + pad + k * (cell_h + gap) + (cell_h - s.v[3]) / 2.0;
             let sr = [col_x + (col_w - s.v[2]) / 2.0, top, s.v[2], s.v[3]];
             if !s.hidden {
-                k += 1.0;
+                top += s.v[3] + gap;
             }
             cells.push(Cell { claim: [lo, hi], v: s.v, s: sr, hidden: s.hidden });
         }
@@ -94,9 +93,14 @@ impl Fold {
         [x.min(self.screen.0 - v[2]).max(0.0), y, v[2], v[3]]
     }
 
-    /// Virtual along-axis x -> screen y, through the cell centres (slope 1 past the ends).
+    /// The shown cells' two ends along the axis, (virtual x, screen y), in order.
+    fn ends(&self) -> Vec<(f32, f32)> {
+        self.cells.iter().filter(|c| !c.hidden).flat_map(|c| [(c.v[0], c.s[1]), (c.v[0] + c.v[2], c.s[1] + c.s[3])]).collect()
+    }
+
+    /// Virtual along-axis x -> screen y, through the cells' ends (slope 1 past the first and the last).
     fn along(&self, x: f32) -> f32 {
-        let pts: Vec<(f32, f32)> = self.cells.iter().filter(|c| !c.hidden).map(|c| (c.v[0] + c.v[2] / 2.0, c.s[1] + c.s[3] / 2.0)).collect();
+        let pts = self.ends();
         match pts.as_slice() {
             [] => self.col[1] + self.col[3] / 2.0 + (x - (self.vpill[0] + self.vpill[2] / 2.0)),
             [only] => only.1 + (x - only.0),
@@ -116,7 +120,7 @@ impl Fold {
 
     /// The inverse of `along`.
     fn along_inv(&self, y: f32) -> f32 {
-        let pts: Vec<(f32, f32)> = self.cells.iter().filter(|c| !c.hidden).map(|c| (c.s[1] + c.s[3] / 2.0, c.v[0] + c.v[2] / 2.0)).collect();
+        let pts: Vec<(f32, f32)> = self.ends().into_iter().map(|(x, y)| (y, x)).collect();
         match pts.as_slice() {
             [] => self.vpill[0] + self.vpill[2] / 2.0 + (y - (self.col[1] + self.col[3] / 2.0)),
             [only] => only.1 + (y - only.0),
@@ -140,9 +144,12 @@ impl Fold {
         (self.col[0] + (p.1 - self.vpill[1]) * k, self.along(p.0))
     }
 
-    /// The band of the virtual window the slots live in (the capsule's height and a margin for shadows / badges).
+    /// The band of the virtual window the slots live in (the capsule's height, the tiles taller than it and a margin
+    /// for shadows / badges).
     fn in_band(&self, y: f32) -> bool {
-        y >= self.vpill[1] - 12.0 && y < self.vpill[1] + self.vpill[3] + 12.0
+        let top = self.cells.iter().map(|c| c.v[1]).fold(self.vpill[1], f32::min);
+        let bottom = self.cells.iter().map(|c| c.v[1] + c.v[3]).fold(self.vpill[1] + self.vpill[3], f32::max);
+        y >= top - 12.0 && y < bottom + 12.0
     }
 
     /// The move for something at virtual `p`, `w` wide: Some(shift) to translate it whole, None to stretch it.
@@ -192,11 +199,9 @@ impl Fold {
         let [cx, _, cw, _] = self.col;
         if p.0 >= cx && p.0 < cx + cw {
             // The whole width of the column and half the gap on each side belong to a cell.
-            let near = self.cells.iter().filter(|c| !c.hidden).min_by(|a, b| {
-                let d = |c: &Cell| (p.1 - (c.s[1] + c.s[3] / 2.0)).abs();
-                d(a).total_cmp(&d(b))
-            });
-            if let Some(c) = near.filter(|c| (p.1 - (c.s[1] + c.s[3] / 2.0)).abs() <= c.s[3] / 2.0 + 4.0) {
+            let off = |c: &Cell| (c.s[1] - p.1).max(p.1 - c.s[1] - c.s[3]).max(0.0);
+            let near = self.cells.iter().filter(|c| !c.hidden).min_by(|a, b| off(a).total_cmp(&off(b)));
+            if let Some(c) = near.filter(|c| off(c) <= 4.0) {
                 let x = (p.0 - c.s[0] + c.v[0]).clamp(c.v[0], c.v[0] + c.v[2] - 0.01);
                 return (x, p.1 - c.s[1] + c.v[1]);
             }

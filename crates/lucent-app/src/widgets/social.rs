@@ -41,6 +41,10 @@ impl DockWidget for Gmail {
             ui.act(Act::OpenTarget("https://mail.google.com/mail/u/0/#inbox".into()));
         }
         let unread = num(d, "unread").unwrap_or(0.0);
+        if ui.side.is_some() {
+            ui.stacked_brand(r, "gmail", &format::count(cx.lang, unread), if unread > 0.0 { RED } else { cx.theme.text });
+            return;
+        }
         let x = provider::mark(ui, r, "gmail", 22.0);
         let cy = r[1] + r[3] / 2.0;
         let w = r[2] - x - 10.0;
@@ -93,6 +97,10 @@ impl DockWidget for Social {
         };
         if ui.card(r, true) {
             ui.act(Act::OpenTarget(self.url(text(d, "handle"))));
+        }
+        if ui.side.is_some() {
+            ui.stacked_brand(r, self.id, &format::count(cx.lang, num(d, "followers").unwrap_or(0.0)), cx.theme.text);
+            return;
         }
         let x = provider::mark(ui, r, self.id, 22.0);
         let cy = r[1] + r[3] / 2.0;

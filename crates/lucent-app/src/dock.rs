@@ -663,6 +663,20 @@ impl Dock {
         c
     }
 
+    /// Widget tile heights of a side bar (empty otherwise): what each one asks for, or the plain tile height for all
+    /// when the column would be longer than the screen.
+    fn side_heights(&self) -> Vec<f32> {
+        if !self.side() {
+            return Vec::new();
+        }
+        let gap = self.size.gap.max(4.0);
+        let shown = self.layout.items.iter().filter(|it| !matches!(it.node, Node::Separator | Node::Empty));
+        let len: f32 = shown.map(|it| gap + if let Node::Widget(k) = it.node { self.widgets.heights.get(k).copied().unwrap_or(0.0) } else { self.tile() }).sum();
+        let fits = len + 2.0 * (self.size.padding + 2.0) <= self.screen.1 - 16.0;
+        let th = widgets::tile_height(&self.size);
+        self.widgets.heights.iter().map(|&h| if fits { h } else { th }).collect()
+    }
+
     /// Left / right: the strip as painted now folded into a column; None on a top / bottom bar.
     fn make_fold(&self, tiles: &[(usize, [f32; 4])]) -> Option<Fold> {
         if !self.side() {
@@ -901,7 +915,7 @@ impl Dock {
         self.menu.as_ref().is_some_and(|m| m.contains(p))
             || self.preview.as_ref().is_some_and(|pv| pv.contains(p))
             || self.widgets.flyout_rect().is_some_and(|r| inside(r, p))
-            || in_capsule(self.pill(), self.radius(), p)
+            || self.on_bar(p)
             || self.bar_handle(p).is_some()
     }
 
@@ -1206,9 +1220,15 @@ impl Dock {
         Some(Command::MoveWidget(apps, anchor, after))
     }
 
+    /// Inside the capsule (strip coordinates); a side bar's tall tiles reach past the strip's height.
+    fn on_bar(&self, p: (f32, f32)) -> bool {
+        in_capsule(self.pill(), self.radius(), p)
+            || (self.side() && self.widgets.tiles.iter().zip(&self.widgets.widths).any(|(t, w)| *w > 0.0 && inside(*t, p)))
+    }
+
     /// What is under `p` inside the capsule; None = its background or outside it.
     fn key_at(&self, p: (f32, f32)) -> Option<Key> {
-        if !in_capsule(self.pill(), self.radius(), p) {
+        if !self.on_bar(p) {
             return None;
         }
         let views = [self.strip_window(0), self.strip_window(1)];
@@ -1606,7 +1626,7 @@ impl Dock {
         // Magnification over the app strip, then the droplet that follows the cursor.
         let pill = self.pill();
         let (cx, cy) = (self.cursor.0 - pill[0], self.cursor.1 - pill[1]);
-        let over = in_capsule(pill, self.radius(), self.cursor);
+        let over = self.on_bar(self.cursor);
         let slots: Vec<(usize, f32, f32)> = self.layout.slots();
         let strip: Vec<(f32, f32)> = slots.iter().map(|&(i, _, w)| (pill[2] / 2.0 + self.pos.get(&self.key(Node::App(i))).copied().unwrap_or(0.0) - w / 2.0, w)).collect();
         let bulge = if self.settings.glass_bulge { magnify::GLASS_BULGE } else { 0.0 };
@@ -1753,6 +1773,7 @@ impl Dock {
             (None, Some(pl)) if self.pull_blob().is_some() => Some(pl.k),
             _ => None,
         };
+        let heights = self.side_heights();
         let tiles: Vec<(usize, [f32; 4])> = self
             .layout
             .items
@@ -1768,7 +1789,12 @@ impl Dock {
                     y += b[1];
                     x = pill[0] + pill[2] / 2.0 + b[0] - w / 2.0;
                 }
-                (k, [x, y, w, th])
+                // A side bar's tall tile grows away from the popups, which keep their place next to the strip.
+                let h = heights.get(k).copied().unwrap_or(th);
+                if self.top() {
+                    y += th - h;
+                }
+                (k, [x, y, w, h])
             })
             .collect();
         if let Some(node) = self.layout.get(Node::Start) {
@@ -2482,7 +2508,7 @@ impl Dock {
             }
         }
         self.widgets.input.pointer_down(button, p);
-        if in_capsule(self.pill(), self.radius(), p) {
+        if self.on_bar(p) {
             let mut key = self.key_at(p).or_else(|| self.separator_at(p).then_some(Key::Separator));
             if button == Button::Left {
                 // Its top and bottom rims grab the bar too: icons and widgets fill the whole height otherwise.
@@ -3573,6 +3599,64 @@ mod tests {
                 assert!(d.preview_pin(None));
                 assert!(d.pin_marker().is_none());
             }
+        }
+    }
+
+    /// A side bar with `widgets` on it, on a screen `h` px high.
+    fn side_dock(position: &str, widgets: &[&str], h: f32) -> Dock {
+        let mut d = dock(Lang::It);
+        d.apply_settings(Settings { position: position.into(), ..d.settings.clone() }, Lang::It);
+        let item = |w: &str, span: &str| format!(r#"{{"instanceId":"{w}","widgetId":"{w}","span":"{span}"}}"#);
+        let json: Vec<String> = std::iter::once(item("apps", "auto")).chain(widgets.iter().map(|w| item(w, "2x1"))).collect();
+        d.set_layout(widgets::layout(Some(&format!("[{}]", json.join(","))), &[]));
+        d.widgets.data = widgets::column::tests::sample();
+        d.set_window(SIDE_ACROSS, h);
+        for _ in 0..3 {
+            d.frame(1.0, &mut widgets::column::tests::Segoe, 1.0);
+        }
+        d
+    }
+
+    #[test]
+    fn side_bar_tiles_stack_without_overlap_and_take_the_pointer_everywhere() {
+        let names = ["search", "media", "calendar", "quick-toggles", "day-timeline", "clock"];
+        for position in ["left", "right"] {
+            // Room for the tall tiles, then a screen too short for them.
+            for h in [1400.0, 620.0] {
+                let d = side_dock(position, &names, h);
+                let [cx, cy, cw, ch] = d.screen_pill();
+                assert!(cy >= 0.0 && cy + ch <= h, "{position} {h}: {cy} {ch}");
+                let tiles: Vec<[f32; 4]> = (0..names.len()).map(|k| d.to_window(d.widgets.tiles[k]).unwrap()).collect();
+                for (k, t) in tiles.iter().enumerate() {
+                    assert!(t[0] >= cx && t[0] + t[2] <= cx + cw && t[1] >= cy && t[1] + t[3] <= cy + ch, "{position} {h} {k}: {t:?}");
+                    for y in [t[1] + 1.0, t[1] + t[3] / 2.0, t[1] + t[3] - 1.0] {
+                        let p = (t[0] + t[2] / 2.0, y);
+                        assert!(d.interactive_at(p), "{position} {h} {k}");
+                        assert_eq!(d.key_at(d.unfold(p)), Some(Key::Widget(k)), "{position} {h}");
+                    }
+                }
+                assert!(tiles.windows(2).all(|w| w[0][1] + w[0][3] < w[1][1]), "{position} {h}: {tiles:?}");
+                assert_eq!(tiles[1][3] > 60.0, h > 1000.0, "the media tile is tall when there is room");
+            }
+        }
+    }
+
+    #[test]
+    fn a_side_bar_flyout_opens_beside_its_tall_tile() {
+        for position in ["left", "right"] {
+            let mut d = side_dock(position, &["media", "day-timeline", "calendar", "clock"], 1400.0);
+            let t = d.to_window(d.widgets.tiles[2]).unwrap();
+            // Low in the tile, past the strip's own height.
+            let p = (t[0] + t[2] / 2.0, t[1] + t[3] - 3.0);
+            click(&mut d, Button::Left, p);
+            for _ in 0..4 {
+                d.frame(1.0, &mut widgets::column::tests::Segoe, 1.0);
+            }
+            assert_eq!(d.widgets.open_index(), Some(2), "{position}");
+            let f = d.to_window(d.widgets.flyout_rect().unwrap()).unwrap();
+            let col = d.screen_pill();
+            assert!(if position == "left" { f[0] >= col[0] + col[2] } else { f[0] + f[2] <= col[0] }, "{position} {f:?} {col:?}");
+            assert!((f[1] + f[3] / 2.0 - (t[1] + t[3] / 2.0)).abs() < 2.0 || f[1] <= 8.5 || f[1] + f[3] >= 1400.0 - 8.5, "{position}: {f:?} next to {t:?}");
         }
     }
 

@@ -266,7 +266,8 @@ mod tests {
             for (data, side, pc) in [&data, &full].into_iter().flat_map(|d| [(d, false, false), (d, false, true), (d, true, false), (d, true, true)]) {
                 let cx = parts.cx(data, "i");
                 let mut w: Box<dyn DockWidget> = if pc { crate::widgets::system::battery_tile() } else { Box::new(Devices) };
-                for span in [Span::One, Span::Two, Span::Three] {
+                // The PC's tile is offered up to 2x1 (picker.rs).
+                for &span in if pc { &[Span::One, Span::Two][..] } else { &[Span::One, Span::Two, Span::Three][..] } {
                     let mut m = column::tests::Segoe;
                     let r = if side { [50.0, 50.0, column::width(&size), w.side_height(&cx, span, column::cell(&size))] } else { [50.0, 50.0, w.width(&cx, &mut m, span, &size), crate::widgets::tile_height(&size)] };
                     let mut p = crate::ui::paint::Painter::new(1.0, (900.0, 600.0));

@@ -178,3 +178,13 @@ Decided 2026-12-18 for upstream 3.0.21 (a full merge gives ~200 conflicts in 38 
   (the `tray_icons.rs` part of c311f99, which fe9109e builds on).
 - Not taken: the accent switches (ours stay flat) and Win+digit (the fork has its own) of fe9109e; the locked notch and
   its padlock (3274d80, 6007da4), which sit on the notch with several pages.
+
+Decided 2026-12-19 for upstream 3.0.22 (up to b3cb750):
+- Taken with `cherry-pick -x`, bugs the fork had too: only the Genie style holds the dock's redraws (b6b36d1, 38ae816,
+  keeping our `backdrop_pending` rule); a pinned shortcut with no readable program takes its app's windows (449aacf); the
+  still of « Visible in captures » is taken again once the Windows taskbar is gone (ff7a47c); volume, battery and date fit
+  a side bar's tile (5f147f0); a hidden icon that answers no click opens its own app (710e1ef, without upstream's rule for
+  services, which the fork does not have).
+- Left for the user to decide: the bar shown twice for a frame when a menu makes its window taller (d7ca104, our `draw`
+  and `layout` differ); open panels following « Visible in captures » and that option no longer ending after 5 min (60cd011).
+- Not taken: the locked notch's buttons (7ebf75d), as the locked notch itself.

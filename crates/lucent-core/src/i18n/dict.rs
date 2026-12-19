@@ -162,7 +162,7 @@ pub const NATIVE: &[(&str, &str, &str)] = &[
     ("widget.desk-widgets.desc", "Large weather, calendar, clock and photo cards on your desktop, under every app", "De grandes cartes météo, calendrier, horloge et photo sur le bureau, sous toutes les apps"),
     ("desk.title", "Desktop widgets", "Widgets du bureau"),
     ("desk.hint", "On your desktop, under every app", "Sur le bureau, sous toutes les apps"),
-    ("widget.links.desc", "The Lucent Discord server and GitHub page, one click away", "Le serveur Discord et la page GitHub de Lucent, à un clic"),
+    ("widget.links.desc", "The Lucent GitHub page, one click away", "La page GitHub de Lucent, à un clic"),
     ("settings.dateFormat", "Date", "Date"),
     ("settings.dateFormatHint", "The order of day, month and year on the clock. Automatic follows the language.", "L'ordre du jour, du mois et de l'année sur l'horloge. Automatique suit la langue."),
     ("settings.lockBarSize", "Lock the bar size", "Verrouiller la taille de la barre"),

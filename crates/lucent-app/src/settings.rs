@@ -51,12 +51,8 @@ const FLASH: Duration = Duration::from_millis(1400);
 /// City / mosque search starts this long after the last key.
 const DEBOUNCE: Duration = Duration::from_millis(300);
 
-pub const SUPPORT_URL: &str = "https://ko-fi.com/ayoubyone";
 pub const ISSUES_URL: &str = "https://github.com/AlbyToniolo-byte/lucent-obsidian/issues/new";
-pub const DISCORD_URL: &str = "https://discord.gg/y2U57CQ5CC";
-pub const GITHUB_URL: &str = "https://github.com/Ayoub-Yone/Lucent-Obsidian";
-/// Discord's own app icon (its installer's app.ico), an icon key like the tab icons.
-pub const DISCORD_ICON: &str = "settings:discord";
+pub const GITHUB_URL: &str = "https://github.com/AlbyToniolo-byte/Lucent-Obsidian";
 const CREDITS_URL: &str = "https://github.com/AlbyToniolo-byte/lucent-obsidian/blob/main/CREDITS.md";
 const THANKS_URL: &str = "https://github.com/AlbyToniolo-byte/lucent-obsidian#thanks";
 /// GitHub users who reported bugs (the README's « Thanks » list).
@@ -110,11 +106,6 @@ fn nav_icon(tab: Tab) -> &'static str {
     }
 }
 
-/// The PNG behind a `settings:<name>` icon key (decoded on the icon thread): only Discord's app icon now.
-pub fn nav_png(key: &str) -> Option<&'static [u8]> {
-    (key == DISCORD_ICON).then_some(include_bytes!("../assets/settings/discord.png").as_slice())
-}
-
 impl Tab {
     /// A tab by its SettingsModal id (`--open-settings appearance`).
     pub fn parse(id: &str) -> Option<Tab> {
@@ -166,8 +157,6 @@ enum Label {
     Raw(&'static str),
     /// « Clock {n} ».
     Clock(usize),
-    /// The Discord row (its own table, `discord_label`).
-    Discord,
     /// The control takes the whole row.
     None,
 }
@@ -179,31 +168,8 @@ impl Label {
             Label::Native(t) => native(lang, t).to_string(),
             Label::Raw(s) => s.to_string(),
             Label::Clock(n) => ui_fill(lang, "settings.clockN", &[("n", &(n + 1).to_string())]),
-            Label::Discord => discord_label(lang).to_string(),
             Label::None => String::new(),
         }
-    }
-}
-
-/// « Discord · every wallpaper from the video » in each language.
-fn discord_label(lang: Lang) -> &'static str {
-    match lang {
-        Lang::Fr => "Discord · tous les fonds d'écran de la vidéo",
-        Lang::En => "Discord · every wallpaper from the video",
-        Lang::Es => "Discord · todos los fondos de pantalla del vídeo",
-        Lang::De => "Discord · alle Hintergrundbilder aus dem Video",
-        Lang::Tr => "Discord · videodaki tüm duvar kâğıtları",
-        Lang::Ar => "ديسكورد · كل خلفيات الشاشة من الفيديو",
-        Lang::Ja => "Discord · 動画に登場したすべての壁紙",
-        Lang::Pt => "Discord · todos os papéis de parede do vídeo",
-        Lang::It => "Discord · tutti gli sfondi del video",
-        Lang::Ru => "Discord · все обои из видео",
-        Lang::Uk => "Discord · усі шпалери з відео",
-        Lang::Ko => "Discord · 영상 속 모든 배경화면",
-        Lang::Zh => "Discord · 视频中的所有壁纸",
-        Lang::Nl => "Discord · alle achtergronden uit de video",
-        Lang::Fa => "دیسکورد · همهٔ تصاویر پس‌زمینهٔ ویدیو",
-        Lang::Pl => "Discord · wszystkie tapety z filmu",
     }
 }
 
@@ -1471,10 +1437,7 @@ fn build() -> Table {
     b.row(Label::None, None, Ctl::Custom(Custom::Diagnostics));
     b.sec(Raw("Lucent Obsidian"), None);
     b.row(K("report.title"), Some("report.rowHint"), Ctl::Actions(&[(K("report.open"), Cmd::Url(ISSUES_URL))]));
-    b.row(K("settings.supportLabel"), Some("settings.supportHint"), Ctl::Actions(&[(Raw("Ko-fi"), Cmd::Url(SUPPORT_URL))]));
-    // The server holds every wallpaper seen in the Lucent video.
-    b.row(Label::Discord, None, Ctl::Actions(&[(Raw("discord.gg/y2U57CQ5CC"), Cmd::Url(DISCORD_URL))]));
-    b.row(Raw("GitHub"), None, Ctl::Actions(&[(Raw("github.com/Ayoub-Yone/Lucent-Obsidian"), Cmd::Url(GITHUB_URL))]));
+    b.row(Raw("GitHub"), None, Ctl::Actions(&[(Raw("github.com/AlbyToniolo-byte/Lucent-Obsidian"), Cmd::Url(GITHUB_URL))]));
     b.row(K("settings.thanks"), None, Ctl::Info(|_| BUG_REPORTERS.join(" · "), Some((K("report.open"), Cmd::Url(THANKS_URL)))));
     b.row(Native(Text::Credits), None, Ctl::Info(|_| "Orchard Core · BSD 3-Clause".into(), Some((K("report.open"), Cmd::Url(CREDITS_URL)))));
     b.t

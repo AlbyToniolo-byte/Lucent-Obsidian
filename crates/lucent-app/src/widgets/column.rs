@@ -34,6 +34,11 @@ pub fn cell(size: &Size) -> f32 {
     (icon(size) + 2.0 + line(size) + 4.0).max(tile_height(size)).round()
 }
 
+/// Height of one « charge ring over reading » cell.
+pub fn ring_cell(size: &Size) -> f32 {
+    (super::ring_size(size) + 3.0 + font(size) * 0.95 + 10.0).round()
+}
+
 /// Height of a two-column grid of `n` buttons.
 pub fn grid_height(n: usize) -> f32 {
     n.div_ceil(2) as f32 * 30.0 + 6.0
@@ -67,9 +72,20 @@ impl Ui<'_> {
 
     /// The reading of a stacked tile under the place of its icon, which the caller draws: its centre and size.
     pub fn stacked(&mut self, r: [f32; 4], value: &str, color: Rgba) -> (f32, f32, f32) {
+        self.stacked_under(r, icon(self.cx.size), value, color)
+    }
+
+    /// The same under a charge ring, smaller when the column is squeezed.
+    pub fn stacked_ring(&mut self, r: [f32; 4], value: &str, color: Rgba) -> (f32, f32, f32) {
+        let size = self.cx.size;
+        let room = r[3] - font(size) * 0.95 - 3.0 - 4.0;
+        self.stacked_under(r, super::ring_size(size).min(room), value, color)
+    }
+
+    fn stacked_under(&mut self, r: [f32; 4], s: f32, value: &str, color: Rgba) -> (f32, f32, f32) {
         let size = self.cx.size;
         // Centred by what is seen: the digits, not their line box.
-        let (s, digits) = (icon(size), font(size) * 0.95);
+        let digits = font(size) * 0.95;
         let top = r[1] + (r[3] - s - 3.0 - digits) / 2.0;
         self.fit(value, font(size), 600, r, top + s + 3.0 + digits / 2.0, color);
         (r[0] + r[2] / 2.0, top + s / 2.0, s)

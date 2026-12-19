@@ -66,9 +66,11 @@ pub fn lucide_key(name: &str) -> String {
 /// webview's lucide-react default) so it stays crisp at 13 px as at 200 %. The colour comes from the quad (`mask`).
 pub fn lucide_mips(name: &str) -> Option<Vec<Vec<u8>>> {
     use resvg::{tiny_skia, usvg};
+    // « zap-fill »: the same icon, solid (a line icon's hollow closes up at a few px).
+    let (name, fill) = name.strip_suffix("-fill").map_or((name, "none"), |n| (n, "white"));
     let body = super::lucide::ICONS.iter().find(|(n, _)| *n == name)?.1;
     let doc = format!(
-        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{body}</svg>"#
+        r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="{fill}" stroke="white" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">{body}</svg>"#
     );
     let tree = usvg::Tree::from_str(&doc, &usvg::Options::default()).ok()?;
     (0..lucent_render::ICON_MIPS)

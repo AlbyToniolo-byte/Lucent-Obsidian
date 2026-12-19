@@ -69,7 +69,8 @@ impl Kind {
             Kind::Cpu | Kind::Storage => cx.theme.accent,
             Kind::Ram => PURPLE,
             Kind::Temp => AMBER,
-            Kind::Gpu | Kind::Network | Kind::Battery => GREEN,
+            Kind::Gpu | Kind::Network => GREEN,
+            Kind::Battery => cx.data.sample().map_or(GREEN, |s| super::devices::battery_color(num(s, "batteryPercent").unwrap_or(100.0), flag(s, "charging"))),
         }
     }
 
@@ -118,7 +119,8 @@ impl Kind {
                 Some("ethernet") => glyph::ETHERNET,
                 _ => glyph::WIFI,
             },
-            Kind::Battery => battery_glyph(s),
+            // Drawn as a ring (`battery_ring`).
+            Kind::Battery => glyph::BATTERY,
         }
     }
 }
@@ -155,14 +157,13 @@ pub fn metric_png(key: &str) -> Option<&'static [u8]> {
     METRIC_ICONS.iter().find(|(k, _)| *k == key).map(|(_, png)| *png)
 }
 
-fn battery_glyph(s: Option<&Value>) -> char {
-    let Some(s) = s else { return glyph::BATTERY };
-    if flag(s, "charging") {
-        return glyph::CHARGING;
-    }
-    let p = num(s, "batteryPercent").unwrap_or(100.0);
-    // Segoe Fluent Battery0..9 are E850..E859; a full battery is Battery10 (E83F).
-    if p >= 95.0 { '\u{E83F}' } else { char::from_u32(glyph::BATTERY as u32 + (p / 10.0) as u32).unwrap_or(glyph::BATTERY) }
+/// The PC's charge ring with the laptop in it.
+fn battery_ring(ui: &mut Ui, x: f32, cy: f32, d: f32) {
+    let last = ui.cx.data.sample();
+    let color = Kind::Battery.color(ui.cx);
+    let level = last.and_then(|s| num(s, "batteryPercent")).map(|p| p as f32 / 100.0);
+    ui.ring(x, cy, d, level, last.is_some_and(|s| flag(s, "charging")), color);
+    super::devices::ring_icon(ui, "computer", x, cy, d);
 }
 
 /// Icon + value capsule width (`WidgetCard fit="value"`: 4 px 8 px padding, 16 px icon, 8 px gap).
@@ -361,10 +362,17 @@ struct Metric {
 impl DockWidget for Metric {
     /// The network's two rates take a line each.
     fn side_height(&mut self, cx: &Cx, _span: Span, cell: f32) -> f32 {
-        if self.kind == Kind::Network { cell + super::column::line(cx.size) } else { cell }
+        match self.kind {
+            Kind::Network => cell + super::column::line(cx.size),
+            Kind::Battery => super::column::ring_cell(cx.size),
+            _ => cell,
+        }
     }
 
     fn width(&mut self, cx: &Cx, m: &mut dyn Measure, span: Span, size: &Size) -> f32 {
+        if span == Span::One && self.kind == Kind::Battery {
+            return super::devices::slot_width(m, &self.kind.widest(cx), size);
+        }
         if span == Span::One && self.kind != Kind::Storage { fit_width(m, &self.kind.widest(cx), size) } else { span_width(size, span) }
     }
 
@@ -394,6 +402,11 @@ impl DockWidget for Metric {
                 return;
             }
             let value = last.map_or_else(|| "–".to_string(), |s| self.kind.format(cx, s));
+            if self.kind == Kind::Battery {
+                let (x, y, d) = ui.stacked_ring(r, &value, text_c);
+                battery_ring(ui, x, y, d);
+                return;
+            }
             let (x, y, _) = ui.stacked(r, &value, text_c);
             self.kind.icon(ui, last, x, y, icon_c);
             return;
@@ -411,6 +424,12 @@ impl DockWidget for Metric {
             return;
         }
         let value = last.map_or_else(|| "–".to_string(), |s| self.kind.format(cx, s));
+        // The battery's ring takes the place of the icon, and more room than it.
+        let d = super::ring_size(cx.size);
+        if span == Span::One && self.kind == Kind::Battery {
+            super::devices::slot(ui, r, &value, text_c, battery_ring);
+            return;
+        }
         if span == Span::One {
             self.kind.icon(ui, last, ui.at(r, 8.0, 16.0) + 8.0, cy, icon_c);
             if self.kind == Kind::Network {
@@ -430,9 +449,15 @@ impl DockWidget for Metric {
         }
         let pad = 10.0;
         let spark_w = if span == Span::Three { 170.0 } else { 72.0 };
-        self.kind.icon(ui, last, ui.at(r, pad, 16.0) + 8.0, cy, icon_c);
-        let tw = r[2] - pad * 2.0 - 24.0 - spark_w - 8.0;
-        let tx = ui.at(r, pad + 24.0, tw);
+        let lead = if self.kind == Kind::Battery {
+            battery_ring(ui, ui.at(r, super::devices::PAD, d) + d / 2.0, cy, d);
+            super::devices::PAD + d + 8.0
+        } else {
+            self.kind.icon(ui, last, ui.at(r, pad, 16.0) + 8.0, cy, icon_c);
+            pad + 24.0
+        };
+        let tw = r[2] - pad - lead - spark_w - 8.0;
+        let tx = ui.at(r, lead, tw);
         if self.kind == Kind::Network {
             let s = last.cloned().unwrap_or_default();
             let down = format!("↓ {}", format::bps(cx.lang, num(&s, "netDownBps").unwrap_or(0.0)));
@@ -471,16 +496,23 @@ impl DockWidget for Metric {
     }
 }
 
+#[cfg(test)]
+pub(crate) fn battery_tile() -> Box<dyn DockWidget> {
+    Box::new(Metric { kind: Kind::Battery, clear: ClearRam::default() })
+}
+
 /// Battery flyout: charge, then Windows' battery saver switch and a link to its settings.
 fn battery_flyout(ui: &mut Ui, r: [f32; 4]) -> f32 {
     let cx = ui.cx;
     let (text_c, muted) = (cx.theme.text, cx.theme.muted);
     let last = cx.data.sample();
     let value = last.map_or_else(|| "–".to_string(), |s| Kind::Battery.format(cx, s));
-    let mut y = r[1] + 14.0;
-    ui.glyph(Kind::Battery.glyph(last), 18.0, ui.at(r, 0.0, 18.0) + 9.0, y, GREEN);
-    ui.label_ltr(&value, 20.0, 700, ui.at(r, 28.0, r[2] - 28.0), r[2] - 28.0, y, Align::Start, text_c);
-    y += 30.0;
+    let d = super::devices::BIG_RING;
+    let mut y = r[1] + 4.0;
+    battery_ring(ui, r[0] + r[2] / 2.0, y + d / 2.0, d);
+    y += d + 16.0;
+    ui.label_ltr(&value, 18.0, 600, r[0], r[2], y, Align::Center, text_c);
+    y += 32.0;
     let on = lucent_core::win32::power::battery_saver();
     ui.label(lucent_core::i18n::ui(cx.lang, "battery.saver"), cx.size.font, 600, ui.at(r, 0.0, r[2] - 44.0), r[2] - 44.0, y, Align::Start, text_c);
     if ui.toggle(ui.at(r, r[2] - 34.0, 34.0), y, on) {

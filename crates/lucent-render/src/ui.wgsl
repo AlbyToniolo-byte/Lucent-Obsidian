@@ -26,8 +26,8 @@ struct QuadIn {
     @location(6) edge0: vec4f, // border colour at each stop
     @location(7) edge1: vec4f,
     @location(8) edge2: vec4f,
-    @location(9) tex: vec4f,   // kind (0 none, 1 icon layer, 2 media, 3 picture layer), layer, inset px, 1 mask / 2 frost
-    @location(10) uv: vec4f,   // texture u0 v0 u1 v1 across the (inset) rect
+    @location(9) tex: vec4f,   // kind (0 none, 1 icon layer, 2 media, 3 picture layer), layer, inset px, 1 mask / 2 frost / 3 arc
+    @location(10) uv: vec4f,   // texture u0 v0 u1 v1 across the (inset) rect; arc: from, to (turns), stroke / diameter
     @location(11) clip: vec4f, // left, top, right, bottom (px in the target)
 }
 
@@ -85,6 +85,19 @@ fn sd_round_box(p: vec2f, b: vec2f, r: f32) -> f32 {
     return select(length(max(q, vec2f(0.0))), corner, k > 1e-3) + min(max(q.x, q.y), 0.0) - k;
 }
 
+// Distance to a round-capped arc in a square of side `d` (`p` from its centre): clockwise from the top, `a.x`..`a.y` in
+// turns, its stroke `a.z` of the diameter. Held 0.75 px off the square so the edge keeps its antialiasing.
+fn sd_arc(p: vec2f, d: f32, a: vec4f) -> f32 {
+    let w = a.z * d;
+    let r = (d - w) * 0.5 - 0.75;
+    let at = fract(atan2(p.x, -p.y) / 6.2831853);
+    let c0 = r * vec2f(sin(a.x * 6.2831853), -cos(a.x * 6.2831853));
+    let c1 = r * vec2f(sin(a.y * 6.2831853), -cos(a.y * 6.2831853));
+    let caps = min(length(p - c0), length(p - c1));
+    let on = a.y - a.x >= 1.0 || (at >= a.x && at <= a.y);
+    return select(caps, abs(length(p) - r), on) - w * 0.5;
+}
+
 // Colour at `t` of a gradient with stops at s.y, s.z, s.w (clamped outside them).
 fn ramp(t: f32, s: vec4f, c0: vec4f, c1: vec4f, c2: vec4f) -> vec4f {
     let a = clamp((t - s.y) / max(s.z - s.y, 1e-5), 0.0, 1.0);
@@ -123,7 +136,10 @@ fn fs_ui(v: VsOut) -> @location(0) vec4f {
     let behind = textureSampleLevel(t_frost, s_ui, (v.pos.xy + g.frost.xy) / g.frost.zw, 0.0).rgb;
     let grey = dot(behind, vec3f(0.2126, 0.7152, 0.0722));
     let vivid = vec4f(clamp(mix(vec3f(grey), behind, 1.8), vec3f(0.0), vec3f(1.0)), 1.0);
-    if v.tex.w > 1.5 {
+    if v.tex.w > 2.5 {
+        // Local px are device px, so no derivative is needed (and none would be allowed in this branch).
+        col = col * clamp(0.5 - sd_arc(v.local - half, size.x, v.uv) / 1.5, 0.0, 1.0);
+    } else if v.tex.w > 1.5 {
         col = select(vec4f(fill.rgb, 1.0), col + vivid * (1.0 - col.a), g.frost_on > 0.5);
     } else if v.tex.w > 0.5 {
         // Mask: the icon's coverage in the fill colour, nothing under it.

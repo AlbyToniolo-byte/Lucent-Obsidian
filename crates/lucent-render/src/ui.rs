@@ -29,7 +29,7 @@ pub struct Quad {
     pub stops: [f32; 4],
     pub fill: [Rgba; 3],
     pub edge: [Rgba; 3],
-    /// Texture kind (0 none, 1 icon layer, 2 media, 3 picture layer), layer, inset px, 1 = mask / 2 = frosted.
+    /// Texture kind (0 none, 1 icon layer, 2 media, 3 picture layer), layer, inset px, 1 = mask / 2 = frosted / 3 = arc (`uv` = from, to, stroke).
     pub tex: [f32; 4],
     pub uv: [f32; 4],
     /// Clip rect `[left, top, right, bottom]` px in the target (scrolling lists).
@@ -106,6 +106,13 @@ impl Quad {
     /// live desktop, the fill made opaque.
     pub fn frost(mut self) -> Quad {
         self.tex = [0.0, 0.0, 0.0, 2.0];
+        self
+    }
+    /// A round-capped arc in the (square) rect, clockwise from the top: `from`..`to` in turns, `stroke` = its width
+    /// as a share of the diameter. 0..1 is the whole ring.
+    pub fn arc(mut self, from: f32, to: f32, stroke: f32) -> Quad {
+        self.tex = [0.0, 0.0, 0.0, 3.0];
+        self.uv = [from, to, stroke, 0.0];
         self
     }
     /// Blur a picture quad: sample lod mip levels down.

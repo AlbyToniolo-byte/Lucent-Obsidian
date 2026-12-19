@@ -62,7 +62,6 @@ pub mod glyph {
     pub const DOWN: char = '\u{E70D}';
     pub const SEARCH: char = '\u{E721}';
     pub const BATTERY: char = '\u{E850}';
-    pub const CHARGING: char = '\u{EA93}';
     pub const DOC: char = '\u{E8A5}';
     pub const FOLDER: char = '\u{E8B7}';
     pub const DRIVE: char = '\u{EDA2}';
@@ -766,6 +765,23 @@ impl<'a> Ui<'a> {
             let w = (r[2] * f).max(r[3]);
             let x = if self.rtl() { r[0] + r[2] - w } else { r[0] };
             self.quad(Quad::new(x, r[1], w, r[3], color).radius(r[3] / 2.0));
+        }
+    }
+
+    /// A charge ring of diameter `d` centred on (`x`, `cy`): `frac` of it in `color` over the track, clockwise from
+    /// the top in every language (None = the empty track). Charging opens it at the top for a small bolt.
+    pub fn ring(&mut self, x: f32, cy: f32, d: f32, frac: Option<f32>, charging: bool, color: Rgba) {
+        const STROKE: f32 = 0.1;
+        let track = self.t().track;
+        let gap = if charging { 0.08 } else { 0.0 };
+        let q = |c: Rgba, to: f32| Quad::new(x - d / 2.0, cy - d / 2.0, d, d, c).arc(gap, to, STROKE);
+        self.quad(q(track, 1.0 - gap));
+        if let Some(f) = frac.map(|f| f.clamp(0.0, 1.0)).filter(|f| *f > 0.0) {
+            self.quad(q(color, gap + (1.0 - 2.0 * gap) * f));
+        }
+        if charging {
+            let (s, top) = (d * 0.3, cy - d / 2.0 + d * STROKE / 2.0);
+            self.loaded_mask(&crate::ui::icons::lucide_key("zap-fill"), [x - s / 2.0, top - s / 2.0, s, s], color);
         }
     }
 

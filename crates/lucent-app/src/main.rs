@@ -383,8 +383,6 @@ fn start_icon_thread(proxy: EventLoopProxy<UserEvent>) -> Sender<String> {
                 std::fs::read(path).ok().and_then(|b| ui::icons::icon_mips(&b))
             } else if let Some(name) = key.strip_prefix("media:") {
                 ui::icons::picture_bytes(name).and_then(|b| ui::icons::icon_mips(&b))
-            } else if key.starts_with("settings:") {
-                settings::nav_png(&key).and_then(ui::icons::icon_mips)
             } else if key.starts_with("metric:") {
                 widgets::system::metric_png(&key).and_then(ui::icons::icon_mips)
             } else if key.starts_with("devices:") {

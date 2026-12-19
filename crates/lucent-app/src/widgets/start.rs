@@ -1152,16 +1152,8 @@ impl StartMenu {
             ui.act(Act::LucentSettings);
             ui.close_flyout = true;
         }
-        // Discord: the Lucent server (every wallpaper from the video).
-        let d = [ui.at(r, r[2] - 3.0 * QUICK - 8.0, QUICK), cy - QUICK / 2.0, QUICK, QUICK];
-        if ui.icon_button(d, ' ', 1.0, cx.theme.text, None) {
-            ui.act(Act::Open(crate::settings::DISCORD_URL.into()));
-            ui.close_flyout = true;
-        }
-        let k = 18.0;
-        ui.app_icon(crate::settings::DISCORD_ICON, [d[0] + (d[2] - k) / 2.0, d[1] + (d[3] - k) / 2.0, k, k]);
         // Windows' own tools (Win+X), in the dock's glass menu like the power choices.
-        let x = [ui.at(r, r[2] - 4.0 * QUICK - 12.0, QUICK), cy - QUICK / 2.0, QUICK, QUICK];
+        let x = [ui.at(r, r[2] - 3.0 * QUICK - 8.0, QUICK), cy - QUICK / 2.0, QUICK, QUICK];
         if ui.icon_button(x, '\u{E90F}', 15.0, cx.theme.text, None) {
             ui.act(Act::WinXMenu);
         }

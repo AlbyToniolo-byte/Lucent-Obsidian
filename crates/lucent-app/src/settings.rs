@@ -52,10 +52,7 @@ const FLASH: Duration = Duration::from_millis(1400);
 const DEBOUNCE: Duration = Duration::from_millis(300);
 
 pub const ISSUES_URL: &str = "https://github.com/AlbyToniolo-byte/lucent-obsidian/issues/new";
-pub const DISCORD_URL: &str = "https://discord.gg/y2U57CQ5CC";
 pub const GITHUB_URL: &str = "https://github.com/AlbyToniolo-byte/Lucent-Obsidian";
-/// Discord's own app icon (its installer's app.ico), an icon key like the tab icons.
-pub const DISCORD_ICON: &str = "settings:discord";
 const CREDITS_URL: &str = "https://github.com/AlbyToniolo-byte/lucent-obsidian/blob/main/CREDITS.md";
 const THANKS_URL: &str = "https://github.com/AlbyToniolo-byte/lucent-obsidian#thanks";
 /// GitHub users who reported bugs (the README's « Thanks » list).
@@ -107,11 +104,6 @@ fn nav_icon(tab: Tab) -> &'static str {
         Tab::Advanced => "sliders-horizontal",
         Tab::About => "info",
     }
-}
-
-/// The PNG behind a `settings:<name>` icon key (decoded on the icon thread): only Discord's app icon now.
-pub fn nav_png(key: &str) -> Option<&'static [u8]> {
-    (key == DISCORD_ICON).then_some(include_bytes!("../assets/settings/discord.png").as_slice())
 }
 
 impl Tab {

@@ -9,7 +9,7 @@ Ogni sezione `## <versione>` è mostrata nell'app (Impostazioni › Info) al pri
 - Un’app fissata di cui non si riesce a leggere il programma non compare più con una seconda icona quando è aperta.
 - «Visibile nelle catture»: la barra di Windows non resta più impressa nel vetro.
 - Il dock continua ad aggiornarsi durante le animazioni delle finestre diverse dal Genio.
-- Impostazioni › Info: il collegamento GitHub apre il repository di questa versione. Tolti Ko-fi e il server Discord del progetto originale.
+- Impostazioni › Info: il collegamento GitHub apre il repository di questa versione. Tolti Ko-fi e il server Discord del progetto originale, anche dal menu Lucent e dal widget «Link di Lucent».
 
 ## 3.0.29
 - Nel widget Volume compatto le percentuali a una o due cifre sono più grandi, senza spostare gli altri widget.

@@ -140,34 +140,24 @@ mod tests {
     }
 }
 
-/// « Lucent links »: the Discord server and the GitHub page (releases, issues) one click away on the bar.
+/// « Lucent links »: the GitHub page (releases, issues) one click away on the bar.
 struct Links;
 
 impl DockWidget for Links {
     fn tile(&mut self, ui: &mut Ui, r: [f32; 4], span: Span) {
         let cx = ui.cx;
-        let rows: [(&str, &str); 2] = [("Discord", crate::settings::DISCORD_URL), ("GitHub", crate::settings::GITHUB_URL)];
-        let half = r[2] / 2.0;
-        let s = 18.0;
-        for (i, (name, url)) in rows.into_iter().enumerate() {
-            let b = [ui.at(r, i as f32 * half, half), r[1], half, r[3]];
-            if ui.hovered(b) {
-                ui.quad(lucent_render::Quad::new(b[0] + 2.0, b[1] + 2.0, b[2] - 4.0, b[3] - 4.0, cx.theme.card_hover).radius(cx.card_radius - 2.0));
-            }
-            if ui.clicked(b) {
-                ui.act(Act::Open(url.into()));
-            }
-            let cy = b[1] + b[3] / 2.0;
-            let ix = if span == Span::One { b[0] + (b[2] - s) / 2.0 } else { ui.at(b, 8.0, s) };
-            if i == 0 {
-                ui.app_icon(crate::settings::DISCORD_ICON, [ix, cy - s / 2.0, s, s]);
-            } else {
-                super::brand::brand(ui, "github", ix, cy - s / 2.0, s);
-            }
-            if span != Span::One {
-                let w = b[2] - 8.0 - s - 6.0 - 4.0;
-                ui.label(name, cx.size.small, 600, ui.at(b, 8.0 + s + 6.0, w), w, cy, Align::Start, cx.theme.text);
-            }
+        if ui.card(r, true) {
+            ui.act(Act::Open(crate::settings::GITHUB_URL.into()));
         }
+        let s = 18.0;
+        let cy = r[1] + r[3] / 2.0;
+        if span == Span::One {
+            super::brand::brand(ui, "github", r[0] + (r[2] - s) / 2.0, cy - s / 2.0, s);
+            return;
+        }
+        super::brand::brand(ui, "github", ui.at(r, 10.0, s), cy - s / 2.0, s);
+        let x = 10.0 + s + 8.0;
+        let w = r[2] - x - 10.0;
+        ui.label("GitHub", cx.size.font, 600, ui.at(r, x, w), w, cy, Align::Start, cx.theme.text);
     }
 }

@@ -1010,8 +1010,6 @@ fn build() -> Table {
 
     // ------------------------------------------------ General
     b.sec(K("settings.dock"), None);
-    // shortcut: left / right columns are not drawn by the native dock yet (a horizontal capsule only); they stay out
-    // of the choice until the vertical layout lands.
     b.row(K("settings.position"), Some("settings.dragHint"), seg(&["bottom", "top", "left", "right"], |s| s.position.clone(), |s, v| s.position = v.into(), |l, v| dk(l, &format!("menu.{v}"), v)));
     b.row(
         K("settings.visibility"),

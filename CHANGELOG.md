@@ -2,6 +2,10 @@
 
 Ogni sezione `## <versione>` è mostrata nell'app (Impostazioni › Info) al primo avvio dopo l'aggiornamento a quella versione. Una voce per riga, con il trattino.
 
+## 3.0.30
+- Con la barra a sinistra o a destra i widget sono disegnati per il verticale: icona sopra e valore sotto, tutti della stessa larghezza, senza testi tagliati.
+- Calendario, orologi, giornata, musica, GitHub e altri widget usano più altezza quando c’è spazio. Se la colonna non entra nello schermo si compattano.
+
 ## 3.0.29
 - Nel widget Volume compatto le percentuali a una o due cifre sono più grandi, senza spostare gli altri widget.
 

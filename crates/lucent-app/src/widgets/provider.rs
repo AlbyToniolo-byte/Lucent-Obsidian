@@ -46,6 +46,20 @@ pub fn state_tile(ui: &mut Ui, r: [f32; 4], span: Span, id: &str, mark: Mark, na
     }
     let cy = r[1] + r[3] / 2.0;
     let (text_c, muted) = (cx.theme.text, cx.theme.muted);
+    if ui.side.is_some() {
+        let (line, c) = match v.status {
+            "loading" => ("…", muted),
+            "error" => ("!", AMBER),
+            _ => (cx.t("common.setup"), muted),
+        };
+        match mark {
+            Mark::Glyph(g) => ui.stacked_glyph(r, g, text_c, line, c),
+            Mark::Brand(b) => {
+                ui.stacked_brand(r, b, line, c);
+            }
+        }
+        return;
+    }
     let gs = match mark {
         Mark::Glyph(g) => {
             ui.glyph(g, 18.0, ui.at(r, 10.0, 18.0) + 9.0, cy, text_c);

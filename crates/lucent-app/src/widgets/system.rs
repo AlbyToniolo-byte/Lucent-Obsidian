@@ -359,6 +359,11 @@ struct Metric {
 }
 
 impl DockWidget for Metric {
+    /// The network's two rates take a line each.
+    fn side_height(&mut self, cx: &Cx, _span: Span, cell: f32) -> f32 {
+        if self.kind == Kind::Network { cell + super::column::line(cx.size) } else { cell }
+    }
+
     fn width(&mut self, cx: &Cx, m: &mut dyn Measure, span: Span, size: &Size) -> f32 {
         if span == Span::One && self.kind != Kind::Storage { fit_width(m, &self.kind.widest(cx), size) } else { span_width(size, span) }
     }
@@ -374,6 +379,25 @@ impl DockWidget for Metric {
         let (font, small) = (cx.size.font, cx.size.small);
         let cy = r[1] + r[3] / 2.0;
         let icon_c = if self.kind == Kind::Network && last.is_some_and(|s| text(s, "networkType") == "disconnected") { RED } else { color };
+        if ui.side.is_some() {
+            let line = super::column::line(cx.size);
+            if self.kind == Kind::Network {
+                let rate = |k: &str| format::bps(cx.lang, last.and_then(|s| num(s, k)).unwrap_or(0.0));
+                // The icon goes first when the column is squeezed.
+                let lead = if r[3] > super::column::cell(cx.size) + line / 2.0 { 18.0 } else { 0.0 };
+                let top = r[1] + (r[3] - lead - 2.0 * line) / 2.0;
+                if lead > 0.0 {
+                    self.kind.icon(ui, last, r[0] + r[2] / 2.0, top + 8.0, icon_c);
+                }
+                ui.fit(&format!("↓ {}", rate("netDownBps")), small, 600, r, top + lead + line * 0.5, text_c);
+                ui.fit(&format!("↑ {}", rate("netUpBps")), small, 400, r, top + lead + line * 1.5, muted);
+                return;
+            }
+            let value = last.map_or_else(|| "–".to_string(), |s| self.kind.format(cx, s));
+            let (x, y, _) = ui.stacked(r, &value, text_c);
+            self.kind.icon(ui, last, x, y, icon_c);
+            return;
+        }
         if self.kind == Kind::Storage {
             let Some(s) = last else { return };
             let pad = 10.0;
@@ -481,6 +505,11 @@ struct Top {
 }
 
 impl DockWidget for Top {
+    /// The heaviest app: its share, then its name.
+    fn side_height(&mut self, cx: &Cx, _span: Span, cell: f32) -> f32 {
+        cell + super::column::line(cx.size)
+    }
+
     fn tile(&mut self, ui: &mut Ui, r: [f32; 4], span: Span) {
         let cx = ui.cx;
         if ui.card(r, true) {
@@ -497,9 +526,19 @@ impl DockWidget for Top {
         let color = if self.cpu { cx.theme.accent } else { PURPLE };
         let (text_c, muted) = (cx.theme.text, cx.theme.muted);
         let (font, small) = (cx.size.font, cx.size.small);
+        let icon = if self.cpu { glyph::CPU } else { glyph::RAM };
+        if ui.side.is_some() {
+            let (name, value) = rows.first().map_or(("", "–"), |(n, v)| (n.as_str(), v.as_str()));
+            let line = if r[3] > super::column::cell(cx.size) + 4.0 { super::column::line(cx.size) } else { 0.0 };
+            ui.stacked_glyph([r[0], r[1], r[2], r[3] - line], icon, color, value, text_c);
+            if line > 0.0 {
+                ui.label(name, small, 400, r[0] + 4.0, r[2] - 8.0, r[1] + r[3] - line / 2.0 - 2.0, Align::Center, muted);
+            }
+            return;
+        }
         let cy = r[1] + r[3] / 2.0;
         let pad = 10.0;
-        ui.glyph(if self.cpu { glyph::CPU } else { glyph::RAM }, 16.0, ui.at(r, pad, 16.0) + 8.0, cy, color);
+        ui.glyph(icon, 16.0, ui.at(r, pad, 16.0) + 8.0, cy, color);
         let label = cx.t(if self.cpu { "widget.top-cpu.name" } else { "widget.top-ram.name" });
         let mut w = r[2] - pad * 2.0 - 24.0;
         if shown.is_empty() {
@@ -552,6 +591,9 @@ impl DockWidget for Keyboard {
         }
         let code = cx.data.sample().map(|s| text(s, "keyboardLayout")).filter(|s| !s.is_empty()).unwrap_or("–");
         let cy = r[1] + r[3] / 2.0;
+        if ui.side.is_some() {
+            return ui.stacked_glyph(r, glyph::KEYBOARD, cx.theme.muted, code, cx.theme.text);
+        }
         let w = text_w(ui.m, code, cx.size.font, 600);
         let total = 15.0 + 6.0 + w;
         let x = r[0] + (r[2] - total) / 2.0;
@@ -670,7 +712,17 @@ impl Toggles {
     }
 }
 
+/// The switches chosen in Settings (the first four when none is).
+fn chosen_toggles(cx: &Cx) -> Vec<&'static str> {
+    let chosen: Vec<&str> = cx.settings.quick_toggles.iter().filter_map(|id| QUICK_TOGGLES.into_iter().find(|t| t == id)).collect();
+    if chosen.is_empty() { vec!["wifi", "bluetooth", "hotspot", "focus"] } else { chosen }
+}
+
 impl DockWidget for Toggles {
+    fn side_height(&mut self, cx: &Cx, _span: Span, _cell: f32) -> f32 {
+        super::column::grid_height(chosen_toggles(cx).len())
+    }
+
     fn tile(&mut self, ui: &mut Ui, r: [f32; 4], span: Span) {
         let cx = ui.cx;
         ui.card(r, false);
@@ -679,8 +731,7 @@ impl DockWidget for Toggles {
         let show_label = span == Span::Three;
         let net = last.map_or("wifi", |s| text(s, "networkType"));
         let dnd = self.dnd.unwrap_or(cx.settings.do_not_disturb);
-        let chosen: Vec<&str> = cx.settings.quick_toggles.iter().map(String::as_str).filter(|id| QUICK_TOGGLES.contains(id)).collect();
-        let chosen = if chosen.is_empty() { vec!["wifi", "bluetooth", "hotspot", "focus"] } else { chosen };
+        let chosen = chosen_toggles(cx);
         let pills: Vec<(char, &str, Option<bool>, &str)> = chosen
             .iter()
             .map(|id| match *id {
@@ -693,11 +744,12 @@ impl DockWidget for Toggles {
                 _ => (glyph::SUN, lucent_core::i18n::bi(cx.lang, "Sombre", "Dark"), self.extra(cx, 2), "dark"),
             })
             .collect();
-        let n = pills.len() as f32;
+        let count = pills.len();
+        let n = count as f32;
         let w = (r[2] - pad * 2.0 - (n - 1.0) * 4.0) / n;
         for (i, (g, label, on, id)) in pills.into_iter().enumerate() {
-            let x = ui.at(r, pad + i as f32 * (w + 4.0), w);
-            let pr = [x, r[1] + pad, w, r[3] - pad * 2.0];
+            let pr = if ui.side.is_some() { super::column::grid(ui, r, i, count) } else { [ui.at(r, pad + i as f32 * (w + 4.0), w), r[1] + pad, w, r[3] - pad * 2.0] };
+            let (x, w) = (pr[0], pr[2]);
             let hover = ui.hovered(pr) && on.is_some();
             let fill = if on == Some(true) { cx.theme.accent } else if hover { cx.theme.card_hover } else { [0.0; 4] };
             ui.quad(lucent_render::Quad::new(pr[0], pr[1], pr[2], pr[3], fill).radius(10.0));
@@ -707,7 +759,7 @@ impl DockWidget for Toggles {
                 ui.glyph(g, 15.0, x + w / 2.0, cy - crate::widgets::ls(6.0), color);
                 ui.label(label, cx.size.small - 1.0, 400, x + 2.0, w - 4.0, cy + crate::widgets::ls(9.0), Align::Center, color);
             } else {
-                ui.glyph(g, 15.0, x + w / 2.0, cy, color);
+                ui.glyph(g, pr[3].min(16.0) - 1.0, x + w / 2.0, cy, color);
             }
             if on.is_some() && ui.clicked(pr) {
                 let next = on != Some(true);

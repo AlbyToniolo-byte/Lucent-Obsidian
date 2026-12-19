@@ -42,6 +42,11 @@ fn level(count: f64, max: f64) -> usize {
 struct Github;
 
 impl DockWidget for Github {
+    /// The brand over a small heatmap.
+    fn side_height(&mut self, cx: &super::Cx, _span: Span, _cell: f32) -> f32 {
+        super::column::width(cx.size) + 24.0
+    }
+
     fn tile(&mut self, ui: &mut Ui, r: [f32; 4], span: Span) {
         let cx = ui.cx;
         let v = provider::view(cx, "github");
@@ -54,16 +59,26 @@ impl DockWidget for Github {
             let to = if notifications > 0.0 { "https://github.com/notifications".to_string() } else { format!("https://github.com/{}", text(d, "login")) };
             ui.act(Act::OpenTarget(to));
         }
-        let x = provider::mark(ui, r, "github", 22.0);
+        // A side bar: the mark centred at the top, the weeks under it (the mark alone in a single cell).
+        let side = ui.side.is_some();
+        let small = side && r[3] < r[2];
+        let mr = if small { [r[0] + r[2] / 2.0 - 21.0, r[1] + 3.0, 42.0, r[3] - 3.0] } else if side { [r[0] + r[2] / 2.0 - 21.0, r[1] + 6.0, 42.0, 22.0] } else { r };
+        let x = provider::mark(ui, mr, "github", 22.0);
         if notifications > 0.0 {
             let label = if flag(d, "notificationsMore") { "50+".to_string() } else { (notifications as i64).to_string() };
-            provider::badge(ui, r, 22.0, &label, cx.theme.accent);
+            provider::badge(ui, mr, 22.0, &label, cx.theme.accent);
         }
+        if small {
+            return;
+        }
+        let (r, x) = if side { ([r[0], r[1] + 28.0, r[2], r[3] - 28.0], 6.0) } else { (r, x) };
+        let end = if side { 6.0 } else { 10.0 };
         let all: Vec<Vec<f64>> = list(d, "weeks").iter().map(|w| w.as_array().map_or_else(Vec::new, |days| days.iter().map(|c| c.as_f64().unwrap_or(0.0)).collect())).collect();
         let max = all.iter().flatten().copied().fold(1.0, f64::max);
         let n = match span {
             Span::Three => 48,
             Span::Two => 26,
+            _ if side => 7,
             _ => 10,
         };
         let weeks = &all[all.len().saturating_sub(n)..];
@@ -71,9 +86,9 @@ impl DockWidget for Github {
             return;
         }
         let gap = 1.5;
-        let (gx, gw, gh) = (x, r[2] - x - 10.0, r[3] - 8.0);
+        let (gx, gw, gh) = (x, r[2] - x - end, r[3] - 8.0);
         let cell = ((gh - 6.0 * gap) / 7.0).min((gw - (weeks.len() as f32 - 1.0) * gap) / weeks.len() as f32).max(1.0);
-        let left = if cx.rtl { r[0] + 10.0 } else { r[0] + gx };
+        let left = if cx.rtl { r[0] + end } else { r[0] + gx };
         let top = r[1] + (r[3] - (7.0 * cell + 6.0 * gap)) / 2.0;
         let track = cx.theme.track;
         for (w, week) in weeks.iter().enumerate() {
@@ -104,6 +119,10 @@ impl DockWidget for Leetcode {
         };
         if ui.card(r, true) {
             ui.act(Act::OpenTarget(format!("https://leetcode.com/u/{}/", text(d, "username"))));
+        }
+        if ui.side.is_some() {
+            ui.stacked_brand(r, "leetcode", &format::count(cx.lang, num(d, "solved").unwrap_or(0.0)), cx.theme.text);
+            return;
         }
         let x = provider::mark(ui, r, "leetcode", 22.0);
         let cy = r[1] + r[3] / 2.0;
@@ -155,6 +174,10 @@ impl DockWidget for ApiCounter {
             return;
         };
         ui.card(r, false);
+        if ui.side.is_some() {
+            ui.stacked_brand(r, "api_counter", &format::count(cx.lang, num(d, "value").unwrap_or(0.0)), cx.theme.text);
+            return;
+        }
         let x = provider::mark(ui, r, "api_counter", 22.0);
         let cy = r[1] + r[3] / 2.0;
         let w = r[2] - x - 10.0;

@@ -149,6 +149,11 @@ impl Calendar {
 }
 
 impl DockWidget for Calendar {
+    /// Today's sheet, over the time left before the next event.
+    fn side_height(&mut self, cx: &Cx, _span: Span, cell: f32) -> f32 {
+        cell + super::column::line(cx.size) + 4.0
+    }
+
     fn tile(&mut self, ui: &mut Ui, r: [f32; 4], span: Span) {
         let cx = ui.cx;
         let v = provider::view(cx, "calendar");
@@ -157,6 +162,21 @@ impl DockWidget for Calendar {
         }
         let (text_c, muted) = (cx.theme.text, cx.theme.muted);
         // Weekday over day number.
+        if ui.side.is_some() {
+            let line = super::column::line(cx.size);
+            let left = v.data.map(events).and_then(|all| all.iter().filter(|e| !e.all_day && e.end > cx.now).map(|e| (e.start - cx.now).num_seconds() as f64 / 60.0).next());
+            let left = left.filter(|_| r[3] > super::column::cell(cx.size) + line / 2.0);
+            let b = [r[0] + 4.0, r[1] + 4.0, r[2] - 8.0, r[3] - 8.0 - if left.is_some() { line } else { 0.0 }];
+            ui.quad(Quad::new(b[0], b[1], b[2], b[3], cx.theme.card_hover).radius(9.0));
+            let wd = format::weekday_short(cx.lang, cx.now.weekday().num_days_from_monday()).to_uppercase();
+            ui.fit(&wd, cx.size.small - 1.0, 700, b, b[1] + b[3] / 2.0 - cx.size.font * 0.6, RED);
+            ui.fit(&cx.now.day().to_string(), cx.size.font + 3.0, 700, b, b[1] + b[3] / 2.0 + cx.size.font * 0.5, text_c);
+            if let Some(m) = left {
+                let soon = m > 0.0 && m <= 10.0;
+                ui.fit(&format::countdown(cx.lang, m, true), cx.size.small, 600, r, r[1] + r[3] - 3.0 - line / 2.0, if soon { RED } else { EVENT_BLUE });
+            }
+            return;
+        }
         let bs = r[3] - 8.0;
         let b = [ui.at(r, 4.0, bs), r[1] + 4.0, bs, bs];
         ui.quad(Quad::new(b[0], b[1], bs, bs, cx.theme.card_hover).radius(9.0));

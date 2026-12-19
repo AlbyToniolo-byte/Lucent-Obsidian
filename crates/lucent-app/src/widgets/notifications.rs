@@ -54,6 +54,10 @@ impl DockWidget for Notifications {
         let (text_c, muted, accent, font) = (cx.theme.text, cx.theme.muted, cx.theme.accent, cx.size.font);
         let bell = if refused(cx) { glyph::BELL_OFF } else { glyph::BELL };
         let tint = if notes.is_empty() { muted } else { accent };
+        if ui.side.is_some() {
+            ui.stacked_glyph(r, bell, tint, &notes.len().to_string(), text_c);
+            return;
+        }
         if span == Span::One {
             ui.glyph(bell, 17.0, ui.at(r, 8.0, 17.0) + 8.5, cy, tint);
             let w = r[2] - 31.0 - 8.0;

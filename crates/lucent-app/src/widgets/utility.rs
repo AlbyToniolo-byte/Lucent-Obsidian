@@ -109,6 +109,16 @@ impl DockWidget for Pomodoro {
         let total = self.total(cx);
         let color = if self.phase == Phase::Focus { RED } else { GREEN };
         let cy = r[1] + r[3] / 2.0;
+        if ui.side.is_some() {
+            let clock = format::clock(left.as_secs_f64().ceil());
+            let (x, y, s) = ui.stacked(r, &clock, if running { color } else { cx.theme.text });
+            let b = s + 4.0;
+            if ui.icon_button([x - b / 2.0, y - b / 2.0, b, b], if running { glyph::PAUSE } else { glyph::PLAY }, 10.0, [1.0; 4], Some(color)) {
+                self.remaining = running.then_some(left).or(self.remaining);
+                self.ends = (!running).then(|| Instant::now() + left);
+            }
+            return;
+        }
         let one = span == Span::One;
         // Buttons at the reading end: play / pause (28), reset (24) on 2x1.
         let play = [ui.at(r, r[2] - 8.0 - if one { 28.0 } else { 28.0 + 4.0 + 24.0 }, 28.0), cy - crate::widgets::ls(14.0), 28.0, 28.0];
@@ -167,6 +177,22 @@ impl DockWidget for Stopwatch {
         let cy = r[1] + r[3] / 2.0;
         let e = self.elapsed();
         let running = self.started.is_some();
+        if ui.side.is_some() {
+            let (x, y, s) = ui.stacked(r, &format::clock(e.as_secs_f64()), cx.theme.text);
+            let b = s + 4.0;
+            // Paused with a time on it: reset beside play.
+            let reset = !running && e > Duration::ZERO;
+            let off = if reset { b / 2.0 + 2.0 } else { 0.0 };
+            if ui.icon_button([x - off - b / 2.0, y - b / 2.0, b, b], if running { glyph::PAUSE } else { glyph::PLAY }, 10.0, [1.0; 4], Some(cx.theme.accent)) {
+                match self.started.take() {
+                    Some(s) => self.accumulated += s.elapsed(),
+                    None => self.started = Some(Instant::now()),
+                }
+            } else if reset && ui.icon_button([x + off - b / 2.0, y - b / 2.0, b, b], glyph::REFRESH, 11.0, cx.theme.text, None) {
+                *self = Stopwatch::default();
+            }
+            return;
+        }
         let show_reset = span != Span::One || (!running && e > Duration::ZERO);
         let mut end = r[2] - 8.0;
         if show_reset {
@@ -231,6 +257,9 @@ impl DockWidget for Todos {
         let pending: Vec<&Value> = items.iter().filter(|t| !flag(t, "done")).collect();
         let cy = r[1] + r[3] / 2.0;
         let accent = cx.theme.accent;
+        if ui.side.is_some() {
+            return ui.stacked_glyph(r, glyph::LIST, accent, &pending.len().to_string(), cx.theme.text);
+        }
         ui.glyph(glyph::LIST, 17.0, ui.at(r, 10.0, 17.0) + 8.5, cy, accent);
         let x = 10.0 + 17.0 + 8.0;
         let w = r[2] - x - 10.0;
@@ -418,6 +447,9 @@ impl DockWidget for Notes {
             ui.toggle_flyout = true;
         }
         let cy = r[1] + r[3] / 2.0;
+        if ui.side.is_some() {
+            return ui.glyph(glyph::NOTE, 18.0, r[0] + r[2] / 2.0, cy, super::ui::AMBER);
+        }
         ui.glyph(glyph::NOTE, 17.0, ui.at(r, 10.0, 17.0) + 8.5, cy, super::ui::AMBER);
         let x = 10.0 + 17.0 + 8.0;
         let w = r[2] - x - 8.0;
@@ -580,15 +612,20 @@ const FOLDERS: [(&str, &str, &str, char); 4] = [
 ];
 
 impl DockWidget for Folders {
+    fn side_height(&mut self, _cx: &Cx, span: Span, cell: f32) -> f32 {
+        if span == Span::One { cell } else { super::column::grid_height(FOLDERS.len()) }
+    }
+
     fn tile(&mut self, ui: &mut Ui, r: [f32; 4], span: Span) {
         let cx = ui.cx;
         ui.card(r, false);
-        let shown = if span == Span::One { &FOLDERS[..2] } else { &FOLDERS[..] };
+        let shown = if ui.side.unwrap_or(span) == Span::One { &FOLDERS[..2] } else { &FOLDERS[..] };
         let inner = [r[0] + 4.0, r[1] + 4.0, r[2] - 8.0, r[3] - 8.0];
         let gap = 2.0;
         let bw = (inner[2] - gap * (shown.len() as f32 - 1.0)) / shown.len() as f32;
         for (i, (id, _label, short, g)) in shown.iter().enumerate() {
-            let b = [ui.at(inner, i as f32 * (bw + gap), bw), inner[1], bw, inner[3]];
+            let b = if ui.side.is_some() { super::column::grid(ui, r, i, shown.len()) } else { [ui.at(inner, i as f32 * (bw + gap), bw), inner[1], bw, inner[3]] };
+            let bw = b[2];
             let hover = ui.hovered(b);
             if hover {
                 let c = cx.theme.card_hover;
@@ -596,7 +633,7 @@ impl DockWidget for Folders {
             }
             let labelled = span == Span::Three;
             let gy = if labelled { b[1] + b[3] / 2.0 - 6.0 } else { b[1] + b[3] / 2.0 };
-            ui.glyph(*g, 15.0, b[0] + bw / 2.0, gy, cx.theme.muted);
+            ui.glyph(*g, b[3].min(16.0) - 1.0, b[0] + bw / 2.0, gy, cx.theme.muted);
             if labelled {
                 ui.label(cx.t(short), cx.size.small - 1.0, 400, b[0] + 2.0, bw - 4.0, gy + 15.0, Align::Center, cx.theme.text);
             }

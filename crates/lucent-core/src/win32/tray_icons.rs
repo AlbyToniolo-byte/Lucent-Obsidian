@@ -902,6 +902,14 @@ fn open_target(t: &Target) -> Result<Outcome, String> {
         return Ok(Outcome::Focused);
     }
     let lower = t.exe.to_ascii_lowercase();
+    // Missed by the host (started before Lucent and not asked yet): asked now, its answer gives the real click.
+    if !tray_host::clickable(&lower) {
+        tray_host::ask_now(&t.pids);
+        let start = Instant::now();
+        while !tray_host::clickable(&lower) && start.elapsed() < Duration::from_millis(1500) {
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
     let clickable = tray_host::clickable(&lower);
     let candidates = t.candidates.clone();
     let mut invoked = false;

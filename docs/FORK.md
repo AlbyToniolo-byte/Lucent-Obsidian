@@ -197,6 +197,12 @@ Decided 2026-12-19 for upstream 3.0.22 (up to b3cb750):
 - Not taken: the locked notch's buttons (7ebf75d), as the locked notch itself; volume, battery and date on a side bar
   (5f147f0): the fork's own side tiles cover every widget, and leave the floating ones alone.
 
+Decided 2026-12-20 for de5c7e7 (upstream #92, after 3.0.22):
+- Taken with `cherry-pick -x`, in part: a hidden icon the tray host never heard is asked again at the click, and up to
+  1.5 s is given to its answer, so the click reaches the app's own handler.
+- Not taken: leaving out other sessions' processes. Upstream lists processes that hide their path by file name; the fork
+  skips them (`processes` in `tray_icons.rs`), so a service gives no dead icon here.
+
 Decided 2026-12-19, battery tiles (ours, at the user's request):
 - The PC's battery and the device batteries are charge rings with the device drawn inside (`Ui::ring`, `Quad::arc` in
   `ui.wgsl`), on the bar, the side bar and in the flyouts; upstream keeps an icon and a bar. Same colours: blue charging,

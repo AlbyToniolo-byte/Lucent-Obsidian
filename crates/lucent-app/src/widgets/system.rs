@@ -366,11 +366,11 @@ struct Metric {
 
 impl DockWidget for Metric {
     /// The network's two rates take a line each.
-    fn side_height(&mut self, cx: &Cx, _span: Span, cell: f32) -> f32 {
+    fn side_height(&mut self, cx: &Cx, span: Span, cell: f32) -> f32 {
         match self.kind {
             Kind::Network => cell + super::column::line(cx.size),
-            Kind::Battery => super::column::ring_cell(cx.size),
-            _ => cell,
+            Kind::Battery if span == Span::One => super::column::ring_cell(cx.size),
+            _ => super::column::side(span, cell),
         }
     }
 

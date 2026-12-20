@@ -389,11 +389,13 @@ pub struct Ui<'a> {
     /// On a left / right bar: the widget's stored size (its tile stacks its content, see `column`). None elsewhere,
     /// floating widgets included.
     pub side: Option<super::Span>,
+    /// On a left / right bar, a 2x1 or 3x1 widget's name: a tall stacked tile shows it under the reading.
+    pub caption: Option<&'static str>,
 }
 
 impl<'a> Ui<'a> {
     pub fn new(p: &'a mut Painter, m: &'a mut dyn Measure, input: &'a mut Input, acts: &'a mut Vec<Act>, cx: &'a Cx<'a>, alpha: f32) -> Ui<'a> {
-        Ui { kb_n: Default::default(), kb_last: std::cell::Cell::new([f32::NAN; 4]), kb_rect: Default::default(), a11y: Default::default(), a11y_name: Default::default(), a11y_kind: std::cell::Cell::new(Kind::Button), p, m, input, acts, cx, alpha, enabled: true, id_base: 0, open: false, toggle_flyout: false, close_flyout: false, backdrop_cover: false, moving: false, wake: None, icons: Vec::new(), pictures: Vec::new(), hint: None, side: None }
+        Ui { kb_n: Default::default(), kb_last: std::cell::Cell::new([f32::NAN; 4]), kb_rect: Default::default(), a11y: Default::default(), a11y_name: Default::default(), a11y_kind: std::cell::Cell::new(Kind::Button), p, m, input, acts, cx, alpha, enabled: true, id_base: 0, open: false, toggle_flyout: false, close_flyout: false, backdrop_cover: false, moving: false, wake: None, icons: Vec::new(), pictures: Vec::new(), hint: None, side: None, caption: None }
     }
 
     pub fn id(&self, n: u64) -> u64 {

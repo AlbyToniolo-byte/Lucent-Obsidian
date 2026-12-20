@@ -209,7 +209,7 @@ impl DockWidget for Sun {
                 let g = if day { glyph::SUN } else { glyph::MOON };
                 let label = if day { cx.t("sun.polarDay") } else { cx.t("sun.polarNight") };
                 if span == Span::One {
-                    ui.glyph(g, 17.0, r[0] + r[2] / 2.0, cy, AMBER);
+                    ui.lone_glyph(r, g, 17.0, AMBER);
                 } else {
                     ui.glyph(g, 17.0, ui.at(r, 10.0, 17.0) + 8.5, cy, AMBER);
                     ui.label(label, font, 600, ui.at(r, 35.0, iw - 25.0), iw - 25.0, cy, Align::Start, text_c);
@@ -229,6 +229,9 @@ impl DockWidget for Sun {
         let at = |ms: i64| Local.timestamp_millis_opt(ms).single().map(|t| format::time(cx.lang, tf, &t)).unwrap_or_default();
         // shortcut: sunrise and sunset share the Fluent sunrise glyph (no sunset glyph checked in the font yet).
         let g = glyph::SUNRISE;
+        if ui.side.is_some() {
+            return ui.stacked_glyph(r, g, AMBER, &at(next_at), text_c);
+        }
         if span == Span::One {
             ui.glyph(g, 15.0, r[0] + r[2] / 2.0, cy - crate::widgets::ls(8.0), AMBER);
             ui.label_ltr(&at(next_at), small, 600, r[0], r[2], cy + crate::widgets::ls(8.0), Align::Center, text_c);

@@ -195,16 +195,17 @@ impl DockWidget for Shelf {
         let (accent, text_c, muted) = (cx.theme.accent, cx.theme.text, cx.theme.muted);
         let label = if n > 0 { cx.tf("shelf.count", &[("n", &n.to_string())]) } else { cx.t("shelf.emptyShort").to_string() };
         if span == Span::One {
-            let gx = r[0] + r[2] / 2.0;
+            let (gx, cy, s) = ui.lone(r, 17.0);
             // The tray in the text colour like every other tile icon (the accent made it black with a dark accent).
-            ui.glyph(glyph::INBOX, 17.0, gx, cy, text_c);
+            ui.glyph(glyph::INBOX, s, gx, cy, text_c);
+            let half = s / 2.0;
             if n > 0 {
                 let s = n.to_string();
                 let bw = (ui.measure(&s, 9.0, 700) + 8.0).max(14.0);
                 // The badge sits at the icon's top end corner.
-                let bx = if cx.rtl { gx - 8.5 - bw / 2.0 - 4.0 } else { gx + 8.5 - bw / 2.0 + 4.0 };
-                ui.quad(Quad::new(bx, cy - crate::widgets::ls(8.5) - 6.0, bw, 14.0, accent).radius(7.0));
-                ui.label_ltr(&s, 9.0, 700, bx, bw, cy - crate::widgets::ls(8.5) + 1.0, Align::Center, [1.0; 4]);
+                let bx = if cx.rtl { gx - half - bw / 2.0 - 4.0 } else { gx + half - bw / 2.0 + 4.0 };
+                ui.quad(Quad::new(bx, cy - crate::widgets::ls(half) - 6.0, bw, 14.0, accent).radius(7.0));
+                ui.label_ltr(&s, 9.0, 700, bx, bw, cy - crate::widgets::ls(half) + 1.0, Align::Center, [1.0; 4]);
             }
             return;
         }

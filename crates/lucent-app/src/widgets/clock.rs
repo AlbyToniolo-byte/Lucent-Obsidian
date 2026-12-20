@@ -127,8 +127,11 @@ impl DockWidget for Clock {
         if ui.side.is_some() {
             // The weekday and the day: a whole date is wider than the column.
             let date = format!("{} {}", format::weekday_short(cx.lang, chrono::Datelike::weekday(&today).num_days_from_monday()), chrono::Datelike::day(&today));
-            ui.fit(&time, cx.size.font + 2.0, 600, r, cy - cx.size.small * 0.65, cx.theme.text);
-            ui.fit(&date, small, 400, r, cy + cx.size.font * 0.75, cx.theme.muted);
+            // 2x1 with its room: the time larger, the date a step larger too.
+            let grow = if ui.caption.is_some() && r[3] >= super::column::cell(cx.size) * 1.5 { 1.0 } else { 0.0 };
+            let (tf, df) = (cx.size.font + 2.0 + 6.0 * grow, small + 1.0 * grow);
+            ui.fit(&time, tf, 600, r, cy - df * 0.65 - 2.0 * grow, cx.theme.text);
+            ui.fit(&date, df, 400, r, cy + tf * 0.62, cx.theme.muted);
             return;
         }
         let gap = 1.0;

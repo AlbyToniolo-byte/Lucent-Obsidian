@@ -508,7 +508,7 @@ impl DockWidget for Search {
         let cy = r[1] + r[3] / 2.0;
         self.compact = span == Span::One;
         if span == Span::One {
-            ui.glyph(glyph::SEARCH, 15.0, r[0] + r[2] / 2.0, cy, muted);
+            ui.lone_glyph(r, glyph::SEARCH, 15.0, muted);
             return;
         }
         self.clear_on_right_click(ui, r);

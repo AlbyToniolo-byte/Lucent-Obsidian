@@ -165,7 +165,7 @@ impl DockWidget for Recent {
         let cy = r[1] + r[3] / 2.0;
         let accent = cx.theme.accent;
         if span == Span::One {
-            ui.glyph(glyph::HISTORY, 17.0, r[0] + r[2] / 2.0, cy, accent);
+            ui.lone_glyph(r, glyph::HISTORY, 17.0, accent);
             return;
         }
         ui.glyph(glyph::HISTORY, 17.0, ui.at(r, 10.0, 17.0) + 8.5, cy, accent);

@@ -448,7 +448,7 @@ impl DockWidget for Notes {
         }
         let cy = r[1] + r[3] / 2.0;
         if ui.side.is_some() {
-            return ui.glyph(glyph::NOTE, 18.0, r[0] + r[2] / 2.0, cy, super::ui::AMBER);
+            return ui.lone_glyph(r, glyph::NOTE, 18.0, super::ui::AMBER);
         }
         ui.glyph(glyph::NOTE, 17.0, ui.at(r, 10.0, 17.0) + 8.5, cy, super::ui::AMBER);
         let x = 10.0 + 17.0 + 8.0;
@@ -671,7 +671,7 @@ impl DockWidget for DeskMenu {
         }
         let cy = r[1] + r[3] / 2.0;
         if span == Span::One {
-            ui.glyph(glyph::LAYERS, 17.0, r[0] + r[2] / 2.0, cy, cx.theme.text);
+            ui.lone_glyph(r, glyph::LAYERS, 17.0, cx.theme.text);
             return;
         }
         ui.glyph(glyph::LAYERS, 17.0, ui.at(r, 10.0, 17.0) + 8.5, cy, cx.theme.accent);

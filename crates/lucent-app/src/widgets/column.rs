@@ -34,6 +34,17 @@ pub fn cell(size: &Size) -> f32 {
     (icon(size) + 2.0 + line(size) + 4.0).max(tile_height(size)).round()
 }
 
+/// Height of a 2x1 or 3x1 tile that has nothing more to show than its 1x1: two cells, for a larger icon, the reading
+/// and the widget's name under it.
+pub fn tall(cell: f32) -> f32 {
+    2.0 * cell
+}
+
+/// The default height of a `span` tile: one cell at 1x1, `tall` above.
+pub fn side(span: super::Span, cell: f32) -> f32 {
+    if span == super::Span::One { cell } else { tall(cell) }
+}
+
 /// Height of one « charge ring over reading » cell.
 pub fn ring_cell(size: &Size) -> f32 {
     (super::ring_size(size) + 3.0 + font(size) * 0.95 + 10.0).round()
@@ -86,9 +97,38 @@ impl Ui<'_> {
         let size = self.cx.size;
         // Centred by what is seen: the digits, not their line box.
         let digits = font(size) * 0.95;
+        // A 2x1 / 3x1 tile with its room (not squeezed back to one cell): a larger icon, then the name in the muted ink.
+        if let Some(name) = self.caption.filter(|_| r[3] >= cell(size) * 1.5) {
+            let s = (s * 1.5).min(r[2] - 14.0);
+            let (gap, cap) = (4.0, size.small * 0.95);
+            let top = r[1] + (r[3] - s - gap - digits - 3.0 - cap) / 2.0;
+            let value_y = top + s + gap + digits / 2.0;
+            self.fit(value, font(size) + 1.0, 600, r, value_y, color);
+            let muted = self.cx.theme.muted;
+            self.fit(name, size.small, 400, r, value_y + digits / 2.0 + 3.0 + cap / 2.0, muted);
+            return (r[0] + r[2] / 2.0, top + s / 2.0, s);
+        }
         let top = r[1] + (r[3] - s - 3.0 - digits) / 2.0;
         self.fit(value, font(size), 600, r, top + s + 3.0 + digits / 2.0, color);
         (r[0] + r[2] / 2.0, top + s / 2.0, s)
+    }
+
+    /// The place of a tile's lone icon of `size` (no reading under it): its centre and size. A 2x1 / 3x1 tile on a
+    /// side bar, with its room, grows the icon and writes the widget's name under it.
+    pub fn lone(&mut self, r: [f32; 4], size: f32) -> (f32, f32, f32) {
+        let x = r[0] + r[2] / 2.0;
+        let Some(name) = self.caption.filter(|_| r[3] >= cell(self.cx.size) * 1.5) else { return (x, r[1] + r[3] / 2.0, size) };
+        let (s, cap) = ((size * 1.6).min(r[2] - 14.0), self.cx.size.small * 0.95);
+        let top = r[1] + (r[3] - s - 6.0 - cap) / 2.0;
+        let muted = self.cx.theme.muted;
+        self.fit(name, self.cx.size.small + 1.0, 500, r, top + s + 6.0 + cap / 2.0, muted);
+        (x, top + s / 2.0, s)
+    }
+
+    /// `lone` with a glyph in it.
+    pub fn lone_glyph(&mut self, r: [f32; 4], g: char, size: f32, color: Rgba) {
+        let (x, y, s) = self.lone(r, size);
+        self.glyph(g, s, x, y, color);
     }
 
     pub fn stacked_glyph(&mut self, r: [f32; 4], g: char, tint: Rgba, value: &str, color: Rgba) {
@@ -184,6 +224,7 @@ pub(crate) mod tests {
                         let (mut m, mut input, mut acts) = (Segoe, Default::default(), Vec::new());
                         let mut ui = Ui::new(&mut p, &mut m, &mut input, &mut acts, &cx, 1.0);
                         ui.side = Some(span);
+                        ui.caption = (span != Span::One).then(|| crate::picker::widget_name(lang, id));
                         w.tile(&mut ui, r, Span::One);
                         let mut inside = |b: [f32; 4], what: &str| {
                             let m = 2.5;
@@ -222,5 +263,66 @@ pub(crate) mod tests {
         w.side = false;
         w.measure(&parts, &mut Segoe);
         assert!(w.heights.is_empty());
+    }
+
+    /// Every widget the picker offers at 2x1, on a left bar at 1x1 and 2x1, drawn to an SVG to look at:
+    /// `LUCENT_SIDE_PREVIEW=<file.svg> cargo test -p lucent-app side_preview -- --ignored`.
+    #[test]
+    #[ignore]
+    fn side_preview() {
+        let path = std::env::var("LUCENT_SIDE_PREVIEW").expect("LUCENT_SIDE_PREVIEW");
+        let size = crate::ui::theme::size("medium");
+        let settings = lucent_core::storage::settings::Settings { position: "left".into(), ..Default::default() };
+        let theme = crate::ui::theme::theme("obsidian", "");
+        let lang = lucent_core::i18n::Lang::It;
+        let parts = super::super::CxParts { settings: &settings, theme: &theme, size: &size, lang, now: chrono::Local::now(), card_radius: 14.0, icons: &Default::default(), pictures: &Default::default() };
+        let data = sample();
+        let c = |v: [f32; 4]| format!("rgba({},{},{},{})", (v[0] * 255.0) as u8, (v[1] * 255.0) as u8, (v[2] * 255.0) as u8, v[3]);
+        let esc = |t: &str| t.replace('&', "&amp;").replace('<', "&lt;");
+        let (w0, mut body, mut x, mut y, mut row_h) = (width(&size), String::new(), 10.0f32, 10.0f32, 0.0f32);
+        for d in crate::picker::CATALOG.iter().filter(|d| d.sizes.contains(&"2x1")) {
+            let Some(mut w) = make(d.id) else { continue };
+            let cx = parts.cx(&data, "i");
+            for span in [Span::One, Span::Two] {
+                let h = w.side_height(&cx, span, cell(&size));
+                let r = [x, y + 14.0, w0, h];
+                let mut p = crate::ui::paint::Painter::new(1.0, (2000.0, 2000.0));
+                let (mut m, mut input, mut acts) = (Segoe, Default::default(), Vec::new());
+                let mut ui = Ui::new(&mut p, &mut m, &mut input, &mut acts, &cx, 1.0);
+                ui.side = Some(span);
+                ui.caption = (span != Span::One).then(|| crate::picker::widget_name(lang, d.id));
+                w.tile(&mut ui, r, Span::One);
+                body += &format!("<text x='{x}' y='{}' font-size='8' fill='#888'>{} {}</text>", y + 9.0, d.id, if span == Span::One { "1x1" } else { "2x1" });
+                body += &format!("<rect x='{}' y='{}' width='{w0}' height='{h}' fill='none' stroke='#f0f' stroke-width='0.5'/>", r[0], r[1]);
+                for q in &p.quads {
+                    let [qx, qy, qw, qh] = q.rect;
+                    if q.tex[3] == 3.0 {
+                        let (rad, sw) = (qw / 2.0, qw * q.uv[2]);
+                        let a = |f: f32| { let t = std::f32::consts::TAU * f - std::f32::consts::FRAC_PI_2; (qx + qw / 2.0 + (rad - sw / 2.0) * t.cos(), qy + qh / 2.0 + (rad - sw / 2.0) * t.sin()) };
+                        let ((x1, y1), (x2, y2)) = (a(q.uv[0]), a(q.uv[1].min(0.9999)));
+                        body += &format!("<path d='M{x1} {y1} A{0} {0} 0 {1} 1 {x2} {y2}' fill='none' stroke='{2}' stroke-width='{sw}'/>", rad - sw / 2.0, (q.uv[1] - q.uv[0] > 0.5) as u8, c(q.fill[0]));
+                    } else if q.tex[0] != 0.0 || q.tex[3] == 1.0 {
+                        body += &format!("<rect x='{qx}' y='{qy}' width='{qw}' height='{qh}' fill='{}' opacity='0.6'/>", c(q.fill[0]));
+                    } else {
+                        body += &format!("<rect x='{qx}' y='{qy}' width='{qw}' height='{qh}' rx='{}' fill='{}' opacity='{}'/>", q.shape[0].min(qw / 2.0).min(qh / 2.0), c(q.fill[0]), q.shape[3]);
+                    }
+                }
+                for t in &p.texts {
+                    let fam = if t.style.icons { "Segoe Fluent Icons" } else { "Segoe UI Variable, Segoe UI" };
+                    let lh = t.style.size * 1.33;
+                    body += &format!("<text x='{}' y='{}' font-family='{fam}' font-size='{}' font-weight='{}' fill='{}'>{}</text>", t.x, t.y + lh * 0.75, t.style.size, t.style.weight, c(t.color), esc(&t.text));
+                }
+                x += w0 + 14.0;
+                row_h = row_h.max(h + 20.0);
+            }
+            x += 6.0;
+            if x > 900.0 {
+                x = 10.0;
+                y += row_h;
+                row_h = 0.0;
+            }
+        }
+        let svg = format!("<svg xmlns='http://www.w3.org/2000/svg' width='960' height='{}' style='background:#1b1e26'>{body}</svg>", y + row_h + 10.0);
+        std::fs::write(path, svg).unwrap();
     }
 }

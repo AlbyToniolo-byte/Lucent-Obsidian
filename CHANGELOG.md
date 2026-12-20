@@ -6,6 +6,7 @@ Ogni sezione `## <versione>` è mostrata nell'app (Impostazioni › Info) al pri
 - Nuova opzione «Vetro pulito» (Impostazioni › Aspetto): sfondo nitido al centro della barra, rifrazione solo sul bordo, niente riflessi, barra che non si gonfia e icone che seguono il cursore senza ritardo. Da spenta, l’aspetto resta quello di prima.
 - La barra reagisce prima quando ci arrivi sopra con il mouse.
 - Con la barra a sinistra o a destra i widget sono disegnati per il verticale: icona sopra e valore sotto, tutti della stessa larghezza, senza testi tagliati.
+- Batteria del PC e dei dispositivi Bluetooth: un anello di carica con il disegno del dispositivo al centro, nei colori della carica. Anche la batteria del PC ora cambia colore.
 - Calendario, orologi, giornata, musica, GitHub e altri widget usano più altezza quando c’è spazio. Se la colonna non entra nello schermo si compattano.
 - Icone nascoste: se un’icona non risponde al clic (Sicurezza di Windows, NVIDIA, Focusrite) si apre la sua app.
 - Icone nascoste: il clic funziona anche sulle app avviate prima di Lucent che non avevano ancora annunciato la loro icona.

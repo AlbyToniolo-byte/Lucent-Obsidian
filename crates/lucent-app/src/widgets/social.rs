@@ -152,7 +152,8 @@ impl DockWidget for Links {
         let s = 18.0;
         let cy = r[1] + r[3] / 2.0;
         if span == Span::One {
-            super::brand::brand(ui, "github", r[0] + (r[2] - s) / 2.0, cy - s / 2.0, s);
+            let (x, y, s) = ui.lone(r, s);
+            super::brand::brand(ui, "github", x - s / 2.0, y - s / 2.0, s);
             return;
         }
         super::brand::brand(ui, "github", ui.at(r, 10.0, s), cy - s / 2.0, s);

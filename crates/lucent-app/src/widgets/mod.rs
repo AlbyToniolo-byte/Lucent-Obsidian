@@ -329,9 +329,10 @@ pub trait DockWidget {
     /// Paint the tile in `r` (CSS px in the window) and answer its input.
     fn tile(&mut self, ui: &mut Ui, r: [f32; 4], span: Span);
     /// Height of its tile on a left / right bar: `span` is its stored size, `cell` one « icon over reading » cell. It
-    /// must also draw in a single cell (a column too long for the screen).
-    fn side_height(&mut self, _cx: &Cx, _span: Span, cell: f32) -> f32 {
-        cell
+    /// must also draw in a single cell (a column too long for the screen). The column is one tile wide, so a larger
+    /// size takes more height instead (`column::tall`): the stacked tile grows its icon and adds the widget's name.
+    fn side_height(&mut self, _cx: &Cx, span: Span, cell: f32) -> f32 {
+        column::side(span, cell)
     }
     /// Width of its flyout, when it has one.
     fn flyout_width(&self, _cx: &Cx) -> Option<f32> {
@@ -620,6 +621,7 @@ impl Widgets {
             ui.id_base = i as u64 * 1_000_003;
             ui.open = open == Some(i);
             ui.side = self.side.then_some(self.items[i].span);
+            ui.caption = (self.side && self.items[i].span != Span::One).then(|| crate::picker::widget_name(c.lang, &self.items[i].widget));
             self.inst[i].tile(&mut ui, r, span_on(self.items[i].span, self.side));
             out.moving |= ui.moving;
             self.want_icons.append(&mut ui.icons);

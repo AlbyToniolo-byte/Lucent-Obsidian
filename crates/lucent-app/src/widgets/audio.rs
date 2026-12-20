@@ -492,6 +492,31 @@ impl DockWidget for Mic {
         };
         let color = if !available { cx.theme.faint } else if muted { RED } else if capturing { GREEN } else { cx.theme.text };
         let cy = r[1] + r[3] / 2.0;
+        // A tall side tile: a larger mic, its level under it while an app records, then the name and the state.
+        if ui.tall(r) {
+            let (size, line) = (cx.size, super::column::line(cx.size));
+            let live = capturing && !muted;
+            let bars = if live { 16.0 } else { 0.0 };
+            // As large as the tile allows on the low bars.
+            let g = (r[3] - 8.0 - bars - 6.0 - 2.0 * line).clamp(14.0, 26.0);
+            let top = r[1] + (r[3] - g - bars - 6.0 - 2.0 * line) / 2.0;
+            let x = r[0] + r[2] / 2.0;
+            ui.glyph(if muted { '\u{EC54}' } else { glyph::MIC }, g, x, top + g / 2.0, color);
+            if live {
+                ui.quad(Quad::new(x + 8.0, top + 1.0, 6.0, 6.0, RED).radius(3.0));
+                let level = num(mic, "level").unwrap_or(0.0) as f32;
+                for (i, th) in [0.15f32, 0.35, 0.6, 0.85].iter().enumerate() {
+                    let h = 12.0 * (0.3 + th * 0.7);
+                    let c = if level >= *th { GREEN } else { cx.theme.track };
+                    ui.quad(Quad::new(x - 9.5 + i as f32 * 5.0, top + g + bars - h, 3.0, h, c).radius(1.5));
+                }
+            }
+            let y = top + g + bars + 6.0;
+            let state = if !loaded { cx.t("common.loading") } else if !available { cx.t("mic.none") } else if muted { cx.t("mic.muted") } else if live { in_use.first().copied().unwrap_or("") } else { cx.t("mic.idle") };
+            ui.fit(cx.t("widget.mic.name"), size.small + 1.0, 600, r, y + line / 2.0, cx.theme.text);
+            ui.fit(state, size.small, 400, r, y + line * 1.5, if live { GREEN } else { cx.theme.muted });
+            return;
+        }
         let bars_w = if capturing && !muted { 18.0 } else { 0.0 };
         let gx = if span == Span::One { r[0] + (r[2] - 17.0 - if bars_w > 0.0 { bars_w + 8.0 } else { 0.0 }) / 2.0 } else { ui.at(r, 10.0, 17.0) };
         let gx = if span == Span::One && cx.rtl { r[0] + r[2] - (gx - r[0]) - 17.0 } else { gx };

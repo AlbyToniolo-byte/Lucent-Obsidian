@@ -28,7 +28,8 @@ impl DockWidget for Launcher {
         }
         let cy = r[1] + r[3] / 2.0;
         if span == Span::One {
-            return ui.app_icon(super::act::GAMES_APP, [r[0] + (r[2] - 24.0) / 2.0, cy - crate::widgets::ls(12.0), 24.0, 24.0]);
+            let (x, y, s) = ui.lone(r, 24.0);
+            return ui.app_icon(super::act::GAMES_APP, [x - s / 2.0, y - s / 2.0, s, s]);
         }
         ui.app_icon(super::act::GAMES_APP, [ui.at(r, 10.0, 24.0), cy - crate::widgets::ls(12.0), 24.0, 24.0]);
         let (x, w) = (42.0, r[2] - 52.0);
@@ -52,7 +53,7 @@ impl DockWidget for Hub {
         let cy = r[1] + r[3] / 2.0;
         let accent = cx.theme.accent;
         if span == Span::One {
-            ui.glyph(glyph::GAME, 18.0, r[0] + r[2] / 2.0, cy, accent);
+            ui.lone_glyph(r, glyph::GAME, 18.0, accent);
             return;
         }
         ui.glyph(glyph::GAME, 18.0, ui.at(r, 10.0, 18.0) + 9.0, cy, accent);

@@ -150,8 +150,10 @@ impl Calendar {
 
 impl DockWidget for Calendar {
     /// Today's sheet, over the time left before the next event.
-    fn side_height(&mut self, cx: &Cx, _span: Span, cell: f32) -> f32 {
-        cell + super::column::line(cx.size) + 4.0
+    /// The date card and the time to the next event; at 2x1 also that event's title, on two lines.
+    fn side_height(&mut self, cx: &Cx, span: Span, cell: f32) -> f32 {
+        let line = super::column::line(cx.size);
+        cell + line + 4.0 + if span == Span::One { 0.0 } else { 2.0 * line + 4.0 }
     }
 
     fn tile(&mut self, ui: &mut Ui, r: [f32; 4], span: Span) {
@@ -164,8 +166,14 @@ impl DockWidget for Calendar {
         // Weekday over day number.
         if ui.side.is_some() {
             let line = super::column::line(cx.size);
-            let left = v.data.map(events).and_then(|all| all.iter().filter(|e| !e.all_day && e.end > cx.now).map(|e| (e.start - cx.now).num_seconds() as f64 / 60.0).next());
+            let all = v.data.map(events).unwrap_or_default();
+            let next = all.iter().find(|e| !e.all_day && e.end > cx.now);
+            let left = next.map(|e| (e.start - cx.now).num_seconds() as f64 / 60.0);
             let left = left.filter(|_| r[3] > super::column::cell(cx.size) + line / 2.0);
+            // 2x1 with its room: two lines of the next event's title under the countdown.
+            let title = next.map(|e| e.title).filter(|_| ui.caption.is_some() && r[3] >= super::column::cell(cx.size) + 3.0 * line + 4.0);
+            let below = if title.is_some() { 2.0 * line + 4.0 } else { 0.0 };
+            let r = [r[0], r[1], r[2], r[3] - below];
             let b = [r[0] + 4.0, r[1] + 4.0, r[2] - 8.0, r[3] - 8.0 - if left.is_some() { line } else { 0.0 }];
             ui.quad(Quad::new(b[0], b[1], b[2], b[3], cx.theme.card_hover).radius(9.0));
             let wd = format::weekday_short(cx.lang, cx.now.weekday().num_days_from_monday()).to_uppercase();
@@ -174,6 +182,21 @@ impl DockWidget for Calendar {
             if let Some(m) = left {
                 let soon = m > 0.0 && m <= 10.0;
                 ui.fit(&format::countdown(cx.lang, m, true), cx.size.small, 600, r, r[1] + r[3] - 3.0 - line / 2.0, if soon { RED } else { EVENT_BLUE });
+            }
+            if let Some(t) = title {
+                // Word-wrapped on two centred lines; what does not fit goes on the second, ellipsized by `fit`.
+                let (size, room) = (cx.size.small, r[2] - 6.0);
+                let mut lines = [String::new(), String::new()];
+                for word in t.split_whitespace() {
+                    let k = usize::from(!lines[1].is_empty() || (!lines[0].is_empty() && ui.measure(&format!("{} {word}", lines[0]), size, 500) > room));
+                    if !lines[k].is_empty() {
+                        lines[k].push(' ');
+                    }
+                    lines[k].push_str(word);
+                }
+                for (i, l) in lines.iter().enumerate() {
+                    ui.fit(l, size, 500, r, r[1] + r[3] + 2.0 + line * (i as f32 + 0.5), muted);
+                }
             }
             return;
         }

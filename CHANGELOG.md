@@ -5,7 +5,7 @@ Ogni sezione `## <versione>` è mostrata nell'app (Impostazioni › Info) al pri
 ## 3.0.30
 - Nuova opzione «Vetro pulito» (Impostazioni › Aspetto): sfondo nitido al centro della barra, rifrazione solo sul bordo, niente riflessi, barra che non si gonfia e icone che seguono il cursore senza ritardo. Da spenta, l’aspetto resta quello di prima.
 - La barra reagisce prima quando ci arrivi sopra con il mouse.
-- Con la barra a sinistra o a destra i widget sono disegnati per il verticale: icona sopra e valore sotto, tutti della stessa larghezza, senza testi tagliati.
+- Con la barra a sinistra o a destra i widget sono disegnati per il verticale: icona sopra e valore sotto, tutti della stessa larghezza, senza testi tagliati. Un widget in misura 2x1 o 3x1 è più alto della 1x1: icona più grande, valore e nome del widget. Il calendario mostra anche il titolo del prossimo evento, l’orologio ha l’ora più grande, Wi-Fi e microfono mostrano il nome della rete o l’app che registra, gli interruttori rapidi uno per riga con il nome.
 - Batteria del PC e dei dispositivi Bluetooth: un anello di carica con il disegno del dispositivo al centro, nei colori della carica. Nella misura 1x1 al centro dell’anello c’è la percentuale, nella 2x1 il disegno. Anche la batteria del PC ora cambia colore.
 - Calendario, orologi, giornata, musica, GitHub e altri widget usano più altezza quando c’è spazio. Se la colonna non entra nello schermo si compattano.
 - Icone nascoste: se un’icona non risponde al clic (Sicurezza di Windows, NVIDIA, Focusrite) si apre la sua app.

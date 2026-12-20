@@ -93,12 +93,15 @@ pub fn alone_width(size: &Size) -> f32 {
     2.0 * PAD + alone_ring(size)
 }
 
-/// `value` in the middle of a ring of diameter `d` (1x1 tiles, where it takes the drawing's place): shrunk to fit
-/// inside the stroke, so « 100% » never touches it.
+/// `value` in the middle of a ring of diameter `d` (1x1 tiles, where it takes the drawing's place): the number alone,
+/// without « % » (the ring already says it is a charge), one size for every level, shrunk only if it would touch the
+/// stroke.
 pub fn inside(ui: &mut Ui, x: f32, cy: f32, d: f32, value: &str, color: Rgba) {
+    let value = value.replace('%', "");
+    let value = value.trim();
     // The inner edge is at 0.8 d; the digits are short, so they can reach close to it at mid-height.
     let room = d * 0.7;
-    let size = (d * 0.36).min(ui.cx.size.font);
+    let size = (d * 0.3).max(8.0).min(ui.cx.size.font - 1.0);
     let w = ui.measure(value, size, 600);
     let size = if w > room { size * room / w } else { size };
     ui.label_ltr(value, size, 600, x - d / 2.0, d, cy, Align::Center, color);
@@ -320,6 +323,7 @@ mod tests {
                     if !side && span == Span::One {
                         let ring = p.quads.iter().find(|q| q.tex[3] == 3.0).map(|q| q.rect).unwrap();
                         let t = p.texts.iter().find(|t| t.text.contains(|c: char| c.is_ascii_digit())).expect("percentage");
+                        assert!(!t.text.contains('%'), "{id}: {}", t.text);
                         let tw = Measure::measure(&mut column::tests::Segoe, &t.text, t.style)[0];
                         let (cx0, mid) = (ring[0] + ring[2] / 2.0, t.x + tw / 2.0);
                         assert!((mid - cx0).abs() < 1.0 && tw <= ring[2] * 0.71, "{id}: {} {tw} in {ring:?}", t.text);

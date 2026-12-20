@@ -432,7 +432,8 @@ impl DockWidget for Metric {
         // The battery's ring takes the place of the icon, and more room than it.
         let d = super::ring_size(cx.size);
         if span == Span::One && self.kind == Kind::Battery {
-            super::devices::alone(ui, r, &value, text_c, bare_battery_ring);
+            // The number in the ring's colour.
+            super::devices::alone(ui, r, &value, color, bare_battery_ring);
             return;
         }
         if span == Span::One {

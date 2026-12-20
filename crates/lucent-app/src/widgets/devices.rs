@@ -101,7 +101,7 @@ pub fn inside(ui: &mut Ui, x: f32, cy: f32, d: f32, value: &str, color: Rgba) {
     let value = value.trim();
     // The inner edge is at 0.8 d; the digits are short, so they can reach close to it at mid-height.
     let room = d * 0.7;
-    let size = (d * 0.3).max(8.0).min(ui.cx.size.font - 1.0);
+    let size = (d * 0.34).max(8.0).min(ui.cx.size.font);
     let w = ui.measure(value, size, 600);
     let size = if w > room { size * room / w } else { size };
     ui.label_ltr(value, size, 600, x - d / 2.0, d, cy, Align::Center, color);
@@ -159,6 +159,10 @@ impl Devices {
         let t = ui.cx.theme;
         let color = if dev.and_then(Self::level).is_some() { t.text } else { t.muted };
         if alone_tile {
+            // The number in the ring's own colour (green, yellow, red, blue while charging); muted with no level.
+            let level = dev.and_then(Self::level);
+            let charging = level.is_some() && dev.is_some_and(|v| flag(v, "charging"));
+            let color = level.map_or(t.muted, |p| battery_color(p, charging));
             alone(ui, r, &value, color, |ui, x, cy, d| Self::ring(ui, dev, x, cy, d, false));
         } else {
             slot(ui, r, &value, color, |ui, x, cy, d| Self::ring(ui, dev, x, cy, d, true));
@@ -324,6 +328,10 @@ mod tests {
                         let ring = p.quads.iter().find(|q| q.tex[3] == 3.0).map(|q| q.rect).unwrap();
                         let t = p.texts.iter().find(|t| t.text.contains(|c: char| c.is_ascii_digit())).expect("percentage");
                         assert!(!t.text.contains('%'), "{id}: {}", t.text);
+                        // In the colour of the charge drawn around it.
+                        if let Some(fill) = p.quads.iter().filter(|q| q.tex[3] == 3.0).nth(1) {
+                            assert_eq!(t.color, fill.fill[0], "{id}: {}", t.text);
+                        }
                         let tw = Measure::measure(&mut column::tests::Segoe, &t.text, t.style)[0];
                         let (cx0, mid) = (ring[0] + ring[2] / 2.0, t.x + tw / 2.0);
                         assert!((mid - cx0).abs() < 1.0 && tw <= ring[2] * 0.71, "{id}: {} {tw} in {ring:?}", t.text);

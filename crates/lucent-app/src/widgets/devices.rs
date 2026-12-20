@@ -82,6 +82,35 @@ pub fn slot_width(m: &mut dyn Measure, widest: &str, size: &Size) -> f32 {
     PAD + ring_size(size) + GAP + text_w(m, widest, size.font, 600) + 2.0 + END
 }
 
+/// Diameter of a 1x1 tile's ring: 2 px from the tile's edges, larger than beside a reading, so the
+/// percentage inside stays readable on the low bars.
+fn alone_ring(size: &Size) -> f32 {
+    super::tile_height(size) - 4.0
+}
+
+/// Width of a 1x1 ring tile: the ring alone, its reading inside, the same margin on both sides.
+pub fn alone_width(size: &Size) -> f32 {
+    2.0 * PAD + alone_ring(size)
+}
+
+/// `value` in the middle of a ring of diameter `d` (1x1 tiles, where it takes the drawing's place): shrunk to fit
+/// inside the stroke, so « 100% » never touches it.
+pub fn inside(ui: &mut Ui, x: f32, cy: f32, d: f32, value: &str, color: Rgba) {
+    // The inner edge is at 0.8 d; the digits are short, so they can reach close to it at mid-height.
+    let room = d * 0.7;
+    let size = (d * 0.36).min(ui.cx.size.font);
+    let w = ui.measure(value, size, 600);
+    let size = if w > room { size * room / w } else { size };
+    ui.label_ltr(value, size, 600, x - d / 2.0, d, cy, Align::Center, color);
+}
+
+/// A 1x1 tile on a top / bottom bar: the ring (drawn by `ring`, without the device) centred in `r`, its reading inside.
+pub fn alone(ui: &mut Ui, r: [f32; 4], value: &str, color: Rgba, ring: impl FnOnce(&mut Ui, f32, f32, f32)) {
+    let (d, x, cy) = (alone_ring(ui.cx.size), r[0] + r[2] / 2.0, r[1] + r[3] / 2.0);
+    ring(ui, x, cy, d);
+    inside(ui, x, cy, d, value, color);
+}
+
 /// A ring (drawn by `ring` at its centre and diameter) and its reading in `r`, one over the other on a side bar.
 pub fn slot(ui: &mut Ui, r: [f32; 4], value: &str, color: Rgba, ring: impl FnOnce(&mut Ui, f32, f32, f32)) {
     if ui.side.is_some() {
@@ -111,19 +140,26 @@ impl Devices {
         }
     }
 
-    /// `dev` None = the empty state: a mouse in an empty ring.
-    fn ring(ui: &mut Ui, dev: Option<&Value>, x: f32, cy: f32, d: f32) {
+    /// `dev` None = the empty state: a mouse in an empty ring. `drawing` false: the ring alone (1x1, its reading inside).
+    fn ring(ui: &mut Ui, dev: Option<&Value>, x: f32, cy: f32, d: f32, drawing: bool) {
         let level = dev.and_then(Self::level);
         let charging = level.is_some() && dev.is_some_and(|v| flag(v, "charging"));
         ui.ring(x, cy, d, level.map(|p| p as f32 / 100.0), charging, battery_color(level.unwrap_or(0.0), charging));
-        ring_icon(ui, dev.map_or("mouse", |v| text(v, "kind")), x, cy, d);
+        if drawing {
+            ring_icon(ui, dev.map_or("mouse", |v| text(v, "kind")), x, cy, d);
+        }
     }
 
-    fn slot(ui: &mut Ui, r: [f32; 4], dev: Option<&Value>) {
+    /// One device in `r`; `alone`: a 1x1 tile on a top / bottom bar, the percentage in the ring instead of the drawing.
+    fn slot(ui: &mut Ui, r: [f32; 4], dev: Option<&Value>, alone_tile: bool) {
         let value = Self::reading(ui.cx, dev);
         let t = ui.cx.theme;
         let color = if dev.and_then(Self::level).is_some() { t.text } else { t.muted };
-        slot(ui, r, &value, color, |ui, x, cy, d| Self::ring(ui, dev, x, cy, d));
+        if alone_tile {
+            alone(ui, r, &value, color, |ui, x, cy, d| Self::ring(ui, dev, x, cy, d, false));
+        } else {
+            slot(ui, r, &value, color, |ui, x, cy, d| Self::ring(ui, dev, x, cy, d, true));
+        }
     }
 
     /// Devices shown: one per slot of the span, no more than there are.
@@ -145,6 +181,9 @@ impl DockWidget for Devices {
 
     fn width(&mut self, cx: &Cx, m: &mut dyn Measure, span: Span, size: &Size) -> f32 {
         // An Xbox pad's level is approximate: room for its « ~ ».
+        if span == Span::One {
+            return alone_width(size);
+        }
         let about = cx.data.get("batteries").as_array().is_some_and(|l| l.iter().any(|d| flag(d, "about")));
         slot_width(m, if about { "~100%" } else { WIDEST }, size) * Self::shown(cx, span) as f32
     }
@@ -157,7 +196,7 @@ impl DockWidget for Devices {
         if let Some(span) = ui.side {
             let n = Self::shown(ui.cx, span).min((r[3] / super::column::cell(ui.cx.size)).floor() as usize).max(1);
             for i in 0..n {
-                Self::slot(ui, super::column::row(r, i, n), list.get(i));
+                Self::slot(ui, super::column::row(r, i, n), list.get(i), false);
             }
             return;
         }
@@ -167,7 +206,7 @@ impl DockWidget for Devices {
             // Reading order: the first device at the reading start.
             let k = if ui.rtl() { shown - 1 - i } else { i };
             let b = [r[0] + step * k as f32, r[1], step, r[3]];
-            Self::slot(ui, b, list.get(i));
+            Self::slot(ui, b, list.get(i), span == Span::One);
             // Hovered: the device's name; at 1x1 every device with its charge, since only the first one shows.
             if ui.hovered(b) && !list.is_empty() {
                 let entry = |d: &Value| match Self::level(d) {
@@ -207,7 +246,7 @@ impl DockWidget for Devices {
             let w = r[2] / row.len() as f32;
             for (i, d) in row.iter().enumerate() {
                 let x = ui.at(r, w * i as f32, w);
-                Self::ring(ui, Some(d), x + w / 2.0, y + 4.0 + BIG_RING / 2.0, BIG_RING);
+                Self::ring(ui, Some(d), x + w / 2.0, y + 4.0 + BIG_RING / 2.0, BIG_RING, true);
                 let color = if Self::level(d).is_some() { text_c } else { muted_c };
                 ui.label_ltr(&Self::reading(cx, Some(d)), 15.0, 600, x, w, y + BIG_RING + 18.0, Align::Center, color);
                 ui.label(text(d, "name"), 11.0, 400, x + 4.0, w - 8.0, y + BIG_RING + 35.0, Align::Center, muted_c);
@@ -275,6 +314,16 @@ mod tests {
                     let mut ui = Ui::new(&mut p, &mut m, &mut input, &mut acts, &cx, 1.0);
                     ui.side = side.then_some(span);
                     w.tile(&mut ui, r, if side { Span::One } else { span });
+                    // A 1x1 tile on a top / bottom bar: no drawing in the ring, its percentage there instead.
+                    let drawings = ui.icons.iter().filter(|k| !k.contains("zap")).count();
+                    assert_eq!(drawings == 0, !side && span == Span::One, "{id} {span:?} side {side}: {:?}", ui.icons);
+                    if !side && span == Span::One {
+                        let ring = p.quads.iter().find(|q| q.tex[3] == 3.0).map(|q| q.rect).unwrap();
+                        let t = p.texts.iter().find(|t| t.text.contains(|c: char| c.is_ascii_digit())).expect("percentage");
+                        let tw = Measure::measure(&mut column::tests::Segoe, &t.text, t.style)[0];
+                        let (cx0, mid) = (ring[0] + ring[2] / 2.0, t.x + tw / 2.0);
+                        assert!((mid - cx0).abs() < 1.0 && tw <= ring[2] * 0.71, "{id}: {} {tw} in {ring:?}", t.text);
+                    }
                     let arcs: Vec<&Quad> = p.quads.iter().filter(|q| q.tex[3] == 3.0).collect();
                     assert!(arcs.len() >= 2, "{id} {span:?}");
                     for q in &arcs {

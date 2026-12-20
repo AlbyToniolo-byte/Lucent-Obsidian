@@ -54,9 +54,6 @@ const DEBOUNCE: Duration = Duration::from_millis(300);
 pub const ISSUES_URL: &str = "https://github.com/AlbyToniolo-byte/lucent-obsidian/issues/new";
 pub const GITHUB_URL: &str = "https://github.com/AlbyToniolo-byte/Lucent-Obsidian";
 const CREDITS_URL: &str = "https://github.com/AlbyToniolo-byte/lucent-obsidian/blob/main/CREDITS.md";
-const THANKS_URL: &str = "https://github.com/AlbyToniolo-byte/lucent-obsidian#thanks";
-/// GitHub users who reported bugs (the README's « Thanks » list).
-const BUG_REPORTERS: &[&str] = &["antocaffa", "Danat3", "danielc1304", "DejaVuDarren", "dxrksin", "F1nty-tech", "gethetheh", "IMMENSE-BUILDER", "Itsdawid14", "knmaomao", "Mete682", "mitoisgrowing", "ppholl", "SifouByte", "tideter", "TotallyNotSeif", "worldwide22", "xoteqh", "zoyadzaka"];
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Tab {
@@ -1439,7 +1436,6 @@ fn build() -> Table {
     b.sec(Raw("Lucent Obsidian"), None);
     b.row(K("report.title"), Some("report.rowHint"), Ctl::Actions(&[(K("report.open"), Cmd::Url(ISSUES_URL))]));
     b.row(Raw("GitHub"), None, Ctl::Actions(&[(Raw("github.com/AlbyToniolo-byte/Lucent-Obsidian"), Cmd::Url(GITHUB_URL))]));
-    b.row(K("settings.thanks"), None, Ctl::Info(|_| BUG_REPORTERS.join(" · "), Some((K("report.open"), Cmd::Url(THANKS_URL)))));
     b.row(Native(Text::Credits), None, Ctl::Info(|_| "Orchard Core · BSD 3-Clause".into(), Some((K("report.open"), Cmd::Url(CREDITS_URL)))));
     b.t
 }

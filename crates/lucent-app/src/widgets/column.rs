@@ -113,6 +113,11 @@ impl Ui<'_> {
         (r[0] + r[2] / 2.0, top + s / 2.0, s)
     }
 
+    /// A 2x1 / 3x1 tile on a side bar that has its room (not squeezed back to one cell).
+    pub fn tall(&self, r: [f32; 4]) -> bool {
+        self.caption.is_some() && r[3] >= cell(self.cx.size) * 1.5
+    }
+
     /// The place of a tile's lone icon of `size` (no reading under it): its centre and size. A 2x1 / 3x1 tile on a
     /// side bar, with its room, grows the icon and writes the widget's name under it.
     pub fn lone(&mut self, r: [f32; 4], size: f32) -> (f32, f32, f32) {

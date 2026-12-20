@@ -755,9 +755,14 @@ fn chosen_toggles(cx: &Cx) -> Vec<&'static str> {
     if chosen.is_empty() { vec!["wifi", "bluetooth", "hotspot", "focus"] } else { chosen }
 }
 
+/// A toggle's row in a tall side tile: its glyph over its name.
+const TALL_PILL: f32 = 38.0;
+
 impl DockWidget for Toggles {
-    fn side_height(&mut self, cx: &Cx, _span: Span, _cell: f32) -> f32 {
-        super::column::grid_height(chosen_toggles(cx).len())
+    /// Two by two at 1x1; larger, one per row with its name, at 2x1 / 3x1.
+    fn side_height(&mut self, cx: &Cx, span: Span, _cell: f32) -> f32 {
+        let n = chosen_toggles(cx).len();
+        if span == Span::One { super::column::grid_height(n) } else { n as f32 * TALL_PILL + 8.0 }
     }
 
     fn tile(&mut self, ui: &mut Ui, r: [f32; 4], span: Span) {
@@ -765,7 +770,9 @@ impl DockWidget for Toggles {
         ui.card(r, false);
         let last = cx.data.sample();
         let pad = 4.0;
-        let show_label = span == Span::Three;
+        // A tall side tile has the room for the names, one toggle per row.
+        let tall = ui.side.is_some() && ui.caption.is_some() && r[3] >= chosen_toggles(cx).len() as f32 * TALL_PILL;
+        let show_label = span == Span::Three || tall;
         let net = last.map_or("wifi", |s| text(s, "networkType"));
         let dnd = self.dnd.unwrap_or(cx.settings.do_not_disturb);
         let chosen = chosen_toggles(cx);
@@ -785,7 +792,12 @@ impl DockWidget for Toggles {
         let n = count as f32;
         let w = (r[2] - pad * 2.0 - (n - 1.0) * 4.0) / n;
         for (i, (g, label, on, id)) in pills.into_iter().enumerate() {
-            let pr = if ui.side.is_some() { super::column::grid(ui, r, i, count) } else { [ui.at(r, pad + i as f32 * (w + 4.0), w), r[1] + pad, w, r[3] - pad * 2.0] };
+            let pr = if tall {
+                let row = super::column::row([r[0] + 4.0, r[1] + 4.0, r[2] - 8.0, r[3] - 8.0], i, count);
+                [row[0], row[1] + 1.0, row[2], row[3] - 2.0]
+            } else if ui.side.is_some() {
+                super::column::grid(ui, r, i, count)
+            } else { [ui.at(r, pad + i as f32 * (w + 4.0), w), r[1] + pad, w, r[3] - pad * 2.0] };
             let (x, w) = (pr[0], pr[2]);
             let hover = ui.hovered(pr) && on.is_some();
             let fill = if on == Some(true) { cx.theme.accent } else if hover { cx.theme.card_hover } else { [0.0; 4] };
@@ -794,7 +806,11 @@ impl DockWidget for Toggles {
             let cy = pr[1] + pr[3] / 2.0;
             if show_label {
                 ui.glyph(g, 15.0, x + w / 2.0, cy - crate::widgets::ls(6.0), color);
-                ui.label(label, cx.size.small - 1.0, 400, x + 2.0, w - 4.0, cy + crate::widgets::ls(9.0), Align::Center, color);
+                if tall {
+                    ui.fit(label, cx.size.small - 1.0, 400, pr, cy + crate::widgets::ls(9.0), color);
+                } else {
+                    ui.label(label, cx.size.small - 1.0, 400, x + 2.0, w - 4.0, cy + crate::widgets::ls(9.0), Align::Center, color);
+                }
             } else {
                 ui.glyph(g, pr[3].min(16.0) - 1.0, x + w / 2.0, cy, color);
             }
@@ -908,6 +924,35 @@ impl DockWidget for Wifi {
         let color = if on == Some(false) && !ethernet { cx.theme.faint } else { cx.theme.text };
         let cy = r[1] + r[3] / 2.0;
         let one = span == Span::One;
+        let title = if ethernet { "Ethernet".to_string() } else { current.map_or_else(|| cx.t("toggle.wifi").to_string(), |n| text(n, "ssid").to_string()) };
+        let sub = if ethernet {
+            cx.t("net.connectedShort").to_string()
+        } else if on == Some(false) {
+            cx.t("net.wifiOff").to_string()
+        } else if current.is_some() {
+            format!("{} %", signal.round())
+        } else {
+            cx.t("net.notConnected").to_string()
+        };
+        // A tall side tile: a larger glyph over its bars, then the network's name and the signal.
+        if ui.tall(r) {
+            let (size, line) = (cx.size, super::column::line(cx.size));
+            let bars = if ethernet { 0.0 } else { 11.0 };
+            // As large as the tile allows on the low bars.
+            let g = (r[3] - 8.0 - bars - 6.0 - 2.0 * line).clamp(14.0, 26.0);
+            let top = r[1] + (r[3] - g - bars - 6.0 - 2.0 * line) / 2.0;
+            let x = r[0] + r[2] / 2.0;
+            ui.glyph(if ethernet { glyph::ETHERNET } else { glyph::WIFI }, g, x, top + g / 2.0, color);
+            for k in 0..(if ethernet { 0 } else { 4 }) {
+                let h = 3.0 + k as f32 * 2.0;
+                let c = if k < lit { cx.theme.accent } else { cx.theme.track };
+                ui.quad(lucent_render::Quad::new(x - 7.5 + k as f32 * 4.5, top + g + bars - h, 3.0, h, c).radius(1.0));
+            }
+            let y = top + g + bars + 6.0;
+            ui.fit(&title, size.small + 1.0, 600, r, y + line / 2.0, cx.theme.text);
+            ui.fit(&sub, size.small, 400, r, y + line * 1.5, cx.theme.muted);
+            return;
+        }
         let gx = if one { r[0] + r[2] / 2.0 } else { ui.at(r, 10.0, 18.0) + 9.0 };
         ui.glyph(if ethernet { glyph::ETHERNET } else { glyph::WIFI }, 17.0, gx, if one { cy - crate::widgets::ls(4.0) } else { cy }, color);
         // Four signal bars under the glyph (1x1) or after the text (wider).
@@ -921,16 +966,6 @@ impl DockWidget for Wifi {
             }
         }
         if !one {
-            let title = if ethernet { "Ethernet".to_string() } else { current.map_or_else(|| cx.t("toggle.wifi").to_string(), |n| text(n, "ssid").to_string()) };
-            let sub = if ethernet {
-                cx.t("net.connectedShort").to_string()
-            } else if on == Some(false) {
-                cx.t("net.wifiOff").to_string()
-            } else if current.is_some() {
-                format!("{} %", signal.round())
-            } else {
-                cx.t("net.notConnected").to_string()
-            };
             let x = 10.0 + 18.0 + 8.0;
             super::utility::two_lines(ui, r, x, r[2] - x - 34.0, &title, &sub);
         }

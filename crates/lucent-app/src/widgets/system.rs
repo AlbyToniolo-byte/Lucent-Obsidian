@@ -159,11 +159,16 @@ pub fn metric_png(key: &str) -> Option<&'static [u8]> {
 
 /// The PC's charge ring with the laptop in it.
 fn battery_ring(ui: &mut Ui, x: f32, cy: f32, d: f32) {
+    bare_battery_ring(ui, x, cy, d);
+    super::devices::ring_icon(ui, "computer", x, cy, d);
+}
+
+/// The ring alone: a 1x1 tile puts the percentage in it instead of the laptop.
+fn bare_battery_ring(ui: &mut Ui, x: f32, cy: f32, d: f32) {
     let last = ui.cx.data.sample();
     let color = Kind::Battery.color(ui.cx);
     let level = last.and_then(|s| num(s, "batteryPercent")).map(|p| p as f32 / 100.0);
     ui.ring(x, cy, d, level, last.is_some_and(|s| flag(s, "charging")), color);
-    super::devices::ring_icon(ui, "computer", x, cy, d);
 }
 
 /// Icon + value capsule width (`WidgetCard fit="value"`: 4 px 8 px padding, 16 px icon, 8 px gap).
@@ -371,7 +376,7 @@ impl DockWidget for Metric {
 
     fn width(&mut self, cx: &Cx, m: &mut dyn Measure, span: Span, size: &Size) -> f32 {
         if span == Span::One && self.kind == Kind::Battery {
-            return super::devices::slot_width(m, &self.kind.widest(cx), size);
+            return super::devices::alone_width(size);
         }
         if span == Span::One && self.kind != Kind::Storage { fit_width(m, &self.kind.widest(cx), size) } else { span_width(size, span) }
     }
@@ -427,7 +432,7 @@ impl DockWidget for Metric {
         // The battery's ring takes the place of the icon, and more room than it.
         let d = super::ring_size(cx.size);
         if span == Span::One && self.kind == Kind::Battery {
-            super::devices::slot(ui, r, &value, text_c, battery_ring);
+            super::devices::alone(ui, r, &value, text_c, bare_battery_ring);
             return;
         }
         if span == Span::One {

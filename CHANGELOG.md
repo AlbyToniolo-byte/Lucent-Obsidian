@@ -6,14 +6,14 @@ Ogni sezione `## <versione>` è mostrata nell'app (Impostazioni › Info) al pri
 - Nuova opzione «Vetro pulito» (Impostazioni › Aspetto): sfondo nitido al centro della barra, rifrazione solo sul bordo, niente riflessi, barra che non si gonfia e icone che seguono il cursore senza ritardo. Da spenta, l’aspetto resta quello di prima.
 - La barra reagisce prima quando ci arrivi sopra con il mouse.
 - Con la barra a sinistra o a destra i widget sono disegnati per il verticale: icona sopra e valore sotto, tutti della stessa larghezza, senza testi tagliati.
-- Batteria del PC e dei dispositivi Bluetooth: un anello di carica con il disegno del dispositivo al centro, nei colori della carica. Anche la batteria del PC ora cambia colore.
+- Batteria del PC e dei dispositivi Bluetooth: un anello di carica con il disegno del dispositivo al centro, nei colori della carica. Nella misura 1x1 al centro dell’anello c’è la percentuale, nella 2x1 il disegno. Anche la batteria del PC ora cambia colore.
 - Calendario, orologi, giornata, musica, GitHub e altri widget usano più altezza quando c’è spazio. Se la colonna non entra nello schermo si compattano.
 - Icone nascoste: se un’icona non risponde al clic (Sicurezza di Windows, NVIDIA, Focusrite) si apre la sua app.
 - Icone nascoste: il clic funziona anche sulle app avviate prima di Lucent che non avevano ancora annunciato la loro icona.
 - Un’app fissata di cui non si riesce a leggere il programma non compare più con una seconda icona quando è aperta.
 - «Visibile nelle catture»: la barra di Windows non resta più impressa nel vetro.
 - Il dock continua ad aggiornarsi durante le animazioni delle finestre diverse dal Genio.
-- Impostazioni › Info: il collegamento GitHub apre il repository di questa versione. Tolti Ko-fi e il server Discord del progetto originale, anche dal menu Lucent e dal widget «Link di Lucent».
+- Impostazioni › Info: il collegamento GitHub apre il repository di questa versione. Tolti Ko-fi e il server Discord del progetto originale, anche dal menu Lucent e dal widget «Link di Lucent». Tolto anche l’elenco di chi aveva segnalato errori al progetto originale.
 
 ## 3.0.29
 - Nel widget Volume compatto le percentuali a una o due cifre sono più grandi, senza spostare gli altri widget.

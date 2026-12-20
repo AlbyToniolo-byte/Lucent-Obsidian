@@ -116,7 +116,6 @@ pub const NATIVE: &[(&str, &str, &str)] = &[
     ("widget.wifi.desc", "The network in use, its signal, and the network list", "Le réseau utilisé, son signal et la liste des réseaux"),
     ("net.notConnected", "Not connected", "Non connecté"),
     ("net.connectedShort", "Connected", "Connecté"),
-    ("settings.thanks", "Thanks to everyone who reported bugs", "Merci à tous ceux qui ont signalé des bugs"),
     ("menu.unpinStart", "Unpin from Start menu", "Détacher du menu Démarrer"),
     ("menu.pinBoth", "Pin to dock and Start menu", "Épingler au dock et au menu Démarrer"),
     ("menu.startPicture", "Image or GIF…", "Image ou GIF…"),

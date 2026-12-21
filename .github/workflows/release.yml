@@ -1,8 +1,15 @@
 name: release
-# Manual only: Actions › release › Run workflow. Builds and signs the installer with the fork's key (repository secrets
-# TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD, the same as AlbyToniolo-byte/Lucent) and makes a
-# release v<version>. A draft unless « publish » is ticked: a draft is not « latest », so no installed copy sees it.
+# By itself: a merge on main that raises the version in Cargo.toml is published once « build » is green on that commit
+# (tests, installer, upgrade tests), with its CHANGELOG.md section as notes. Any other merge publishes nothing.
+# By hand: Actions › release › Run workflow. A draft unless « publish » is ticked: a draft is not « latest », so no
+# installed copy sees it, and the automatic release leaves a version that has one alone.
+# Signed with the fork's key (repository secrets TAURI_SIGNING_PRIVATE_KEY and TAURI_SIGNING_PRIVATE_KEY_PASSWORD, the
+# same as AlbyToniolo-byte/Lucent), checked against the updater's public key before anything is tagged or released.
 on:
+  workflow_run:
+    workflows: [build]
+    types: [completed]
+    branches: [main]
   workflow_dispatch:
     inputs:
       publish:
@@ -14,11 +21,39 @@ on:
         default: ""
 permissions:
   contents: write
+# One at a time: two quick merges must not both publish the same version.
+concurrency:
+  group: release
+  cancel-in-progress: false
 jobs:
-  release:
-    runs-on: windows-latest
+  plan:
+    # Only a push on main itself: a pull request's build (a fork's branch can be called « main » too) must never reach
+    # the signing key.
+    if: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push' && github.event.workflow_run.head_branch == 'main' && github.event.workflow_run.head_repository.full_name == github.repository }}
+    runs-on: ubuntu-latest
+    outputs:
+      publish: ${{ steps.plan.outputs.publish }}
+      notes: ${{ steps.plan.outputs.notes }}
     steps:
       - uses: actions/checkout@v4
+        with: { ref: "${{ github.event.workflow_run.head_sha }}" }
+      - id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases" --jq '.[].tag_name' > "$RUNNER_TEMP/tags"
+          bash scripts/release-plan.sh < "$RUNNER_TEMP/tags"
+  release:
+    needs: plan
+    if: ${{ !cancelled() && (github.event_name == 'workflow_dispatch' || needs.plan.outputs.publish == 'true') }}
+    runs-on: windows-latest
+    env:
+      NOTES: ${{ github.event_name == 'workflow_dispatch' && inputs.notes || needs.plan.outputs.notes }}
+      PUBLISH: ${{ github.event_name == 'workflow_dispatch' && inputs.publish || needs.plan.outputs.publish == 'true' }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: "${{ github.event.workflow_run.head_sha || github.sha }}" }
       - uses: dtolnay/rust-toolchain@stable
       - uses: swatinem/rust-cache@v2
         with: { cache-directories: C:/BuildCache/lucent-optimized }
@@ -32,16 +67,19 @@ jobs:
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-          NOTES: ${{ inputs.notes }}
         run: |
           Remove-Item -Recurse -Force C:/BuildCache/lucent-optimized/dist/bundle -ErrorAction Ignore
           ./scripts/build-release.ps1 -Sign -Notes "$env:NOTES" -MakeNsis "C:\Program Files (x86)\NSIS\makensis.exe"
+      - name: Check the signature
+        shell: powershell
+        run: |
+          $version = ((cargo metadata --format-version 1 --no-deps | ConvertFrom-Json).packages | Where-Object name -eq "lucent-app").version
+          node scripts/check-release.mjs C:/BuildCache/lucent-optimized/dist/bundle/nsis $version
+          if ($LASTEXITCODE -ne 0) { throw "the release does not check out" }
       - name: Release
         shell: powershell
         env:
           GH_TOKEN: ${{ github.token }}
-          PUBLISH: ${{ inputs.publish }}
-          NOTES: ${{ inputs.notes }}
         run: |
           $meta = cargo metadata --format-version 1 --no-deps | ConvertFrom-Json
           $version = ($meta.packages | Where-Object name -eq "lucent-app").version
@@ -50,9 +88,14 @@ jobs:
           # @(...) around the if: an if returning @("--draft") yields the bare string, which @draft splats letter by letter.
           $draft = @(if ($env:PUBLISH -ne "true") { "--draft" })
           # The tag first, on the commit built (kept when a failed run already pushed it).
-          git ls-remote --exit-code --tags origin "refs/tags/v$version" | Out-Null
-          if ($LASTEXITCODE -ne 0) {
-            git tag "v$version" $env:GITHUB_SHA
+          # On another commit it is somebody else's: the release would claim a source it was not built from.
+          $sha = git rev-parse HEAD
+          $tagged = git ls-remote --tags origin "refs/tags/v$version"
+          if ($LASTEXITCODE -ne 0) { throw "git ls-remote failed" }
+          if ($tagged) {
+            if (($tagged -split "\s")[0] -ne $sha) { throw "v$version is already on another commit" }
+          } else {
+            git tag "v$version" $sha
             git push origin "v$version"
             if ($LASTEXITCODE -ne 0) { throw "tag push failed" }
           }

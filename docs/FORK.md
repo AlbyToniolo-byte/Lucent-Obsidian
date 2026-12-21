@@ -117,6 +117,9 @@ The UI follows the **WinGlass** fork's look. Upstream restyles of these areas ar
   (1920x1059) made a rebuilt dock draw its capsule below the window: it vanished on a material switch.
 - Live glass: a dock slid off every screen is not a capture failure (retried at 100 ms, no backoff). « Visible
   in captures » takes a new still on every reveal. The glass status row says why the capture is idle.
+- A closing panel (Settings and every other `Panel`) is hidden and waits one DWM composition (`DwmFlush`) before
+  its swapchain and window go (`Drop for Panel`, panel.rs): closed while still on screen, Settings sometimes froze
+  the screen, went black ~1 s and crashed dwm.exe in udwm.dll (2026-12-21).
 
 ## Links
 - README.md links to this fork’s releases so users install the matching updater. Keep upstream attribution and CREDITS.md, and omit upstream contributor lists, thanks, chat and donation links.

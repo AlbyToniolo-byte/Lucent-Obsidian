@@ -498,6 +498,13 @@ impl Panel {
 
 impl Drop for Panel {
     fn drop(&mut self) {
+        // Out of DWM's composition before the fields go: the swapchain is released, then the window destroyed, while it
+        // was still on screen. Closing Settings that way froze the screen, went black ~1 s and closed: dwm.exe crashed in
+        // udwm.dll (0xc0000005, Application log) and restarted. Hidden and one composition later, DWM no longer holds it.
+        if self.shown {
+            crate::overlay::hide(self.hwnd);
+            let _ = unsafe { windows::Win32::Graphics::Dwm::DwmFlush() };
+        }
         crate::overlay::keep_on_top(self.hwnd, false);
         crate::overlay::keep_on_desktop(self.hwnd, false);
         // A floating card that closes ends its own capture thread.

@@ -2,6 +2,9 @@
 
 Ogni sezione `## <versione>` è mostrata nell'app (Impostazioni › Info) al primo avvio dopo l'aggiornamento a quella versione. Una voce per riga, con il trattino.
 
+## 3.0.31
+- Chiudere le Impostazioni (o un altro pannello di Lucent) non blocca più lo schermo e non lo fa diventare nero per un secondo: la finestra sparisce prima di essere distrutta, così Windows non va più in crash.
+
 ## 3.0.30
 - Nuova opzione «Vetro pulito» (Impostazioni › Aspetto): sfondo nitido al centro della barra, rifrazione solo sul bordo, niente riflessi, barra che non si gonfia e icone che seguono il cursore senza ritardo. Da spenta, l’aspetto resta quello di prima.
 - La barra reagisce prima quando ci arrivi sopra con il mouse.

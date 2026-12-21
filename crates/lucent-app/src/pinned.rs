@@ -129,10 +129,34 @@ pub enum Out {
 
 /// The media player's large card, CSS px.
 const BIG: (f32, f32) = (340.0, 150.0);
-/// The closed notch: a small pill under the top edge, CSS px (without the tuck).
-const PILL: (f32, f32) = (230.0, 32.0);
+/// The closed notch: a small pill under the top edge as wide as what it shows (`rest_width`), this one when that is
+/// nothing, CSS px (without the tuck).
+const PILL: (f32, f32) = (96.0, 32.0);
 /// The closed pill while a lyrics line is sung: room for the line between the track buttons and the end.
-const LYRIC_PILL_W: f32 = 380.0;
+const LYRIC_PILL_W: f32 = 392.0;
+/// The closed pill's track buttons and play bars: where they start and where the rest may begin, CSS px. The margin
+/// beside them is where the cursor opens the notch (over the buttons it stays closed, to be clicked).
+const MEDIA_X: f32 = 12.0;
+const MEDIA_END: f32 = 114.0;
+/// Room for the volume just turned.
+const LEVEL_W: f32 = 120.0;
+/// The unread count chip, CSS px wide.
+const UNREAD_W: f32 = 34.0;
+
+/// The closed pill's width for what it shows: the track buttons, then the volume or the sung line, then `chips` (their
+/// total width). No empty stretch in it: the pill is centred on the screen, and what it shows looks centred too.
+fn rest_width(media: bool, level: bool, sings: bool, call: bool, chips: f32) -> f32 {
+    let w = match (media, chips > 0.0) {
+        (false, false) => PILL.0,
+        (false, true) => chips + 16.0,
+        // As much room after the bars as before the buttons.
+        (true, false) => MEDIA_END + MEDIA_X,
+        (true, true) => MEDIA_END + chips + 8.0,
+    };
+    let w = if level { w + LEVEL_W } else { w };
+    // A call widens the lyrics pill by its chip; the other chips take from the line.
+    if sings { w.max(LYRIC_PILL_W + if call { CALL_W } else { 0.0 }) } else { w }
+}
 /// The open notch: its header row, the page row under it, the inner margin and the gap between pages, CSS px.
 const HEAD_H: f32 = 40.0;
 const SLOT_H: f32 = 150.0;
@@ -409,7 +433,8 @@ impl Pinned {
         crate::overlay::keep_on_top(self.panel.hwnd, on || self.item.widget == "media");
         let c = card(&self.item, size);
         if on {
-            self.layout_notch(size);
+            // What it shows is only known at its first frame.
+            self.layout_notch(size, PILL.0);
         } else {
             self.release_notch(c);
         }
@@ -428,11 +453,9 @@ impl Pinned {
 
     /// The notch: a window of its open size hung at the top centre of its screen (placed only when that changes), and
     /// inside it the shape for the current growth, centred.
-    fn layout_notch(&mut self, size: &Size) {
+    fn layout_notch(&mut self, size: &Size, rest_w: f32) {
         self.tile = card(&self.item, size);
-        let rest = if self.sings { (LYRIC_PILL_W, PILL.1) } else { PILL };
-        // A call widens the pill by its chip.
-        let rest = (rest.0 + if self.call.is_some() { CALL_W } else { 0.0 }, rest.1);
+        let rest = (rest_w, PILL.1);
         self.rest = rest;
         let open = self.open_size();
         let win = (open.0, open.1 + TUCK);
@@ -719,12 +742,17 @@ impl Pinned {
         if in_call != self.call.is_some() {
             self.call = in_call.then(Instant::now);
         }
-        self.layout_notch(style.size);
         let charge = self.charge(data);
         let (g, tab) = (self.grow, self.tab);
         let playing = text(m, "status") == "Playing";
         let thumb = text(m, "thumbnail").to_string();
         let unread = list(data.get("notifications"), "notes").len();
+        // Once shown the track buttons stay: between two tracks the player is empty for a moment, and the notch opened under the click.
+        let has_media = !text(m, "title").is_empty() || !thumb.is_empty() || self.keys[2] > 0.0;
+        // The level the pill is sized for is the one it draws: a wheel notch read below shows at the next frame.
+        let volume = self.vol.level();
+        let chips = if charge.is_some() { BATT_W } else { 0.0 } + if in_call { CALL_W } else { 0.0 } + if unread > 0 { UNREAD_W } else { 0.0 };
+        self.layout_notch(style.size, rest_width(has_media, volume.is_some(), self.sings, in_call, chips));
         let call = self.call.map(|t| (t.elapsed().as_secs_f64(), flag(mic, "muted")));
         let mut call_key = [0.0; 4];
         let names: Vec<String> = self.items().into_iter().map(|it| it.widget).collect();
@@ -739,8 +767,6 @@ impl Pinned {
         let mut scrolled = false;
         let mut slots: Vec<[f32; 4]> = Vec::new();
         let mut keys = [0.0; 4];
-        // Once shown the track buttons stay: between two tracks the player is empty for a moment, and the notch opened under the click.
-        let has_media = !text(m, "title").is_empty() || !thumb.is_empty() || self.keys[2] > 0.0;
         let (mut tab_hit, mut settings) = (None, false);
         // The fork's notch: black, with the playing cover blurred behind it (`App::pinned_event`).
         let (cover, radius) = (self.cover.clone(), self.panel.radius);
@@ -785,16 +811,16 @@ impl Pinned {
                 let cy = r[1] + r[3] / 2.0;
                 if has_media {
                     // Back, the cover (play / pause), forward: they work without opening the notch.
-                    let (back, fwd) = ([ui.at(r, 4.0, 22.0), cy - 11.0, 22.0, 22.0], [ui.at(r, 52.0, 22.0), cy - 11.0, 22.0, 22.0]);
+                    let (back, fwd) = ([ui.at(r, MEDIA_X + 4.0, 22.0), cy - 11.0, 22.0, 22.0], [ui.at(r, MEDIA_X + 52.0, 22.0), cy - 11.0, 22.0, 22.0]);
                     if ui.icon_button(back, glyph::PREV, 10.0, white, None) {
                         ui.act(Act::Media(MediaCommand::Previous));
                     }
                     if ui.icon_button(fwd, glyph::NEXT, 10.0, white, None) {
                         ui.act(Act::Media(MediaCommand::Next));
                     }
-                    keys = [ui.at(r, 0.0, 78.0), r[1], 78.0, r[3]];
-                    let art = [ui.at(r, 28.0, 20.0), cy - 10.0, 20.0, 20.0];
-                    let toggle = [ui.at(r, 27.0, 22.0), cy - 11.0, 22.0, 22.0];
+                    keys = [ui.at(r, MEDIA_X, 78.0), r[1], 78.0, r[3]];
+                    let art = [ui.at(r, MEDIA_X + 28.0, 20.0), cy - 10.0, 20.0, 20.0];
+                    let toggle = [ui.at(r, MEDIA_X + 27.0, 22.0), cy - 11.0, 22.0, 22.0];
                     if thumb.is_empty() || !ui.picture(&crate::island::cover_key(&thumb), &thumb, art, true, 6.0) {
                         ui.music_note(art, muted);
                     }
@@ -805,24 +831,24 @@ impl Pinned {
                     if ui.clicked(toggle) {
                         ui.act(Act::Media(MediaCommand::TogglePlayPause));
                     }
-                    if playing {
-                        // Three still bars: the track plays (no animation: the notch never redraws on its own).
-                        for (i, h) in [7.0f32, 11.0, 8.0].into_iter().enumerate() {
-                            let bx = ui.at(r, 82.0 + i as f32 * 4.0, 2.5);
-                            ui.quad(Quad::new(bx, cy - h / 2.0, 2.5, h, cx.theme.accent).radius(1.25));
-                        }
+                    // Three still bars: the track plays (no animation: the notch never redraws on its own). Paused they are
+                    // dots, in the same place: the buttons must not move under a second click.
+                    for (i, h) in [7.0f32, 11.0, 8.0].into_iter().enumerate() {
+                        let (h, c) = if playing { (h, cx.theme.accent) } else { (2.5, muted) };
+                        let bx = ui.at(r, MEDIA_X + 82.0 + i as f32 * 4.0, 2.5);
+                        ui.quad(Quad::new(bx, cy - h / 2.0, 2.5, h, c).radius(1.25));
                     }
                 }
                 let mut end = r[2] - 8.0;
-                let lyric_end = end - if charge.is_some() { BATT_W } else { 0.0 } - if call.is_some() { CALL_W } else { 0.0 } - if unread > 0 { 34.0 } else { 0.0 } - 8.0;
-                if let Some(v) = vol.level() {
+                let lyric_end = end - chips - 8.0;
+                if let Some(v) = volume {
                     // In the line's place for that moment.
-                    let x = if playing { 100.0 } else { 84.0 };
+                    let x = MEDIA_END;
                     let w = (lyric_end - x).max(60.0);
                     level(ui, v, ui.at(r, x, w), w, cy);
                 } else if let Some((l, t, p, next)) = line.as_ref() {
                     // The sung line, lit as it is sung; too long, it slides across its time (the media tile's way).
-                    let x = if playing { 100.0 } else { 84.0 };
+                    let x = MEDIA_END;
                     let w = (lyric_end - x).max(20.0);
                     let x0 = ui.at(r, x, w);
                     let size = 12.0;
@@ -830,16 +856,15 @@ impl Pinned {
                     let lx = if full_w > w {
                         let off = (full_w - w) * ((p - 0.15) / 0.7).clamp(0.0, 1.0);
                         if cx.rtl { x0 + w - full_w + off } else { x0 - off }
-                    } else if cx.rtl {
-                        x0 + w - full_w
                     } else {
-                        x0
+                        // A short line in the middle of its room: the pill keeps one width from line to line.
+                        x0 + (w - full_w) / 2.0
                     };
                     let drop = 14.0;
                     ui.clipped([x0, r[1], w, r[3]], |ui| {
                         // The old line leaves downward, the new one comes down from the top.
                         if let Some(old) = &prev_line {
-                            let ox = if cx.rtl { x0 + w - ui.measure(old, size, 700).min(w) } else { x0 };
+                            let ox = x0 + (w - ui.measure(old, size, 700).min(w)) / 2.0;
                             ui.label_ltr(old, size, 700, ox, w, cy + drop * slide, Align::Start, tint(1.0 - slide));
                         }
                         ui.karaoke(l, size, 700, lx, cy - drop * (1.0 - slide), tint(slide), *t);
@@ -875,8 +900,8 @@ impl Pinned {
                     ui.wake_in(1.0 - (secs.fract() as f32));
                 }
                 if unread > 0 {
-                    end -= 34.0;
-                    let x = ui.at(r, end, 34.0);
+                    end -= UNREAD_W;
+                    let x = ui.at(r, end, UNREAD_W);
                     ui.glyph(glyph::BELL, 12.0, x + 8.0, cy, white);
                     ui.label_ltr(&unread.min(99).to_string(), 11.0, 600, x + 16.0, 18.0, cy, Align::Start, white);
                 }
@@ -980,6 +1005,9 @@ impl Pinned {
         self.keys = keys;
         self.call_key = call_key;
         self.quiet |= scrolled;
+        if scrolled {
+            self.panel.redraw();
+        }
         // The open notch takes the size its pages asked for (next frame).
         let used_h = if g > 0.85 && tab != 1 { used_h.clamp(if tab == 2 { 0.0 } else { SLOT_H }, SLOT_MAX_H).round() } else { self.slot_h };
         if slot_ws != self.slot_ws || used_h != self.slot_h {
@@ -1137,6 +1165,20 @@ mod tests {
         assert!(!on(json!(["OBS64"])));
         assert!(on(json!(["Discord"])));
         assert!(on(json!(["obs64", "Discord"])));
+    }
+
+    #[test]
+    fn the_closed_notch_is_as_wide_as_what_it_shows() {
+        // Only a track: the same margin on both sides of it.
+        assert_eq!(rest_width(true, false, false, false, 0.0), MEDIA_END + MEDIA_X);
+        assert_eq!(rest_width(true, false, false, false, BATT_W), MEDIA_END + BATT_W + 8.0);
+        assert_eq!(rest_width(false, false, false, true, CALL_W), CALL_W + 16.0);
+        assert_eq!(rest_width(false, false, false, false, 0.0), PILL.0);
+        // The volume and the lyrics still have their room, a call's chip does not take the line's.
+        assert_eq!(rest_width(true, true, false, false, 0.0), MEDIA_END + MEDIA_X + LEVEL_W);
+        assert_eq!(rest_width(true, false, true, true, CALL_W), LYRIC_PILL_W + CALL_W);
+        // The open notch's window always holds it.
+        assert!(rest_width(true, true, true, true, BATT_W + CALL_W + UNREAD_W) <= OPEN_MIN_W);
     }
 
     #[test]

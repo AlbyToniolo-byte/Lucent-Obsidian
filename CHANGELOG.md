@@ -2,6 +2,9 @@
 
 Ogni sezione `## <versione>` è mostrata nell'app (Impostazioni › Info) al primo avvio dopo l'aggiornamento a quella versione. Una voce per riga, con il trattino.
 
+## 3.0.35
+- Il notch chiuso è largo quanto quello che mostra, sempre al centro dello schermo: niente più spazio vuoto accanto al brano. Si allarga da solo per testi, volume, chiamate, notifiche e batteria.
+
 ## 3.0.34
 - Notch: OBS da solo sul microfono (per esempio per i filtri della voce) non conta più come chiamata. Il tempo e il pulsante per silenziare compaiono solo quando anche un’altra app usa il microfono.
 

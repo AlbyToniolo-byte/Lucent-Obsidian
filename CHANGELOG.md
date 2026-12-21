@@ -3,6 +3,9 @@
 Ogni sezione `## <versione>` è mostrata nell'app (Impostazioni › Info) al primo avvio dopo l'aggiornamento a quella versione. Una voce per riga, con il trattino.
 
 ## 3.0.32
+- Notch dinamico a pagine: un widget lasciato sul notch diventa una pagina accanto alle altre; le pagine si riordinano trascinandole e il clic destro rimanda sul dock quella sotto il cursore. Le notifiche sono una pagina del notch.
+- Notch chiuso: brano precedente, play/pausa e successivo, notifiche non lette, batteria e, durante una chiamata, il tempo con un clic per silenziare il microfono. Con i testi attivi mostra la riga cantata.
+- Notch aperto: schede Widget e Mensola, il volume di ogni app e il pulsante Impostazioni. La rotellina regola il volume del lettore; nei campi di testo di una pagina si può scrivere.
 - Con una macchina virtuale in primo piano (VMware, VirtualBox, Hyper-V) il tasto Windows, Win+numero e Alt+Tab vanno solo alla VM: non si aprono più insieme lo Start della VM e il menu Lucent con la sua barra.
 - Microfono: le app che lo usano sono lette dalle sessioni di registrazione attive, così un’app chiusa non resta più «in uso». Il silenziamento raggiunge anche ogni app in ascolto (alcuni microfoni USB ignoravano l’interruttore di Windows) e viene tolto quando Lucent si chiude.
 - Con «Show the bar in screenshots» attivo (Impostazioni, temi in vetro), Stamp, Win+Maiusc+S e lo Strumento di cattura includono la barra nella foto, con il vetro fermo sull’ultima immagine.

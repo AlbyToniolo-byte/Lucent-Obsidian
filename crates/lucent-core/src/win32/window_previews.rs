@@ -226,16 +226,7 @@ pub fn show_live(dest: isize, scale: f64, items: Vec<(i64, [f64; 4])>) -> Result
     let dest_hwnd = HWND(dest as *mut core::ffi::c_void);
     for (hwnd, r) in wanted {
         let source = hwnd_of(hwnd);
-        let thumb = match live.iter().find(|(d, h, _)| *d == dest && *h == hwnd) {
-            Some((_, _, t)) => *t,
-            None => match unsafe { DwmRegisterThumbnail(dest_hwnd, source) } {
-                Ok(t) => {
-                    live.push((dest, hwnd, t));
-                    t
-                }
-                Err(_) => continue,
-            },
-        };
+        // Measured first: a window that is going away must not keep a thumbnail that was never laid out.
         // Crop Windows 10/11's invisible resize borders, as the PNG capture does.
         let mut outer = RECT::default();
         let mut frame = RECT::default();
@@ -247,6 +238,16 @@ pub fn show_live(dest: isize, scale: f64, items: Vec<(i64, [f64; 4])>) -> Result
                 frame = outer;
             }
         }
+        let thumb = match live.iter().find(|(d, h, _)| *d == dest && *h == hwnd) {
+            Some((_, _, t)) => *t,
+            None => match unsafe { DwmRegisterThumbnail(dest_hwnd, source) } {
+                Ok(t) => {
+                    live.push((dest, hwnd, t));
+                    t
+                }
+                Err(_) => continue,
+            },
+        };
         let src = RECT { left: frame.left - outer.left, top: frame.top - outer.top, right: frame.right - outer.left, bottom: frame.bottom - outer.top };
         let boxed = RECT {
             left: (r[0] * scale).round() as i32,

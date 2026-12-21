@@ -125,6 +125,10 @@ The UI follows the **WinGlass** fork's look. Upstream restyles of these areas ar
 - A closing panel (Settings and every other `Panel`) is hidden and waits one DWM composition (`DwmFlush`) before
   its swapchain and window go (`Drop for Panel`, panel.rs): closed while still on screen, Settings sometimes froze
   the screen, went black ~1 s and crashed dwm.exe in udwm.dll (2026-12-21).
+- Title-bar minimize hook (`min_button`, genie.rs): a window that answers HTCLOSE / HTMAXBUTTON is never taken for a
+  minimize, and a guessed press makes no DWM thumbnail before the window is really minimized. The guess zone reaches
+  over the left half of a 46 px close button: closing Windows Settings there left a thumbnail without properties on a
+  closing window, the likely cause of the same dwm.exe crash (udwm.dll+0xe45c1, null read), still there in 3.0.35.
 
 ## Links
 - README.md links to this fork’s releases so users install the matching updater. Keep upstream attribution and CREDITS.md, and omit upstream contributor lists, thanks, chat and donation links.

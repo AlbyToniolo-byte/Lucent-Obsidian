@@ -21,7 +21,7 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GWL_EXSTYLE, GetWindowLongPtrW, GetWindowPlacement, GetWindowRect,
     HTTRANSPARENT, LWA_ALPHA, SetLayeredWindowAttributes, SetWindowLongPtrW, WS_EX_LAYERED,
-    IsIconic, MSG, PM_REMOVE, PeekMessageW, RegisterClassW, SW_SHOWNOACTIVATE, ShowWindow,
+    IsIconic, IsWindow, MSG, PM_REMOVE, PeekMessageW, RegisterClassW, SW_SHOWNOACTIVATE, ShowWindow,
     TranslateMessage, WINDOWPLACEMENT, WM_NCHITTEST, WNDCLASSW, WPF_RESTORETOMAXIMIZED, WS_EX_NOACTIVATE,
     WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
@@ -407,11 +407,11 @@ fn snapshot(hwnd: HWND, win: Rf, fresh: bool) -> Option<Arc<super::genie_funnel:
     if fresh { super::genie_funnel::capture(hwnd, win) } else { None }
 }
 
-/// Waits up to 500 ms for `hwnd` to be minimized. False on timeout.
+/// Waits up to 500 ms for `hwnd` to be minimized. False on timeout, or at once when the window is gone.
 fn wait_iconic(hwnd: HWND) -> bool {
     let deadline = Instant::now() + Duration::from_millis(500);
     while unsafe { !IsIconic(hwnd).as_bool() } {
-        if Instant::now() > deadline {
+        if Instant::now() > deadline || unsafe { !IsWindow(Some(hwnd)).as_bool() } {
             return false;
         }
         std::thread::sleep(Duration::from_millis(1));
@@ -694,12 +694,17 @@ fn source_frame(source: HWND) -> Option<(f32, f32, f32, f32)> {
 
 impl Overlay {
     fn new(source: HWND, win: Rf, icon: Rf, style: Style) -> Option<Self> {
+        Self::with_frame(source, source_frame(source), win, icon, style)
+    }
+
+    /// `new` for a window already minimized: its `source_frame`, read while it was shown.
+    fn with_frame(source: HWND, frame: Option<(f32, f32, f32, f32)>, win: Rf, icon: Rf, style: Style) -> Option<Self> {
         if !register_class() {
             return None;
         }
         let (l, t) = (win.l.min(icon.l).floor(), win.t.min(icon.t).floor());
         let (r, b) = (win.r.max(icon.r).ceil(), win.b.max(icon.b).ceil());
-        let frame = source_frame(source).unwrap_or((7.0, 0.0, win.r - win.l, win.b - win.t));
+        let frame = frame.unwrap_or((7.0, 0.0, win.r - win.l, win.b - win.t));
         unsafe {
             let instance = GetModuleHandleW(None).ok()?;
             let hwnd = CreateWindowExW(
@@ -926,8 +931,21 @@ pub fn any_icon() -> Option<RECT> {
     ICONS.lock().values().min_by_key(|r| r.left).copied()
 }
 
-/// `WM_NCHITTEST` answer for a click on a window's own minimize button.
+/// `WM_NCHITTEST` answers for a click on a window's own minimize, maximize and close buttons.
 const HTMINBUTTON: usize = 8;
+const HTMAXBUTTON: usize = 9;
+const HTCLOSE: usize = 20;
+
+/// What a press is on, from the hit tests of the window under the cursor and of its root (None: no answer) and
+/// whether it is in the usual minimize slot. A window that names another button is believed: the slot reaches over
+/// the left half of a Windows-sized close button (46 px), and closing Windows Settings there passed for a minimize.
+fn min_button(under: Option<usize>, root: Option<usize>, in_slot: bool) -> Option<MinButton> {
+    let said = |button: usize| under == Some(button) || root == Some(button);
+    if said(HTMINBUTTON) {
+        return Some(MinButton::Reported);
+    }
+    (in_slot && !said(HTMAXBUTTON) && !said(HTCLOSE)).then_some(MinButton::Slot)
+}
 
 /// Hook thread id: 0 = no hook, `HOOK_STARTING` = spawned, not running yet.
 static HOOK_THREAD: AtomicU32 = AtomicU32::new(0);
@@ -1029,14 +1047,13 @@ fn min_button_under(pt: windows::Win32::Foundation::POINT) -> Option<(HWND, RECT
         let hit = |h: HWND| {
             let mut out = 0usize;
             let sent = SendMessageTimeoutW(h, WM_NCHITTEST, WPARAM(0), LPARAM(xy), SMTO_ABORTIFHUNG, 25, Some(&mut out));
-            sent.0 != 0 && out == HTMINBUTTON
+            (sent.0 != 0).then_some(out)
         };
         // The window right under the cursor first: WinUI / UWP title bars answer from a child window.
-        if (under != root && hit(under)) || hit(root) {
-            return Some((root, icon, MinButton::Reported));
-        }
+        let child = if under != root { hit(under) } else { None };
+        let own = if child == Some(HTMINBUTTON) { None } else { hit(root) };
         let scale = super::os::dpi_for_window(root).max(96) as f32 / 96.0;
-        in_min_slot(frame, pt.x, pt.y, scale).then_some((root, icon, MinButton::Slot))
+        min_button(child, own, in_min_slot(frame, pt.x, pt.y, scale)).map(|kind| (root, icon, kind))
     }
 }
 
@@ -1055,16 +1072,21 @@ fn on_minimize_click(hwnd: HWND, icon: RECT, kind: MinButton) {
             set_transitions(h, true);
             return;
         }
-        let Some(overlay) = Overlay::new(h, win, Rf::from_rect(icon), style) else {
-            set_transitions(h, true);
-            return;
-        };
         // A reported button: the overlay goes up at once as an exact live copy, so the window never
-        // leaves a gap. A slot guess: only once it is really minimized (the overlay is not
-        // click-through for other apps, and a wrong guess must not eat the next clicks).
+        // leaves a gap. A slot guess: nothing is made before it is really minimized. The press may be on a close
+        // button, and a thumbnail registered but not laid out yet on a closing window is the likely cause of the
+        // dwm.exe crashes (udwm.dll null read, black screen for a few seconds) seen when closing Windows Settings.
+        let frame = source_frame(h);
+        let overlay = || Overlay::with_frame(h, frame, win, Rf::from_rect(icon), style);
+        let mut up = None;
         if kind == MinButton::Reported {
-            overlay.frame(0.0);
-            overlay.show();
+            let Some(o) = overlay() else {
+                set_transitions(h, true);
+                return;
+            };
+            o.frame(0.0);
+            o.show();
+            up = Some(o);
         }
         if !wait_iconic(h) {
             set_transitions(h, true);
@@ -1084,16 +1106,21 @@ fn on_minimize_click(hwnd: HWND, icon: RECT, kind: MinButton) {
         if let Some(funnel) = funnel {
             funnel.frame(0.0);
             funnel.show();
-            drop(overlay);
+            drop(up);
             run_frames(style.ms(false), false, None, |p| funnel.frame(p));
             set_transitions(h, true);
             return;
         }
-        if kind == MinButton::Slot {
-            overlay.frame(0.0);
-            overlay.show();
+        if up.is_none() {
+            up = overlay();
+            if let Some(o) = &up {
+                o.frame(0.0);
+                o.show();
+            }
         }
-        overlay.run(style.ms(false), false);
+        if let Some(o) = up {
+            o.run(style.ms(false), false);
+        }
         set_transitions(h, true);
     });
 }
@@ -1347,6 +1374,19 @@ mod tests {
         assert!(in_min_slot(frame, 900, 100, 1.5));
         assert!(!in_min_slot(frame, 1070, 60, 1.5));
         assert!(!in_min_slot(frame, 900, 111, 1.5));
+    }
+
+    #[test]
+    fn a_window_that_names_its_close_button_is_not_minimized() {
+        // Windows Settings, 25..45 px from the right edge: inside the slot, and it answers HTCLOSE.
+        assert_eq!(min_button(Some(HTCLOSE), Some(HTCLOSE), true), None);
+        assert_eq!(min_button(None, Some(HTMAXBUTTON), true), None);
+        assert_eq!(min_button(Some(1), Some(HTCLOSE), true), None); // a child says « client », the root knows
+        assert_eq!(min_button(Some(HTMINBUTTON), None, false), Some(MinButton::Reported));
+        assert_eq!(min_button(None, Some(HTMINBUTTON), true), Some(MinButton::Reported));
+        // Apps that draw their own buttons answer « client »: still a guess, in the slot only.
+        assert_eq!(min_button(Some(1), Some(1), true), Some(MinButton::Slot));
+        assert_eq!(min_button(Some(1), Some(1), false), None);
     }
 
     #[test]

@@ -2,6 +2,9 @@
 
 Ogni sezione `## <versione>` è mostrata nell'app (Impostazioni › Info) al primo avvio dopo l'aggiornamento a quella versione. Una voce per riga, con il trattino.
 
+## 3.0.36
+- Chiudere le Impostazioni di Windows (per esempio aperte dal widget batteria dei dispositivi) o un’altra finestra con la X non dovrebbe più bloccare lo schermo e farlo diventare nero: un clic sulla parte sinistra della X veniva scambiato per «riduci a icona» e l’animazione di Lucent interferiva con la chiusura.
+
 ## 3.0.35
 - Il notch chiuso è largo quanto quello che mostra, sempre al centro dello schermo: niente più spazio vuoto accanto al brano. Si allarga da solo per testi, volume, chiamate, notifiche e batteria.
 

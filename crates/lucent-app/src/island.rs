@@ -6,7 +6,8 @@
 //! « Afficher les paroles » on: the card grows a line under the player with the current line of the track's synced
 //! lyrics (`Act::Lyrics`, LRCLIB), following the play position.
 //!
-//! Driven by `media:state` (media_smtc). Shown while a session has a track, over every app (fullscreen apps and games too). Drawn
+//! Driven by `media:state` (media_smtc). Pulled off the dock it always shows, « Nothing playing » without a track (it used
+//! to vanish until the next one), over every app (fullscreen apps and games too). Solid black, like the notch. Drawn
 //! on change, at each new lyrics line, and at 240 fps only while a long line slides.
 
 use std::hash::{Hash, Hasher};
@@ -110,6 +111,8 @@ pub enum Notice {
 
 pub struct Island {
     pub notice: Option<Notice>,
+    /// The media widget lives here (pulled off the dock), not just a passing notice: the card stays without a track.
+    pub floating: bool,
     pub open_about: bool,
     pub panel: Panel,
     pub data: Data,
@@ -173,7 +176,7 @@ impl Island {
         panel.sync_capture();
         // The music player stays over every other app.
         crate::overlay::keep_on_top(panel.hwnd, true);
-        Ok(Island { notice: None, open_about: false, panel, data: Data::default(), grip: [0.0; 4], dragged: false, save_at: None, asked: String::new(), lyrics: Vec::new(), line_on: None, line_prev: String::new(), line_at: None, lyrics_pause: Default::default(), vol: Default::default(), hold: None, moved: false, big: false, shown: Value::Null, leaving: None, swap_at: None, dir: 1.0, waiting: None })
+        Ok(Island { notice: None, floating: false, open_about: false, panel, data: Data::default(), grip: [0.0; 4], dragged: false, save_at: None, asked: String::new(), lyrics: Vec::new(), line_on: None, line_prev: String::new(), line_at: None, lyrics_pause: Default::default(), vol: Default::default(), hold: None, moved: false, big: false, shown: Value::Null, leaving: None, swap_at: None, dir: 1.0, waiting: None })
     }
 
     fn media(&self) -> &Value {
@@ -193,7 +196,7 @@ impl Island {
 
     /// Show or hide for the current track and fullscreen state.
     pub fn sync_visible(&mut self) {
-        if self.has_track() || self.notice.is_some() {
+        if self.floating || self.has_track() || self.notice.is_some() {
             self.panel.show();
         } else {
             self.panel.hide();
@@ -292,6 +295,14 @@ impl Island {
     /// Some(s): look again in that long (a new track still loading).
     fn commit(&mut self) -> Option<f32> {
         let l = self.media().clone();
+        // The player closed: its last track must not stay on the card, which now outlives it.
+        if !flag(&l, "available") {
+            self.shown = Value::Null;
+            self.leaving = None;
+            self.swap_at = None;
+            self.waiting = None;
+            return None;
+        }
         let (nt, st) = (text(&l, "title").to_string(), text(&self.shown, "title").to_string());
         if st.is_empty() || (nt == st && text(&l, "artist") == text(&self.shown, "artist")) {
             if !nt.is_empty() || st.is_empty() {
@@ -316,8 +327,8 @@ impl Island {
     }
 
     pub fn draw(&mut self, style: &Style) -> Frame {
-        // Alone in the pill; with a track on show it is a row under the player (below).
-        if let Some(notice) = self.notice.as_ref().filter(|_| !self.has_track()) {
+        // Alone in the pill; with the player on show it is a row under it (below).
+        if let Some(notice) = self.notice.as_ref().filter(|_| !self.floating && !self.has_track()) {
             self.grip = [0.0; 4];
             self.panel.resize((W, H));
             return self.panel.draw(style, &self.data, |ui, r| self.open_about = notice_row(ui, r, notice));
@@ -429,11 +440,7 @@ impl Island {
             }
             let style = Style { theme: &theme, ..*style };
             let out = self.panel.draw(&style, &big_data, |ui, r| {
-                // The small player's background: the cover's colours, then the blurred, darkened cover with a sheen.
-                if let Some(p) = pal.filter(|_| !live) {
-                    let c = |c: [f32; 3]| [c[0] * 0.55 + 0.06, c[1] * 0.55 + 0.06, c[2] * 0.55 + 0.06, 1.0];
-                    ui.quad(Quad::new(r[0], r[1], r[2], r[3], [0.0; 4]).radius(RADIUS).ramp(1.0, [0.0, 0.5, 1.0], [c(p[0]), c(p[1]), c(p[2])]));
-                }
+                // Black, then the blurred, darkened cover with a sheen once it is loaded.
                 if !live && !cover.is_empty() && ui.picture_blurred(&cover_key(&cover), &cover, r, RADIUS, 4.0) {
                     ui.quad(Quad::new(r[0], r[1], r[2], r[3], [0.0, 0.0, 0.0, 0.42]).radius(RADIUS));
                     ui.quad(Quad::new(r[0], r[1], r[2], r[3], [0.0; 4]).radius(RADIUS).ramp(0.0, [0.0, 0.45, 1.0], [[1.0, 1.0, 1.0, 0.16], [1.0, 1.0, 1.0, 0.03], [1.0, 1.0, 1.0, 0.0]]));
@@ -484,7 +491,8 @@ impl Island {
             let muted = cx.theme.muted;
             let rtl = ui.rtl();
             // The transport shows while the cursor is over the pill; the title has the whole width otherwise.
-            let hover = ui.hovered(r);
+            let idle = text(&m, "title").is_empty();
+            let hover = ui.hovered(r) && !idle;
             // Live glass under a dark cover: black edges.
             let edge = if live { pal.as_ref().map_or(0.0, crate::dock::music_edge) } else { 0.0 };
             if edge > 0.01 {
@@ -505,7 +513,7 @@ impl Island {
                     ui.music_note(art, with_alpha(cx.theme.text, a));
                 }
                 // Title and artist first: the controls' panel then covers the end of a long title (Liner).
-                let (title, artist) = (text(t, "title"), text(t, "artist"));
+                let (title, artist) = (if idle { cx.t("media.notPlaying") } else { text(t, "title") }, text(t, "artist"));
                 // No artist (browsers often send none): the title sits in the middle.
                 let ty = if artist.is_empty() { cy } else { cy - 6.5 };
                 let x0 = ui.at(rr, tx, tw);
@@ -554,7 +562,7 @@ impl Island {
                 crate::widgets::media::open_source(ui, [ui.at(r, r[2] - CONTROLS - SOURCE + 2.0, 15.0), cy - 7.5, 15.0, 15.0], &m, muted);
             }
             // The grip: art and text.
-            let gw = r[2] - CONTROLS - SOURCE;
+            let gw = if idle { r[2] } else { r[2] - CONTROLS - SOURCE };
             grip = [ui.at(r, 0.0, gw), r[1], gw, r[3]];
             if has_lyrics {
                 // The current line under the player, Liner's way: white, bold, one line (the instrumental gaps: ♪).

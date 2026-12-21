@@ -2,6 +2,10 @@
 
 Ogni sezione `## <versione>` è mostrata nell'app (Impostazioni › Info) al primo avvio dopo l'aggiornamento a quella versione. Una voce per riga, con il trattino.
 
+## 3.0.33
+- Il widget «In riproduzione» staccato dalla barra resta visibile anche quando non c’è musica, con «Nessuna riproduzione»: prima spariva e tornava solo con il brano successivo.
+- Il lettore staccato è nero come il notch, con ogni tema. Quello grande tiene la copertina sfocata.
+
 ## 3.0.32
 - Notch dinamico a pagine: un widget lasciato sul notch diventa una pagina accanto alle altre; le pagine si riordinano trascinandole e il clic destro rimanda sul dock quella sotto il cursore. Le notifiche sono una pagina del notch.
 - Notch chiuso: brano precedente, play/pausa e successivo, notifiche non lette, batteria e, durante una chiamata, il tempo con un clic per silenziare il microfono. Con i testi attivi mostra la riga cantata.

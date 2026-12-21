@@ -1170,6 +1170,7 @@ fn build() -> Table {
     b.sec(K("settings.glassAdvanced"), None);
     b.row(K("settings.barBackground"), Some("settings.barBackgroundHint"), seg(&["single", "separate"], |s| if s.clear_mode { "separate" } else { "single" }.into(), |s, v| s.clear_mode = v == "separate", |l, v| dk(l, &format!("settings.barBackground.{v}"), v)));
     b.row(K("sysmenu.captureVisible"), Some("settings.captureVisibleHint"), toggle!(capture_visible)).show = glass_theme;
+    b.row(K("settings.screenshotDock"), Some("settings.screenshotDockHint"), toggle!(screenshot_dock)).show = |s| glass_theme(s) && !s.capture_visible;
     b.sec(Native(Text::StartButton), None);
     b.row(Label::None, None, Ctl::Actions(&[(K("startbtn.change"), Cmd::StartImage), (K("startbtn.reset"), Cmd::ResetStartImage)]));
     b.row(K("frame.fit"), None, seg(&["cover", "contain"], |s| s.start_button_fit.clone(), |s, v| s.start_button_fit = v.into(), |l, v| dk(l, &format!("frame.{v}"), v))).show = |s| s.start_button_image_path.is_some();

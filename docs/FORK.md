@@ -238,6 +238,9 @@ playing (« Nothing playing ») instead of vanishing until the next track (`Isla
 the notch on every theme (upstream: hidden without a track, the bar's glass). The large player keeps the blurred cover.
 Decided 2026-12-21, asked for by the user: OBS alone on the microphone is not a call for the notch's chip (`pinned::in_call`),
 as the user runs the voice through OBS filters all day; the microphone widget still names it (upstream: any app counts).
+Decided 2026-12-21, asked for by the user: the closed notch is as wide as what it shows (`pinned::rest_width`), so it looks
+centred too; paused, its three bars become dots in the same place, and a short lyrics line sits in the middle of its room
+(upstream: a fixed 230 px pill).
 
 Decided 2026-12-19, battery tiles (ours, at the user's request):
 - The PC's battery and the device batteries are charge rings with the device drawn inside (`Ui::ring`, `Quad::arc` in

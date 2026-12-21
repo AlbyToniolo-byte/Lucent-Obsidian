@@ -234,6 +234,8 @@ large view (its page shows the flyout), « ai-chat » on the desktop.
 Decided 2026-12-21, asked for by the user: the media widget pulled off the bar (`island.rs`) stays on screen with nothing
 playing (« Nothing playing ») instead of vanishing until the next track (`Island::floating`), and it is solid black like
 the notch on every theme (upstream: hidden without a track, the bar's glass). The large player keeps the blurred cover.
+Decided 2026-12-21, asked for by the user: OBS alone on the microphone is not a call for the notch's chip (`pinned::in_call`),
+as the user runs the voice through OBS filters all day; the microphone widget still names it (upstream: any app counts).
 
 Decided 2026-12-19, battery tiles (ours, at the user's request):
 - The PC's battery and the device batteries are charge rings with the device drawn inside (`Ui::ring`, `Quad::arc` in

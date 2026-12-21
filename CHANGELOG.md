@@ -2,6 +2,9 @@
 
 Ogni sezione `## <versione>` è mostrata nell'app (Impostazioni › Info) al primo avvio dopo l'aggiornamento a quella versione. Una voce per riga, con il trattino.
 
+## 3.0.34
+- Notch: OBS da solo sul microfono (per esempio per i filtri della voce) non conta più come chiamata. Il tempo e il pulsante per silenziare compaiono solo quando anche un’altra app usa il microfono.
+
 ## 3.0.33
 - Il widget «In riproduzione» staccato dalla barra resta visibile anche quando non c’è musica, con «Nessuna riproduzione»: prima spariva e tornava solo con il brano successivo.
 - Il lettore staccato è nero come il notch, con ogni tema. Quello grande tiene la copertina sfocata.

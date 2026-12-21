@@ -227,6 +227,12 @@ pub struct Pinned {
 /// The closed notch's call chip (mic glyph + elapsed time), CSS px wide.
 const CALL_W: f32 = 64.0;
 
+/// Someone hears the user: an app on the microphone other than OBS, which keeps it open all day only to filter the voice
+/// (the call app then listens to OBS's output, and shows up on its own).
+fn in_call(apps: &[Value]) -> bool {
+    apps.iter().filter_map(Value::as_str).any(|a| !["obs64", "obs32", "obs"].iter().any(|o| a.eq_ignore_ascii_case(o)))
+}
+
 /// The notch's battery chip (glyph + percent), CSS px wide.
 const BATT_W: f32 = 52.0;
 
@@ -707,9 +713,9 @@ impl Pinned {
         };
         let slide = 1.0 - (1.0 - slide).powi(3);
         let prev_line = (slide < 1.0).then(|| self.lyric_prev.clone()).filter(|l| !l.is_empty());
-        // A call (any app on the microphone: Discord, Teams, Zoom): its time and a mute switch in the closed pill.
+        // A call (any app on the microphone but OBS: Discord, Teams, Zoom): its time and a mute switch in the closed pill.
         let mic = data.get("mic");
-        let in_call = !list(mic, "inUse").is_empty();
+        let in_call = in_call(list(mic, "inUse"));
         if in_call != self.call.is_some() {
             self.call = in_call.then(Instant::now);
         }
@@ -1121,6 +1127,16 @@ mod tests {
         assert!(parse("garbage").is_empty());
         // Saved before the notch existed: a normal card.
         assert!(!parse(r#"[{"x":1,"y":2,"item":[{"instanceId":"cpu-1","widgetId":"cpu","span":"1x1"}]}]"#)[0].notch);
+    }
+
+    #[test]
+    fn obs_alone_on_the_microphone_is_not_a_call() {
+        let on = |apps: Value| in_call(apps.as_array().unwrap());
+        assert!(!on(json!([])));
+        assert!(!on(json!(["obs64"])));
+        assert!(!on(json!(["OBS64"])));
+        assert!(on(json!(["Discord"])));
+        assert!(on(json!(["obs64", "Discord"])));
     }
 
     #[test]

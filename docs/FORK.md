@@ -61,6 +61,9 @@ The UI follows the **WinGlass** fork's look. Upstream restyles of these areas ar
 - Right-click on an app opens the dock's glass context menu (pin / unpin, pin to dock, run as administrator,
   open location, uninstall) instead of upstream's bar of pill buttons in the header. A pin's tile colour is
   « Tile colour » in that menu, which turns into the colour list (upstream: a swatch row in the header).
+- Over a virtual machine window (VMware, VirtualBox, Hyper-V: `is_vm_host` in `win_key.rs`) the key helper steps
+  aside: Win, Win+digit and Alt+Tab are the guest's. Before (2026-12-21), with the mouse on VMware's fullscreen toolbar
+  one Win press opened both the guest's Start and Lucent's menu with its bar over the VM.
 
 ## Dock and bar
 - One dock at a time, following the cursor (no « dock on every screen »), 75cec24. Upstream's multi-screen

@@ -1662,7 +1662,8 @@ impl App {
     /// The keyboard helper for the keys Lucent takes over: the lone Win key (it gives the primary dock the keyboard) and
     /// Alt+Tab.
     fn sync_keys(&self) {
-        win_key::set_enabled(self.bars.first().map(|b| b.hwnd), self.settings.win_key_menu, self.settings.app_hotkeys, self.settings.alt_tab, self.settings.admin_keys);
+        win_key::set_enabled(self.bars.first().map(|b| b.hwnd), self.settings.win_key_menu, self.settings.app_hotkeys, self.settings.alt_tab, self.settings.screenshot_dock, self.settings.admin_keys);
+        graphics::dxgi_capture::set_screenshots(self.settings.screenshot_dock);
         sentinel::set_search_hotkey(self.settings.search_hotkey);
     }
 
@@ -1918,7 +1919,7 @@ impl App {
         if self.settings_save.is_some() {
             self.save_settings();
         }
-        win_key::set_enabled(None, false, false, false, false);
+        win_key::set_enabled(None, false, false, false, false, false);
         self.switcher = None;
         self.island = None;
         self.pinned.clear();
@@ -3062,7 +3063,7 @@ impl App {
                 host.emit("admin:keys", serde_json::json!({ "on": on, "error": r.err() }));
             });
         }
-        if (new.win_key_menu, new.app_hotkeys, new.alt_tab, new.search_hotkey) != (old.win_key_menu, old.app_hotkeys, old.alt_tab, old.search_hotkey) {
+        if (new.win_key_menu, new.app_hotkeys, new.alt_tab, new.search_hotkey, new.screenshot_dock) != (old.win_key_menu, old.app_hotkeys, old.alt_tab, old.search_hotkey, old.screenshot_dock) {
             self.sync_keys();
             if !new.alt_tab {
                 self.switcher = None;

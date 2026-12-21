@@ -213,6 +213,11 @@ Decided 2026-12-21 for upstream 3.0.23–be07a41:
   capture sessions, and a registry entry counts only while its exe runs (ea58919: Windows 11 build 26300 stopped updating
   the registry, a closed app stayed « in use »); mute also mutes each listening app's capture session, given back when Lucent
   quits (be07a41: some USB microphones ignore the Windows switch). The notch, call chip, AI chat and version parts are not taken.
+Decided 2026-12-21, asked for by the user: « Show the bar in screenshots » (`screenshot_dock`, upstream 31d5bc6) adapted by
+hand: the fork's key helper uses bit 16 (`KEYS_SCREENSHOT`) and keeps `admin_keys::PROTOCOL` at 1, so an administrator
+copy already installed is not retired; it ignores the bit, and only the Snipping Tool watcher holds the shot over admin
+apps. Frames read during a shot are skipped but still released (the fork releases them at the end of each loop). The row
+shows on glass themes only, without « Visible in captures ».
 
 Decided 2026-12-19, battery tiles (ours, at the user's request):
 - The PC's battery and the device batteries are charge rings with the device drawn inside (`Ui::ring`, `Quad::arc` in

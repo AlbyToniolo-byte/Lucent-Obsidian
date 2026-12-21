@@ -8,7 +8,7 @@ Ogni sezione `## <versione>` è mostrata nell'app (Impostazioni › Info) al pri
 - Notch aperto: schede Widget e Mensola, il volume di ogni app e il pulsante Impostazioni. La rotellina regola il volume del lettore; nei campi di testo di una pagina si può scrivere.
 - Con una macchina virtuale in primo piano (VMware, VirtualBox, Hyper-V) il tasto Windows, Win+numero e Alt+Tab vanno solo alla VM: non si aprono più insieme lo Start della VM e il menu Lucent con la sua barra.
 - Microfono: le app che lo usano sono lette dalle sessioni di registrazione attive, così un’app chiusa non resta più «in uso». Il silenziamento raggiunge anche ogni app in ascolto (alcuni microfoni USB ignoravano l’interruttore di Windows) e viene tolto quando Lucent si chiude.
-- Con «Show the bar in screenshots» attivo (Impostazioni, temi in vetro), Stamp, Win+Maiusc+S e lo Strumento di cattura includono la barra nella foto, con il vetro fermo sull’ultima immagine.
+- Con «Mostra la barra negli screenshot» attivo (Impostazioni › Aspetto, temi in vetro), Stamp, Win+Maiusc+S e lo Strumento di cattura includono la barra nella foto, con il vetro fermo sull’ultima immagine.
 
 ## 3.0.31
 - Chiudere le Impostazioni (o un altro pannello di Lucent) non blocca più lo schermo e non lo fa diventare nero per un secondo: la finestra sparisce prima di essere distrutta, così Windows non va più in crash.

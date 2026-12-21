@@ -66,12 +66,12 @@ pub(crate) fn open_source(ui: &mut Ui, b: [f32; 4], m: &Value, color: lucent_ren
     }
 }
 
-fn now_ms() -> i64 {
+pub(crate) fn now_ms() -> i64 {
     chrono::Utc::now().timestamp_millis()
 }
 
 /// Position now: the player's last report advanced by the time spent playing since (`livePosition`).
-fn live_position(m: &Value, now: i64) -> i64 {
+pub(crate) fn live_position(m: &Value, now: i64) -> i64 {
     let dur = num(m, "durationMs").unwrap_or(0.0) as i64;
     let at = num(m, "positionAt").unwrap_or(0.0) as i64;
     let playing = text(m, "status") == "Playing";
@@ -138,17 +138,18 @@ impl Media {
 
     /// Wheel over the tile: the source app's own mixer volume, with a short « Spotify 45% » badge.
     /// The wheel over `r` sets the playing app's own volume (its mixer session).
-    pub(crate) fn wheel(&mut self, ui: &mut Ui, r: [f32; 4], m: &Value) {
+    /// True when the wheel turned there (the notch stays a pill while it does).
+    pub(crate) fn wheel(&mut self, ui: &mut Ui, r: [f32; 4], m: &Value) -> bool {
         let lines = ui.wheel(r);
         if lines == 0.0 || !flag(m, "available") {
-            return;
+            return false;
         }
         let key = exe_key(text(m, "sourceApp"));
         let mixer = ui.cx.data.get("mixer");
         let Some(app) = mixer.as_array().into_iter().flatten().find(|a| !flag(a, "isSystem") && same_app(&key, &exe_key(text(a, "exe")))) else {
             // Not read yet (or the player is not in the mixer): ask, the next notch finds it.
             ui.act(Act::Poke(Need::Mixer));
-            return;
+            return true;
         };
         let pid = num(app, "pid").unwrap_or(0.0) as u32;
         let real = num(app, "volume");
@@ -158,6 +159,12 @@ impl Media {
         self.app_volume = Some((pid, Pending { value: v, at: Instant::now() }));
         self.badge_until = Some(Instant::now() + std::time::Duration::from_millis(1200));
         ui.act(Act::AppVolume(pid, v as u32));
+        true
+    }
+
+    /// The level just set with the wheel, while its badge shows (the notch draws it in the pill).
+    pub(crate) fn level(&self) -> Option<f64> {
+        self.badge_until.filter(|u| Instant::now() < *u).and(self.app_volume.map(|(_, p)| p.value))
     }
 
     /// The floating player: right after a wheel notch, the volume fills the card's background from the reading

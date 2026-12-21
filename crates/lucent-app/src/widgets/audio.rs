@@ -28,7 +28,7 @@ pub fn make(id: &str) -> Option<Box<dyn DockWidget>> {
 
 /// A local value that wins over the reported one until they agree or `hold` seconds passed.
 #[derive(Clone, Copy)]
-pub(super) struct Pending {
+pub(crate) struct Pending {
     pub value: f64,
     pub at: Instant,
 }
@@ -54,7 +54,7 @@ pub(crate) fn wheel_step(lines: f32, last: &mut Option<Instant>, step: f64) -> i
     if lines > 0.0 { m } else { -m }
 }
 
-fn speaker(volume: f64, muted: bool) -> char {
+pub(crate) fn speaker(volume: f64, muted: bool) -> char {
     if muted || volume <= 0.0 {
         glyph::MUTE
     } else if volume < 34.0 {
@@ -184,59 +184,71 @@ impl DockWidget for Volume {
             ui.label(cx.t("volume.noApps"), small, 400, r[0] + 4.0, r[2] - 8.0, y + 10.0, Align::Start, muted_c);
             y += 22.0;
         }
-        let list_top = y;
-        let row_h = 44.0;
-        let max_h = (r[3] - (y - r[1])).clamp(row_h, 420.0 - (y - r[1]).min(300.0));
-        let view = (apps.len() as f32 * row_h).min(max_h);
-        let mut sends = Vec::new();
-        audio_list(ui, 2, [r[0], list_top, r[2], view], apps.len() as f32 * row_h, |ui, off| {
-            for (k, a) in apps.iter().enumerate() {
-                let ry = list_top + k as f32 * row_h - off;
-                let pid = num(a, "pid").unwrap_or(0.0) as u32;
-                let app_muted = flag(a, "muted");
-                let mut p = self.apps.get(&pid).copied();
-                let lvl = resolve(&mut p, num(a, "volume"), 1.5).unwrap_or(0.0);
-                match p {
-                    Some(p) => self.apps.insert(pid, p),
-                    None => self.apps.remove(&pid),
-                };
-                let shown = if app_muted { 0.0 } else { lvl };
-                let ix = ui.at(r, 4.0, 28.0);
-                let alpha = if flag(a, "active") { 1.0 } else { 0.65 };
-                if flag(a, "isSystem") {
-                    ui.glyph(glyph::VOLUME[3], 18.0, ix + 14.0, ry + 22.0, [muted_c[0], muted_c[1], muted_c[2], muted_c[3] * alpha]);
-                } else {
-                    ui.app_icon(text(a, "iconKey"), [ix + 3.0, ry + 11.0, 22.0, 22.0]);
-                }
-                let inner = [r[0] + 40.0, ry, r[2] - 44.0, row_h];
-                let inner = if cx.rtl { [r[0] + 4.0, ry, r[2] - 44.0, row_h] } else { inner };
-                let name = if flag(a, "isSystem") { cx.t("volume.systemSounds") } else { text(a, "name") };
-                let pct = format!("{}%", shown.round());
-                let pw = text_w(ui.m, &pct, small, 400);
-                ui.label(name, small, 400, ui.at(inner, 0.0, inner[2] - pw - 8.0), inner[2] - pw - 8.0, ry + 10.0, Align::Start, text_c);
-                ui.label_ltr(&pct, small, 400, ui.at(inner, inner[2] - pw, pw), pw + 1.0, ry + 10.0, Align::Start, muted_c);
-                let by = ry + 28.0;
-                if ui.icon_button([ui.at(inner, 0.0, 24.0), by - 12.0, 24.0, 24.0], speaker(lvl, app_muted), 14.0, if app_muted { RED } else { text_c }, None) {
-                    sends.push(Act::AppMute(pid, !app_muted));
-                }
-                // The 14 px knob overhangs the track by 7 px: the scroll view clips at the card edge, so leave it room.
-                let sw = inner[2] - 38.0;
-                if let Some(v) = ui.slider(100 + pid as u64, [ui.at(inner, 30.0, sw), by - 2.0, sw, 4.0], shown as f32 / 100.0, accent, cx.rtl, 0.02) {
-                    let v = (v * 100.0).round() as f64;
-                    self.apps.insert(pid, Pending { value: v, at: Instant::now() });
-                    sends.push(Act::AppVolume(pid, v as u32));
-                }
-            }
-        });
-        for a in sends {
-            ui.act(a);
-        }
+        let max_h = (r[3] - (y - r[1])).clamp(APP_ROW, 420.0 - (y - r[1]).min(300.0));
+        let view = app_rows(ui, [r[0], y, r[2], max_h], apps, &mut self.apps, 2);
         y + view - r[1]
     }
 
     fn needs(&self, open: bool) -> Vec<Need> {
         if open { vec![Need::Audio, Need::Mixer] } else { vec![Need::Audio] }
     }
+}
+
+/// One app's row in a mixer list, CSS px.
+pub(crate) const APP_ROW: f32 = 44.0;
+
+/// Every app's own volume (`mixer`) in `r` (its height: the most the list takes), scrolled past that (`audio_list` id
+/// `n`): icon, name, percent, mute and slider. `levels` holds the levels asked and not reported yet. Returns the height
+/// used. Shared by the volume flyout and the notch's mixer tab.
+pub(crate) fn app_rows(ui: &mut Ui, r: [f32; 4], apps: &[Value], levels: &mut HashMap<u32, Pending>, n: u64) -> f32 {
+    let cx = ui.cx;
+    let (text_c, muted_c, accent, small) = (cx.theme.text, cx.theme.muted, cx.theme.accent, cx.size.small);
+    let (list_top, row_h) = (r[1], APP_ROW);
+    let view = (apps.len() as f32 * row_h).min(r[3]);
+    let mut sends = Vec::new();
+    audio_list(ui, n, [r[0], list_top, r[2], view], apps.len() as f32 * row_h, |ui, off| {
+        for (k, a) in apps.iter().enumerate() {
+            let ry = list_top + k as f32 * row_h - off;
+            let pid = num(a, "pid").unwrap_or(0.0) as u32;
+            let app_muted = flag(a, "muted");
+            let mut p = levels.get(&pid).copied();
+            let lvl = resolve(&mut p, num(a, "volume"), 1.5).unwrap_or(0.0);
+            match p {
+                Some(p) => levels.insert(pid, p),
+                None => levels.remove(&pid),
+            };
+            let shown = if app_muted { 0.0 } else { lvl };
+            let ix = ui.at(r, 4.0, 28.0);
+            let alpha = if flag(a, "active") { 1.0 } else { 0.65 };
+            if flag(a, "isSystem") {
+                ui.glyph(glyph::VOLUME[3], 18.0, ix + 14.0, ry + 22.0, [muted_c[0], muted_c[1], muted_c[2], muted_c[3] * alpha]);
+            } else {
+                ui.app_icon(text(a, "iconKey"), [ix + 3.0, ry + 11.0, 22.0, 22.0]);
+            }
+            let inner = [r[0] + 40.0, ry, r[2] - 44.0, row_h];
+            let inner = if cx.rtl { [r[0] + 4.0, ry, r[2] - 44.0, row_h] } else { inner };
+            let name = if flag(a, "isSystem") { cx.t("volume.systemSounds") } else { text(a, "name") };
+            let pct = format!("{}%", shown.round());
+            let pw = text_w(ui.m, &pct, small, 400);
+            ui.label(name, small, 400, ui.at(inner, 0.0, inner[2] - pw - 8.0), inner[2] - pw - 8.0, ry + 10.0, Align::Start, text_c);
+            ui.label_ltr(&pct, small, 400, ui.at(inner, inner[2] - pw, pw), pw + 1.0, ry + 10.0, Align::Start, muted_c);
+            let by = ry + 28.0;
+            if ui.icon_button([ui.at(inner, 0.0, 24.0), by - 12.0, 24.0, 24.0], speaker(lvl, app_muted), 14.0, if app_muted { RED } else { text_c }, None) {
+                sends.push(Act::AppMute(pid, !app_muted));
+            }
+            // The 14 px knob overhangs the track by 7 px: the scroll view clips at the card edge, so leave it room.
+            let sw = inner[2] - 38.0;
+            if let Some(v) = ui.slider(100 + pid as u64, [ui.at(inner, 30.0, sw), by - 2.0, sw, 4.0], shown as f32 / 100.0, accent, cx.rtl, 0.02) {
+                let v = (v * 100.0).round() as f64;
+                levels.insert(pid, Pending { value: v, at: Instant::now() });
+                sends.push(Act::AppVolume(pid, v as u32));
+            }
+        }
+    });
+    for a in sends {
+        ui.act(a);
+    }
+    view
 }
 
 // Scroll clips paint only. Keep off-screen sliders from taking a press meant for another section.

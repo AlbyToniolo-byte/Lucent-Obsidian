@@ -39,6 +39,13 @@ fn body_lines(n: &Value) -> Vec<&str> {
 }
 
 impl DockWidget for Notifications {
+    /// The notch's hub (open notch only): the flyout's list, inside the notch.
+    fn expanded(&mut self, ui: &mut Ui, r: [f32; 4]) -> bool {
+        let pad = 12.0;
+        self.flyout(ui, [r[0] + pad, r[1] + 6.0, r[2] - 2.0 * pad, r[3] - 6.0 - pad]);
+        true
+    }
+
     fn width(&mut self, _cx: &Cx, m: &mut dyn Measure, span: Span, size: &Size) -> f32 {
         // 1x1: bell + count, sized for two digits.
         if span == Span::One { 8.0 + 17.0 + 6.0 + super::ui::text_w(m, "88", size.font, 600) + 10.0 } else { span_width(size, span) }

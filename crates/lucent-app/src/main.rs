@@ -42,6 +42,8 @@ mod pinned;
 
 /// `kv` key of the media widget floating as the LiveIsland (its layout item; empty = closed).
 const KV_ISLAND: &str = "island_widget";
+/// Set once the notch got its notification hub page.
+const KV_NOTCH_HUB: &str = "notch_hub_added";
 
 /// The centre of this floating card lies in the dynamic notch's zone (top centre of its screen).
 fn in_notch_zone(p: &panel::Panel) -> bool {
@@ -2507,7 +2509,7 @@ impl App {
             self.island_data(event_loop, "media:state", state);
         } else {
             let n = self.pinned.len();
-            self.open_pinned(event_loop, &pinned::Saved { item, pos, notch: false, desk: false });
+            self.open_pinned(event_loop, &pinned::Saved { item, pos, notch: false, desk: false, pages: Vec::new() });
             if zone && self.pinned.len() > n {
                 self.hang_notch(event_loop, n);
             }
@@ -2596,29 +2598,37 @@ impl App {
             let mon = overlay::areas(unsafe { MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY) }).map(|(_, m)| m);
             let pos = mon.map_or((0, 0), |m| ((m.left + m.right) / 2, m.top));
             let item = widgets::Item { instance: pinned::NOTCH_MEDIA.into(), widget: "media".into(), span: widgets::Span::Two };
-            self.open_pinned(event_loop, &pinned::Saved { item, pos, notch: true, desk: false });
+            self.open_pinned(event_loop, &pinned::Saved { item, pos, notch: true, desk: false, pages: vec![pinned::hub()] });
         } else if !self.settings.dynamic_notch {
             while let Some(k) = self.pinned.iter().position(|p| p.notch) {
                 let p = self.pinned.remove(k);
-                if p.item.instance != pinned::NOTCH_MEDIA {
-                    self.dock_widget_back(p.item);
-                }
+                self.dock_back_all(&p);
             }
         }
         self.save_pinned();
         self.sync_demand();
     }
 
-    /// Card `k` let go in the top centre: it hangs as the notch (one notch: an older one leaves), the setting follows.
+    /// Every widget of a closed card (all its notch pages) back on the dock; the notch's own pages just go.
+    fn dock_back_all(&mut self, p: &pinned::Pinned) {
+        for item in p.items().into_iter().filter(|it| !pinned::built_in(&it.instance)) {
+            self.dock_widget_back(item);
+        }
+    }
+
+    /// Card `k` let go in the top centre: it hangs as the notch, or, a notch already there, joins it as a page; the
+    /// setting follows.
     fn hang_notch(&mut self, event_loop: &ActiveEventLoop, k: usize) {
         let Some(size) = self.bars.first().map(|b| b.dock.size) else { return };
-        self.pinned[k].set_notch(true, &size);
-        let keep = self.pinned[k].item.instance.clone();
-        while let Some(j) = self.pinned.iter().position(|p| p.notch && p.item.instance != keep) {
-            let p = self.pinned.remove(j);
-            if p.item.instance != pinned::NOTCH_MEDIA {
-                self.dock_widget_back(p.item);
+        if let Some(j) = self.pinned.iter().position(|p| p.notch).filter(|&j| j != k) {
+            let p = self.pinned.remove(k);
+            let j = if j > k { j - 1 } else { j };
+            for item in p.items() {
+                self.pinned[j].add_page(item, true);
             }
+        } else {
+            self.pinned[k].set_notch(true, &size);
+            self.pinned[k].add_page(pinned::hub(), false);
         }
         if !self.settings.dynamic_notch {
             let mut s = self.settings.clone();
@@ -2638,14 +2648,27 @@ impl App {
 
     fn pinned_event(&mut self, k: usize, event: WindowEvent) {
         let redraw = matches!(event, WindowEvent::RedrawRequested);
+        match &event {
+            WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
+            WindowEvent::KeyboardInput { event: key, .. } if key.state == ElementState::Pressed => return self.pinned[k].key(key_in(key, self.mods)),
+            _ => {}
+        }
         if let pinned::Out::Close = self.pinned[k].event(&event) {
+            // A card with several pages: only the page on screen goes back.
+            if let Some(item) = self.pinned[k].take_page() {
+                self.save_pinned();
+                if !pinned::built_in(&item.instance) {
+                    self.dock_widget_back(item);
+                }
+                return self.sync_demand();
+            }
             let p = self.pinned.remove(k);
             self.save_pinned();
             if p.desk {
                 // Removed from the desktop: the menu switches it off.
                 return self.sync_demand();
             }
-            if p.item.instance == pinned::NOTCH_MEDIA {
+            if pinned::built_in(&p.item.instance) {
                 return;
             }
             return self.dock_widget_back(p.item);
@@ -3707,7 +3730,7 @@ impl ApplicationHandler<UserEvent> for App {
                     // Start on this monitor. The settled layout uses the measured card size.
                     let pos = ((work.right - (380.0 * s) as i32).max(work.left), work.top + (40.0 * s) as i32);
                     let item = widgets::Item { instance: format!("desk-{id}"), widget: id.into(), span: widgets::Span::Two };
-                    self.open_pinned(event_loop, &pinned::Saved { item, pos, notch: false, desk: true });
+                    self.open_pinned(event_loop, &pinned::Saved { item, pos, notch: false, desk: true, pages: Vec::new() });
                 }
                 self.save_pinned();
                 self.sync_demand();
@@ -3741,6 +3764,10 @@ impl ApplicationHandler<UserEvent> for App {
                         if bar.dock.widgets.data.apply(&topic, v.clone()) {
                             bar.redraw();
                         }
+                    }
+                    // The notch shows the sung line too.
+                    for p in self.pinned.iter().filter(|p| p.notch) {
+                        p.panel.redraw();
                     }
                     return;
                 }
@@ -3926,6 +3953,14 @@ impl ApplicationHandler<UserEvent> for App {
                     for saved in std::mem::take(&mut self.pinned_pending) {
                         self.open_pinned(event_loop, &saved);
                     }
+                    // A notch from before the hub gets it once (removed later, it stays removed).
+                    if self.host.db().kv_get(KV_NOTCH_HUB).is_none() {
+                        if let Some(p) = self.pinned.iter_mut().find(|p| p.notch) {
+                            p.add_page(pinned::hub(), false);
+                        }
+                        let _ = self.host.db().kv_set(KV_NOTCH_HUB, "1");
+                        self.save_pinned();
+                    }
                     self.sync_demand();
                 }
                 if i == 0 && !self.float_pending.is_empty() {
@@ -4101,7 +4136,7 @@ impl ApplicationHandler<UserEvent> for App {
             // A card dragged back onto a capsule goes back on the dock (not the notch: a bar at the top lies under it).
             if let Some(k) = self.pinned.iter().position(|p| !p.notch && !p.desk && self.over_dock(&p.panel)) {
                 let p = self.pinned.remove(k);
-                self.dock_widget_back(p.item);
+                self.dock_back_all(&p);
             }
             if let Some(k) = self.pinned.iter().position(|p| !p.notch && !p.desk && in_notch_zone(&p.panel)) {
                 self.hang_notch(event_loop, k);
@@ -4192,7 +4227,7 @@ impl ApplicationHandler<UserEvent> for App {
             let _ = self.host.db().kv_set(KV_ISLAND, "");
             if let Some(item) = self.island_item.take() {
                 let n = self.pinned.len();
-                self.open_pinned(event_loop, &pinned::Saved { item, pos, notch: false, desk: false });
+                self.open_pinned(event_loop, &pinned::Saved { item, pos, notch: false, desk: false, pages: Vec::new() });
                 if self.pinned.len() > n {
                     self.hang_notch(event_loop, n);
                 }

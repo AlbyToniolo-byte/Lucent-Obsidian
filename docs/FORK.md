@@ -179,7 +179,7 @@ Decided 2026-12-17 for upstream 3.0.18–3.0.20 (fork already at its own 3.0.20,
   adaptive bar, Start pin bar, new Win key helper): 800faf9 SMTC wake, 37d6152 two-GPU live glass, ee70286, d5d5f1e,
   ec7ae71 retry after sleep, 7d6df2c Remote Desktop session (1bdd058 covers unlock / RDP / screen change), d316bff,
   bc8261b, dda6ada, 064fdfa, 2a78586. 2ed8cf3 is already in the fork (« Resized not trusted »).
-- Upstream features of 3.0.18–3.0.20 (notch pages, jump lists, Start tools menu, bar text colour, dock presets,
+- Upstream features of 3.0.18–3.0.20 (notch pages, taken on 2026-12-21 below; jump lists, Start tools menu, bar text colour, dock presets,
   bounce, lyric line, Hebrew…) not taken for now.
 
 Decided 2026-12-18 for upstream 3.0.21 (a full merge gives ~200 conflicts in 38 files):
@@ -190,7 +190,7 @@ Decided 2026-12-18 for upstream 3.0.21 (a full merge gives ~200 conflicts in 38 
   apps and the second half of a double click (parts of fe9109e); hidden icons of Qt 6, Tailscale and H.NotifyIcon apps
   (the `tray_icons.rs` part of c311f99, which fe9109e builds on).
 - Not taken: the accent switches (ours stay flat) and Win+digit (the fork has its own) of fe9109e; the locked notch and
-  its padlock (3274d80, 6007da4), which sit on the notch with several pages.
+  its padlock (3274d80, 6007da4). The notch's pages came later (2026-12-21, below), still without the lock.
 
 Decided 2026-12-19 for upstream 3.0.22 (up to b3cb750):
 - Taken with `cherry-pick -x`, bugs the fork had too: only the Genie style holds the dock's redraws (b6b36d1, 38ae816,
@@ -207,6 +207,17 @@ Decided 2026-12-20 for de5c7e7 (upstream #92, after 3.0.22):
   1.5 s is given to its answer, so the click reaches the app's own handler.
 - Not taken: leaving out other sessions' processes. Upstream lists processes that hide their path by file name; the fork
   skips them (`processes` in `tray_icons.rs`), so a service gives no dead icon here.
+
+Decided 2026-12-21, asked for by the user (« Pagine e chip »): upstream's notch with pages, taken by hand up to be07a41
+(`pinned.rs` from upstream, reduced). Taken: widgets dropped on the notch become pages side by side, dragged along the row,
+a right-click takes the one under the cursor back to the dock; the notification hub as a built-in page (`pinned::hub`,
+added once to an older notch, `notch_hub_added`); the closed pill with back / play-pause / forward, the sung line (only
+with « show lyrics »), unread count, the call chip (time + mute) and the battery; the open header with the widgets / shelf
+tabs, every app's volume (`widgets::audio::app_rows`, shared with the volume flyout) and Settings; the wheel sets the
+player's volume; text fields in a page take the keyboard. Kept ours: the notch stays black with the blurred cover under a
+veil (upstream: the bar's colour and glass); the battery chip is the fork's ring and colours. Not taken: the locked notch
+and its padlock / mouse hook, the notch over games (opening on a click only, glass there, cursor lock), the calendar's
+large view (its page shows the flyout), « ai-chat » on the desktop.
 
 Decided 2026-12-19, battery tiles (ours, at the user's request):
 - The PC's battery and the device batteries are charge rings with the device drawn inside (`Ui::ring`, `Quad::arc` in

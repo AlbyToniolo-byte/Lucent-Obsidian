@@ -15,6 +15,8 @@ Each new fork-specific choice gets a line here in the same PR (what, where, why)
 - Installer (`packaging/nsis/installer.nsi`) retires Lucent, WinGloss, WinGlass and the fork's Lucent .msi
   (macro RETIRE): Obsidian replaces the Tauri Lucent 2.x for good.
 - CI builds on pull requests too (`.github/workflows/build.yml`).
+- A merge on main that raises the version publishes the release by itself once `build` is green there (2026-12-21, asked
+  for by the user; `release.yml`, `scripts/release-plan.sh`, `scripts/check-release.mjs`). Any other merge publishes nothing.
 - Versions: the fork releases fixes of its own as the next patch (3.0.11 after upstream 3.0.10). Merging an
   upstream version not above ours takes the next free number instead, so installed copies still update.
 - The first-run profile copy (`set_data_folder`) copies the database through SQLite (`VACUUM INTO`), never its

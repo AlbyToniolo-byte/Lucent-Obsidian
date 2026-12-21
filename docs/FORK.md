@@ -208,6 +208,12 @@ Decided 2026-12-20 for de5c7e7 (upstream #92, after 3.0.22):
 - Not taken: leaving out other sessions' processes. Upstream lists processes that hide their path by file name; the fork
   skips them (`processes` in `tray_icons.rs`), so a service gives no dead icon here.
 
+Decided 2026-12-21 for upstream 3.0.23–be07a41:
+- Taken by hand, only their microphone parts, bugs the fork's « Micro » widget had too: apps in use read from the live
+  capture sessions, and a registry entry counts only while its exe runs (ea58919: Windows 11 build 26300 stopped updating
+  the registry, a closed app stayed « in use »); mute also mutes each listening app's capture session, given back when Lucent
+  quits (be07a41: some USB microphones ignore the Windows switch). The notch, call chip, AI chat and version parts are not taken.
+
 Decided 2026-12-19, battery tiles (ours, at the user's request):
 - The PC's battery and the device batteries are charge rings with the device drawn inside (`Ui::ring`, `Quad::arc` in
   `ui.wgsl`), on the bar, the side bar and in the flyouts; upstream keeps an icon and a bar. Same colours: blue charging,

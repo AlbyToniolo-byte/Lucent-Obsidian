@@ -166,8 +166,8 @@ Decided 2026-12-13 while merging 3.0.11–3.0.16 (the user keeps the fork's bar 
 - Docks placed again after a resolution change: monitor work areas watched, a dock moved by Windows put back
   (7b0d3bf, watch.rs / main.rs / overlay.rs). Our `keep_on_screen` covers a dock left off screen.
 - The Start pin action pills rework (« Start actions wrap ») and boxed Start option cards: our glass context menu and
-  boxless, scrolling options stay. The glass lens switches stay flat. The floating player keeps our frosted pill
-  and transport ink (upstream's cover backdrop / lyric band and `media_ink` not taken).
+  boxless, scrolling options stay. The glass lens switches stay flat. The floating player keeps our pill
+  (solid black since 2026-12-21, below) and transport ink (upstream's cover backdrop / lyric band and `media_ink` not taken).
 
 Decided 2026-12-15 while merging 3.0.17:
 - « Legacy mode » (`legacy_mode`, `set_legacy`, its row in the glass page): the user keeps the WinGlass look.
@@ -231,6 +231,9 @@ player's volume; text fields in a page take the keyboard. Kept ours: the notch s
 veil (upstream: the bar's colour and glass); the battery chip is the fork's ring and colours. Not taken: the locked notch
 and its padlock / mouse hook, the notch over games (opening on a click only, glass there, cursor lock), the calendar's
 large view (its page shows the flyout), « ai-chat » on the desktop.
+Decided 2026-12-21, asked for by the user: the media widget pulled off the bar (`island.rs`) stays on screen with nothing
+playing (« Nothing playing ») instead of vanishing until the next track (`Island::floating`), and it is solid black like
+the notch on every theme (upstream: hidden without a track, the bar's glass). The large player keeps the blurred cover.
 
 Decided 2026-12-19, battery tiles (ours, at the user's request):
 - The PC's battery and the device batteries are charge rings with the device drawn inside (`Ui::ring`, `Quad::arc` in

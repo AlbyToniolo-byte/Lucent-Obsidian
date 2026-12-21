@@ -2213,15 +2213,12 @@ impl App {
         }
     }
 
-    /// A media event for the LiveIsland, made the first time a track shows up.
+    /// A media event for the LiveIsland, made at the first one: the card shows without a track too.
     fn island_data(&mut self, event_loop: &ActiveEventLoop, topic: &str, v: serde_json::Value) {
-        let has_track = v.get("available").and_then(serde_json::Value::as_bool) == Some(true) && v.get("title").and_then(serde_json::Value::as_str).is_some_and(|t| !t.is_empty());
         if self.island_item.is_none() {
             return;
         }
-        if has_track {
-            self.ensure_island(event_loop);
-        }
+        self.ensure_island(event_loop);
         if let Some(is) = &mut self.island {
             is.apply(topic, v);
         }
@@ -2235,8 +2232,10 @@ impl App {
             let pos = self.island_item.as_ref().and_then(|_| island::saved_pos(self.host.db().kv_get(island::KV_POS).as_deref())).unwrap_or_else(|| island::default_pos(work, monitor.scale_factor()));
             let exclude = self.panels_excluded();
             match island::Island::new(event_loop, &mut self.gpus, self.lang, pos, exclude) {
-                Ok(is) => {
+                Ok(mut is) => {
                     // Shown over every app, fullscreen apps and games included.
+                    is.floating = self.island_item.is_some();
+                    is.sync_visible();
                     self.island = Some(is);
                     self.apply_ambient();
                 }
@@ -2373,17 +2372,16 @@ impl App {
             return;
         }
         let Some(bar) = self.bars.first() else { return };
-        // Like the floating widgets: live liquid glass only on a liquid-glass theme, else the blurred cover.
-        // The player stays opaque (blurred cover, Liner band tucked under it): no live glass.
-        let live = false;
-        is.panel.set_live(live.then(|| island::LABEL.to_string()));
-        is.panel.opacity = if is.panel.ambient.is_some() && !live { 0.0 } else { 1.0 };
+        // The player is solid black like the notch, whatever the bar looks like (it was see-through under a cover's colours,
+        // hard to spot on the desktop). A notice alone keeps the bar's look.
+        is.panel.set_live(None);
+        let black = is.floating.then(|| ui::theme::theme("black", &self.settings.accent));
         // The mixer the bar already read (the poller sends only changes).
         let mixer = bar.dock.widgets.data.get("mixer").clone();
         if !mixer.is_null() {
             is.data.apply("mixer", mixer);
         }
-        let style = panel::Style { settings: &self.settings, theme: &bar.dock.theme, size: &bar.dock.size, lang: self.lang };
+        let style = panel::Style { settings: &self.settings, theme: black.as_ref().unwrap_or(&bar.dock.theme), size: &bar.dock.size, lang: self.lang };
         let frame = is.draw(&style);
         for a in frame.acts {
             self.runner.send(a);

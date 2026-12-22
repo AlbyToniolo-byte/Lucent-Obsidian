@@ -246,6 +246,13 @@ Decided 2026-12-21, asked for by the user: the closed notch is as wide as what i
 centred too; paused, its three bars become dots in the same place, and a short lyrics line sits in the middle of its room
 (upstream: a fixed 230 px pill).
 
+Decided 2026-12-23 for upstream 3.0.26 (eebff95):
+- Taken by hand, two bugs the fork's « App Folder » widget had too (`folder.rs`, `add_list`): a search without a match says
+  so instead of « Loading », and a click on the search field no longer picks the row scrolled under it. Ours checks where
+  the button was released, not the cursor (upstream): Space / Enter still picks a row wherever the mouse rests.
+- Left for the user to decide: « Modes » in the Start menu (`modes.rs`). Not taken: the game's cursor lock given back while
+  the mouse rests on the notch, as the notch over games itself.
+
 Decided 2026-12-19, battery tiles (ours, at the user's request):
 - The PC's battery and the device batteries are charge rings with the device drawn inside (`Ui::ring`, `Quad::arc` in
   `ui.wgsl`), on the bar, the side bar and in the flyouts; upstream keeps an icon and a bar. Same colours: blue charging,

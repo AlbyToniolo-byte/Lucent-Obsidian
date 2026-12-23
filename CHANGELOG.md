@@ -2,7 +2,7 @@
 
 Ogni sezione `## <versione>` è mostrata nell'app (Impostazioni › Info) al primo avvio dopo l'aggiornamento a quella versione. Una voce per riga, con il trattino.
 
-## 3.0.38
+## 3.0.39
 - «Riserva spazio» non rimescola più le icone del desktop all’avvio, al cambio di impostazione e alla chiusura di Lucent.
 - Pomodoro e timer rapido finiscono in orario anche con la barra nascosta. Dietro un’app a schermo intero l’avviso arriva appena la chiudi.
 - Un widget trascinato fuori dalla barra, o un notch portato via, segue subito il cursore.
@@ -13,6 +13,10 @@ Ogni sezione `## <versione>` è mostrata nell'app (Impostazioni › Info) al pri
 - Il brano di un lettore chiuso non resta più nel lettore di Lucent quando un’altra app ha una sessione senza titolo.
 - La ricerca trova i programmi come «Revo Uninstaller» e «HiBit Uninstaller».
 - Impostazioni: la voce scelta nella barra laterale si illumina subito.
+
+## 3.0.38
+- Nuovo widget «Chat IA» (categoria IA): una conversazione con Claude, ChatGPT, Antigravity, Gemini, GLM, Gemma, Nemotron o DeepSeek. Si può cambiare IA tra un messaggio e l’altro: quella nuova vede tutto ciò che è stato detto prima.
+- Claude, ChatGPT e Antigravity rispondono con il tuo account, tramite i loro programmi ufficiali. Le altre IA chiedono una chiave, che si incolla nella chat e si toglie da Impostazioni › Account. Le IA rispondono soltanto: non aprono file e non eseguono comandi.
 
 ## 3.0.37
 - Widget Cartella, «Aggiungi app»: una ricerca senza risultati dice «Nessuna app corrispondente» invece di restare su «Caricamento».

@@ -253,6 +253,13 @@ Decided 2026-12-23 for upstream 3.0.26 (eebff95):
 - Left for the user to decide: « Modes » in the Start menu (`modes.rs`). Not taken: the game's cursor lock given back while
   the mouse rests on the notch, as the notch over games itself.
 
+Decided 2026-12-23, asked for by the user: the « AI Chat » widget (`widgets/chat.rs`, `providers/chat.rs`, `run_cli_io`), from
+upstream up to dd79f28, by hand. The user had never been asked when it was left out on 2026-12-21. Ours: a side bar tile (the
+icon alone), no MiniMax (the fork has no MiniMax account), the gear opens Settings › Accounts (no « AI Chat » tab), where the
+Gemini and OpenRouter keys can be removed, DeepSeek's paid key is not called free, and `agy` runs
+without `--disable-slash-commands`, which turned its read-only mode off (upstream). Local models (Ollama) and changing
+Lucent's settings from the chat come in a PR of their own. Not taken: the chat as a desktop card.
+
 Decided 2026-12-23 for upstream 3.0.26–dd79f28 (after 3.0.28), asked for by the user: only bugs the fork had too.
 - Taken with `cherry-pick -x`: programs named « … Uninstaller » in the search (f606e0e), a closed Store app on the
   microphone (e1c2be0), a closed player's track (a32fea4, also on our floating card, which outlives the track), desktop icons

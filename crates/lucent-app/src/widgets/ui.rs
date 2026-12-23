@@ -76,6 +76,7 @@ pub mod glyph {
     pub const INBOX: char = '\u{E8D1}';
     pub const OPEN: char = '\u{E8A7}';
     pub const TIMER: char = '\u{E916}';
+    pub const CHAT: char = '\u{E8BD}';
     pub const DOWNLOAD: char = '\u{E896}';
     pub const FIRE: char = '\u{ECAD}';
     pub const BELL: char = '\u{EA8F}';
@@ -92,6 +93,7 @@ pub mod glyph {
     /// glyph stays (filled media / star glyphs, which WinGlass fills too, and glyphs with no Lucide match).
     pub fn lucide(g: char) -> Option<&'static str> {
         Some(match g as u32 {
+            0xE8BD => "message-circle",
             0xE950 => "cpu",
             0xE964 => "memory-stick",
             // TVMonitor: the GPU tile and the « keep awake » row.
@@ -1003,6 +1005,13 @@ impl<'a> Ui<'a> {
             self.quad(Quad::new(x, ty, 2.0, th, c).radius(1.0));
         }
         out
+    }
+
+    /// Scroll list `n` to `offset` (clamped to the valid range on its next paint).
+    pub fn scroll_to(&mut self, n: u64, offset: f32) {
+        let id = self.id(n);
+        self.input.scroll.insert(id, offset);
+        self.moving = true;
     }
 
     /// A one-line text field showing `text` (or the placeholder); `caret` = focused, with its caret and selection.

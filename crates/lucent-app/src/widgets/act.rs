@@ -98,6 +98,11 @@ pub enum Act {
     Refresh(String),
     /// Open an AI provider's official CLI sign-in and watch for its credentials (`accounts::start_login`).
     SignIn(&'static str),
+    /// AI chat: which AIs can answer (answered as `chat:ais`, a list of ids, best first).
+    ChatAis,
+    /// AI chat: one reply (request id, AI id, the conversation as `(who, text)`), answered as `chat:reply`
+    /// `{ id, who, text }` or `{ id, who, error }`.
+    Chat(u64, String, Vec<(String, String)>),
     ClearRam,
     Power(PowerAction),
     /// Windows' battery saver on / off.
@@ -866,6 +871,34 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
             Ok(watch) => drop(rt.spawn(watch)),
             Err(e) => report("sign in", Err(e)),
         },
+        Act::ChatAis => {
+            let host = host.clone();
+            slow("chat-ais", move || {
+                use lucent_core::{providers::chat, storage::secrets};
+                let ids: Vec<&str> = chat::CHAT_AIS.iter().copied().filter(|p| chat::available(p, |n| secrets::get(host.db(), n))).collect();
+                host.emit("chat:ais", serde_json::json!(ids));
+            });
+        }
+        Act::Chat(id, who, turns) => {
+            use lucent_core::{providers::chat, storage::secrets};
+            let host = host.clone();
+            let turns: Vec<chat::Turn> = turns.into_iter().map(|(who, text)| chat::Turn { who, text }).collect();
+            let answer = move |host: &HostRef, who: &str, r: Result<String, String>| {
+                host.emit("chat:reply", match r {
+                    Ok(text) => serde_json::json!({ "id": id, "who": who, "text": text }),
+                    Err(error) => serde_json::json!({ "id": id, "who": who, "error": error }),
+                });
+            };
+            if chat::keys(&who).is_empty() {
+                // Up to 4 minutes: its own thread, never the act queue.
+                slow("chat", move || answer(&host, &who, chat::reply(&who, &turns)));
+            } else {
+                rt.spawn(async move {
+                    let r = chat::reply_with_key(&who, &turns, |n| secrets::get(host.db(), n)).await;
+                    answer(&host, &who, r);
+                });
+            }
+        }
         // Slow or blocking: shell, devices, radios, the whole process list.
         Act::Radio(kind, on) => slow("radio", move || report("radio", telemetry::set_radio(kind, on))),
         Act::Hotspot(on) => slow("hotspot", move || report("hotspot", telemetry::set_hotspot(on))),

@@ -253,6 +253,13 @@ Decided 2026-12-23 for upstream 3.0.26 (eebff95):
 - Left for the user to decide: « Modes » in the Start menu (`modes.rs`). Not taken: the game's cursor lock given back while
   the mouse rests on the notch, as the notch over games itself.
 
+Decided 2026-12-23, asked for by the user: the « AI Chat » widget (`widgets/chat.rs`, `providers/chat.rs`, `run_cli_io`), from
+upstream up to dd79f28, by hand. The user had never been asked when it was left out on 2026-12-21. Ours: a side bar tile (the
+icon alone), no MiniMax (the fork has no MiniMax account), the gear opens Settings › Accounts (no « AI Chat » tab), where the
+Gemini and OpenRouter keys can be removed, DeepSeek's paid key is not called free, and `agy` runs
+without `--disable-slash-commands`, which turned its read-only mode off (upstream). Local models (Ollama) and changing
+Lucent's settings from the chat come in a PR of their own. Not taken: the chat as a desktop card.
+
 Decided 2026-12-19, battery tiles (ours, at the user's request):
 - The PC's battery and the device batteries are charge rings with the device drawn inside (`Ui::ring`, `Quad::arc` in
   `ui.wgsl`), on the bar, the side bar and in the flyouts; upstream keeps an icon and a bar. Same colours: blue charging,

@@ -145,9 +145,17 @@ fn parse_claude_usage(v: &Value) -> Value {
             let resets = t.get("resets_at").and_then(|r| r.as_str()).map(String::from);
             let window = if key == "five_hour" { 5.0 * 3600.0 } else { 7.0 * 86400.0 };
             tiers.push(tier(key, label, pct, resets, Some(window)));
-        } else if key == "seven_day_opus" {
-            tiers.push(tier(key, label, 0.0, None, Some(7.0 * 86400.0)));
         }
+    }
+    // The weekly limit of one model is an entry of `limits` that names the model.
+    for limit in v.get("limits").and_then(Value::as_array).into_iter().flatten() {
+        if limit.get("kind").and_then(Value::as_str) != Some("weekly_scoped") {
+            continue;
+        }
+        let Some(model) = path(limit, "scope.model.display_name").and_then(Value::as_str) else { continue };
+        let resets = limit.get("resets_at").and_then(Value::as_str).map(String::from);
+        let pct = limit.get("percent").and_then(num).unwrap_or(0.0);
+        tiers.push(tier(&format!("weekly_scoped:{}", model.to_lowercase()), model, pct, resets, Some(7.0 * 86400.0)));
     }
     json!({ "provider": "Claude", "plan": Value::Null, "tiers": tiers })
 }
@@ -235,9 +243,18 @@ async fn fetch_chatgpt(ctx: &Ctx) -> R<Outcome> {
         }
         other => other?,
     };
+    let tiers = chatgpt_tiers(&v);
+    if tiers.is_empty() {
+        return Err("usage response contained no rate-limit windows".into());
+    }
+    let plan = v.get("plan_type").and_then(|p| p.as_str()).map(String::from);
+    Ok(Outcome::Data(json!({ "provider": "ChatGPT", "plan": plan, "tiers": tiers })))
+}
+
+fn chatgpt_tiers(v: &Value) -> Vec<Value> {
     let mut tiers = Vec::new();
-    for key in ["primary_window", "secondary_window"] {
-        let Some(w) = path(&v, &format!("rate_limit.{key}")).filter(|w| !w.is_null()) else { continue };
+    for field in ["primary_window", "secondary_window"] {
+        let Some(w) = path(v, &format!("rate_limit.{field}")).filter(|w| !w.is_null()) else { continue };
         let pct = w.get("used_percent").and_then(num).unwrap_or(0.0);
         let window = w.get("limit_window_seconds").and_then(num);
         let reset = w
@@ -249,19 +266,17 @@ async fn fetch_chatgpt(ctx: &Ctx) -> R<Outcome> {
                     .and_then(num)
                     .map(|s| (Utc::now() + ChronoDuration::seconds(s as i64)).to_rfc3339())
             });
-        let label = match window {
-            Some(s) if s >= 6.0 * 86400.0 => "Weekly",
-            Some(s) if s <= 6.0 * 3600.0 => "5h",
-            _ if key == "primary_window" => "5h",
-            _ => "Weekly",
+        // Widgets and alerts name a tier by its key, so the key goes by the window's length: some plans have only a
+        // weekly limit, sent as the primary window.
+        let weekly = match window {
+            Some(s) if s >= 6.0 * 86400.0 => true,
+            Some(s) if s <= 6.0 * 3600.0 => false,
+            _ => field == "secondary_window",
         };
+        let (key, label) = if weekly { ("secondary_window", "Weekly") } else { ("primary_window", "5h") };
         tiers.push(tier(key, label, pct, reset, window));
     }
-    if tiers.is_empty() {
-        return Err("usage response contained no rate-limit windows".into());
-    }
-    let plan = v.get("plan_type").and_then(|p| p.as_str()).map(String::from);
-    Ok(Outcome::Data(json!({ "provider": "ChatGPT", "plan": plan, "tiers": tiers })))
+    tiers
 }
 
 const GEMINI_NO_PROJECT: &str = "Google has not set up Gemini Code Assist for this account yet: run `gemini` once and send it a message, then refresh. Work or school accounts also need a Google Cloud project id (paste it below).";
@@ -1481,6 +1496,43 @@ pub async fn run(app: HostRef) {
                 refresh(&app, "weather").await;
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod usage_tests {
+    use super::*;
+
+    fn names(tiers: &[Value]) -> Vec<(&str, &str, f64)> {
+        tiers.iter().map(|t| (t["key"].as_str().unwrap(), t["label"].as_str().unwrap(), t["percent"].as_f64().unwrap())).collect()
+    }
+
+    #[test]
+    fn claude_shows_the_limits_the_plan_has() {
+        let data = parse_claude_usage(&json!({
+            "five_hour": null,
+            "seven_day": {"utilization": 78, "resets_at": "2026-12-26T00:00:00Z"},
+            "seven_day_opus": null,
+            "limits": [
+                {"kind": "weekly_all", "percent": 78, "scope": null},
+                {"kind": "weekly_scoped", "percent": 55, "resets_at": "2026-12-26T00:00:00Z", "scope": {"model": {"display_name": "Fable"}}}
+            ]
+        }));
+        let tiers = data["tiers"].as_array().unwrap();
+        assert_eq!(names(tiers), [("seven_day", "Weekly", 78.0), ("weekly_scoped:fable", "Fable", 55.0)]);
+        assert_eq!(tiers[1]["resetsAt"], "2026-12-26T00:00:00Z");
+        let opus = parse_claude_usage(&json!({"seven_day_opus": {"utilization": 31}}));
+        assert_eq!(names(opus["tiers"].as_array().unwrap()), [("seven_day_opus", "Opus", 31.0)]);
+    }
+
+    #[test]
+    fn a_chatgpt_limit_is_named_by_its_length() {
+        let window = |percent: f64, seconds: u32| json!({"used_percent": percent, "limit_window_seconds": seconds});
+        let tiers = |primary: Value, secondary: Value| chatgpt_tiers(&json!({"rate_limit": {"primary_window": primary, "secondary_window": secondary}}));
+        assert_eq!(names(&tiers(window(72.0, 604800), Value::Null)), [("secondary_window", "Weekly", 72.0)]);
+        assert_eq!(names(&tiers(window(38.0, 18000), window(54.0, 604800))), [("primary_window", "5h", 38.0), ("secondary_window", "Weekly", 54.0)]);
+        // No length given: by position, as before.
+        assert_eq!(names(&tiers(json!({"used_percent": 1}), json!({"used_percent": 2}))), [("primary_window", "5h", 1.0), ("secondary_window", "Weekly", 2.0)]);
     }
 }
 

@@ -697,8 +697,8 @@ impl<'a> Ui<'a> {
         self.p.glyph(self.m, g, size, cx, cy, c);
     }
 
-    /// A karaoke line at (`x`, `cy`): the whole `text` dimmed, then its sung share (`fill`, 0..1, from the reading
-    /// start) over it in full `color`. Returns its width.
+    /// A karaoke line at (`x`, `cy`): the whole `text` dimmed, then its sung share (`fill`, 0..1, from where the text
+    /// itself starts) over it in full `color`. Returns its width.
     #[allow(clippy::too_many_arguments)]
     pub fn karaoke(&mut self, text: &str, size: f32, weight: u16, x: f32, cy: f32, color: Rgba, fill: f32) -> f32 {
         let w = self.measure(text, size, weight);
@@ -706,7 +706,7 @@ impl<'a> Ui<'a> {
         self.text(text, size, weight, x, cy, [color[0], color[1], color[2], color[3] * 0.38]);
         if fill > 0.0 {
             let fw = w * fill.min(1.0);
-            let from = if self.rtl() { x + w - fw } else { x };
+            let from = if caret::is_rtl(text) { x + w - fw } else { x };
             self.clipped([from, cy - size * 1.5, fw, size * 3.0], |ui| ui.text(text, size, weight, x, cy, color));
         }
         w

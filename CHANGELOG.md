@@ -2,6 +2,9 @@
 
 Ogni sezione `## <versione>` è mostrata nell'app (Impostazioni › Info) al primo avvio dopo l'aggiornamento a quella versione. Una voce per riga, con il trattino.
 
+## 3.0.49
+- Testi delle canzoni: le parole si illuminano mentre vengono cantate, nel widget Musica largo, nel notch e nel lettore staccato. Succede con i brani di cui LRCLIB conosce i tempi delle singole parole; gli altri si vedono come prima.
+
 ## 3.0.47
 - Dopo aver bloccato il PC con Win+L, il primo tocco del tasto Windows apre di nuovo il menu Lucent. Prima apriva Start di Windows, e fino ad allora anche Alt+Tab restava quello di Windows.
 - Se il file dei dati è danneggiato e non si può più leggere, Lucent lo mette da parte, riparte con uno nuovo e ti avvisa. Prima non si avviava più, senza alcun messaggio.

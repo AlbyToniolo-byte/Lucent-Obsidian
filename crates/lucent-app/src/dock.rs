@@ -935,6 +935,13 @@ impl Dock {
         (self.slide_target > 0.5, self.slide >= 0.99)
     }
 
+    /// Taken to another screen: there at once, whatever it was doing on the last one (closed, slid away, widened).
+    pub fn change_screen(&mut self) {
+        self.dismiss();
+        (self.slide, self.slide_target) = (0.0, 0.0);
+        self.wide = false;
+    }
+
     pub fn set_hidden(&mut self, hidden: bool) {
         self.slide_target = if hidden { 1.0 } else { 0.0 };
         if hidden {

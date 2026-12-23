@@ -104,16 +104,7 @@ impl Clock {
 impl DockWidget for Clock {
     fn tile(&mut self, ui: &mut Ui, r: [f32; 4], span: Span) {
         let cx = ui.cx;
-        // A countdown that ran out ends here, with a toast.
-        if let Some(Timer::Countdown { ends, minutes }) = self.timer {
-            if Instant::now() >= ends {
-                let title = cx.tf("clock.timerDone", &[("minutes", &minutes.to_string())]);
-                let at = super::format::time(cx.lang, &cx.settings.time_format, &cx.now);
-                ui.act(Act::Toast(crate::toast::Toast::new(format!("clock-timer-{}", cx.now.timestamp_millis()), "system", title, Some(at))));
-                lucent_core::win32::notify::alarm();
-                self.timer = None;
-            }
-        }
+        self.unseen(cx, ui.acts);
         if ui.card(r, true) {
             ui.toggle_flyout = true;
         }
@@ -296,6 +287,21 @@ impl DockWidget for Clock {
         }
         y += 28.0;
         y - r[1]
+    }
+
+    /// A countdown that ran out ends here, with a toast.
+    fn unseen(&mut self, cx: &Cx, acts: &mut Vec<Act>) -> Option<f32> {
+        let Some(Timer::Countdown { ends, minutes }) = self.timer else { return None };
+        let left = ends.saturating_duration_since(Instant::now());
+        if !left.is_zero() {
+            return Some(left.as_secs_f32());
+        }
+        let title = cx.tf("clock.timerDone", &[("minutes", &minutes.to_string())]);
+        let at = super::format::time(cx.lang, &cx.settings.time_format, &cx.now);
+        acts.push(Act::Toast(crate::toast::Toast::new(format!("clock-timer-{}", cx.now.timestamp_millis()), "system", title, Some(at))));
+        lucent_core::win32::notify::alarm();
+        self.timer = None;
+        None
     }
 
     fn tick(&self, cx: &Cx, open: bool) -> Option<f32> {

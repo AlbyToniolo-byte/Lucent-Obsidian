@@ -99,10 +99,7 @@ impl Pomodoro {
 impl DockWidget for Pomodoro {
     fn tile(&mut self, ui: &mut Ui, r: [f32; 4], span: Span) {
         let cx = ui.cx;
-        if self.ends.is_some_and(|e| Instant::now() >= e) {
-            let toast = self.finish(cx);
-            ui.act(Act::Toast(toast));
-        }
+        self.unseen(cx, ui.acts);
         ui.card(r, false);
         let running = self.ends.is_some();
         let left = self.left(cx);
@@ -148,6 +145,15 @@ impl DockWidget for Pomodoro {
             let frac = 1.0 - left.as_secs_f32() / total.as_secs_f32().max(1.0);
             ui.progress([ui.at(r, 10.0, text_w), top + big * 0.75 + 11.0, text_w, 3.0], frac.clamp(0.0, 1.0), color);
         }
+    }
+
+    fn unseen(&mut self, cx: &Cx, acts: &mut Vec<Act>) -> Option<f32> {
+        let left = self.ends?.saturating_duration_since(Instant::now());
+        if !left.is_zero() {
+            return Some(left.as_secs_f32());
+        }
+        acts.push(Act::Toast(self.finish(cx)));
+        None
     }
 
     fn tick(&self, _cx: &Cx, _open: bool) -> Option<f32> {
@@ -647,6 +653,23 @@ impl DockWidget for Folders {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_pomodoro_ends_on_time_with_the_bar_hidden() {
+        let (settings, theme, size) = (Default::default(), crate::ui::theme::theme("dark", ""), crate::ui::theme::size("medium"));
+        let parts = crate::widgets::CxParts { settings: &settings, theme: &theme, size: &size, lang: lucent_core::i18n::Lang::En, now: chrono::Local::now(), card_radius: 14.0, icons: &Default::default(), pictures: &Default::default() };
+        let data = crate::widgets::Data::default();
+        let cx = parts.cx(&data, "pomodoro");
+        let mut acts = Vec::new();
+        let mut p = Pomodoro { ends: Some(Instant::now() + Duration::from_secs(30)), ..Default::default() };
+        // Never drawn: it says when it ends, then ends with one toast.
+        assert!(p.unseen(&cx, &mut acts).is_some_and(|s| (29.0..=30.0).contains(&s)) && acts.is_empty());
+        p.ends = Some(Instant::now());
+        assert_eq!(p.unseen(&cx, &mut acts), None);
+        assert!(matches!(acts[..], [Act::Toast(_)]) && p.phase == Phase::Break && p.ends.is_none());
+        assert_eq!(p.unseen(&cx, &mut acts), None);
+        assert_eq!(acts.len(), 1);
+    }
 
     #[test]
     fn pomodoro_rounds_cycle_like_the_webview() {

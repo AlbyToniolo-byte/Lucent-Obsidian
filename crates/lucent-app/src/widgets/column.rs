@@ -270,6 +270,38 @@ pub(crate) mod tests {
         assert!(w.heights.is_empty());
     }
 
+    /// What a painter drew, as SVG elements.
+    fn svg(p: &crate::ui::paint::Painter) -> String {
+        let c = |v: [f32; 4]| format!("rgba({},{},{},{})", (v[0] * 255.0) as u8, (v[1] * 255.0) as u8, (v[2] * 255.0) as u8, v[3]);
+        let esc = |t: &str| t.replace('&', "&amp;").replace('<', "&lt;");
+        let mut body = String::new();
+        for q in &p.quads {
+            let [qx, qy, qw, qh] = q.rect;
+            if q.tex[3] == 3.0 {
+                let (rad, sw) = (qw / 2.0, qw * q.uv[2]);
+                let a = |f: f32| { let t = std::f32::consts::TAU * f - std::f32::consts::FRAC_PI_2; (qx + qw / 2.0 + (rad - sw / 2.0) * t.cos(), qy + qh / 2.0 + (rad - sw / 2.0) * t.sin()) };
+                let ((x1, y1), (x2, y2)) = (a(q.uv[0]), a(q.uv[1].min(0.9999)));
+                body += &format!("<path d='M{x1} {y1} A{0} {0} 0 {1} 1 {x2} {y2}' fill='none' stroke='{2}' stroke-width='{sw}'/>", rad - sw / 2.0, (q.uv[1] - q.uv[0] > 0.5) as u8, c(q.fill[0]));
+            } else if q.tex[0] != 0.0 || q.tex[3] == 1.0 {
+                body += &format!("<rect x='{qx}' y='{qy}' width='{qw}' height='{qh}' fill='{}' opacity='0.6'/>", c(q.fill[0]));
+            } else {
+                body += &format!("<rect x='{qx}' y='{qy}' width='{qw}' height='{qh}' rx='{}' fill='{}' opacity='{}'/>", q.shape[0].min(qw / 2.0).min(qh / 2.0), c(q.fill[0]), q.shape[3]);
+            }
+        }
+        for t in &p.texts {
+            let fam = if t.style.icons { "Segoe Fluent Icons" } else { "Segoe UI Variable, Segoe UI" };
+            let lh = t.style.size * 1.33;
+            body += &format!("<text x='{}' y='{}' font-family='{fam}' font-size='{}' font-weight='{}' fill='{}'>{}</text>", t.x, t.y + lh * 0.75, t.style.size, t.style.weight, c(t.color), esc(&t.text));
+        }
+        body
+    }
+
+    pub(crate) fn svg_of(draw: impl FnOnce(&mut crate::ui::paint::Painter)) -> String {
+        let mut p = crate::ui::paint::Painter::new(1.0, (2000.0, 2000.0));
+        draw(&mut p);
+        svg(&p)
+    }
+
     /// Every widget the picker offers at 2x1, on a left bar at 1x1 and 2x1, drawn to an SVG to look at:
     /// `LUCENT_SIDE_PREVIEW=<file.svg> cargo test -p lucent-app side_preview -- --ignored`.
     #[test]
@@ -282,8 +314,6 @@ pub(crate) mod tests {
         let lang = lucent_core::i18n::Lang::It;
         let parts = super::super::CxParts { settings: &settings, theme: &theme, size: &size, lang, now: chrono::Local::now(), card_radius: 14.0, icons: &Default::default(), pictures: &Default::default() };
         let data = sample();
-        let c = |v: [f32; 4]| format!("rgba({},{},{},{})", (v[0] * 255.0) as u8, (v[1] * 255.0) as u8, (v[2] * 255.0) as u8, v[3]);
-        let esc = |t: &str| t.replace('&', "&amp;").replace('<', "&lt;");
         let (w0, mut body, mut x, mut y, mut row_h) = (width(&size), String::new(), 10.0f32, 10.0f32, 0.0f32);
         for d in crate::picker::CATALOG.iter().filter(|d| d.sizes.contains(&"2x1")) {
             let Some(mut w) = make(d.id) else { continue };
@@ -299,24 +329,7 @@ pub(crate) mod tests {
                 w.tile(&mut ui, r, Span::One);
                 body += &format!("<text x='{x}' y='{}' font-size='8' fill='#888'>{} {}</text>", y + 9.0, d.id, if span == Span::One { "1x1" } else { "2x1" });
                 body += &format!("<rect x='{}' y='{}' width='{w0}' height='{h}' fill='none' stroke='#f0f' stroke-width='0.5'/>", r[0], r[1]);
-                for q in &p.quads {
-                    let [qx, qy, qw, qh] = q.rect;
-                    if q.tex[3] == 3.0 {
-                        let (rad, sw) = (qw / 2.0, qw * q.uv[2]);
-                        let a = |f: f32| { let t = std::f32::consts::TAU * f - std::f32::consts::FRAC_PI_2; (qx + qw / 2.0 + (rad - sw / 2.0) * t.cos(), qy + qh / 2.0 + (rad - sw / 2.0) * t.sin()) };
-                        let ((x1, y1), (x2, y2)) = (a(q.uv[0]), a(q.uv[1].min(0.9999)));
-                        body += &format!("<path d='M{x1} {y1} A{0} {0} 0 {1} 1 {x2} {y2}' fill='none' stroke='{2}' stroke-width='{sw}'/>", rad - sw / 2.0, (q.uv[1] - q.uv[0] > 0.5) as u8, c(q.fill[0]));
-                    } else if q.tex[0] != 0.0 || q.tex[3] == 1.0 {
-                        body += &format!("<rect x='{qx}' y='{qy}' width='{qw}' height='{qh}' fill='{}' opacity='0.6'/>", c(q.fill[0]));
-                    } else {
-                        body += &format!("<rect x='{qx}' y='{qy}' width='{qw}' height='{qh}' rx='{}' fill='{}' opacity='{}'/>", q.shape[0].min(qw / 2.0).min(qh / 2.0), c(q.fill[0]), q.shape[3]);
-                    }
-                }
-                for t in &p.texts {
-                    let fam = if t.style.icons { "Segoe Fluent Icons" } else { "Segoe UI Variable, Segoe UI" };
-                    let lh = t.style.size * 1.33;
-                    body += &format!("<text x='{}' y='{}' font-family='{fam}' font-size='{}' font-weight='{}' fill='{}'>{}</text>", t.x, t.y + lh * 0.75, t.style.size, t.style.weight, c(t.color), esc(&t.text));
-                }
+                body += &svg(&p);
                 x += w0 + 14.0;
                 row_h = row_h.max(h + 20.0);
             }

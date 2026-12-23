@@ -2,6 +2,10 @@
 
 Ogni sezione `## <versione>` è mostrata nell'app (Impostazioni › Info) al primo avvio dopo l'aggiornamento a quella versione. Una voce per riga, con il trattino.
 
+## 3.0.38
+- Nuovo widget «Chat IA» (categoria IA): una conversazione con Claude, ChatGPT, Antigravity, Gemini, GLM, Gemma, Nemotron o DeepSeek. Si può cambiare IA tra un messaggio e l’altro: quella nuova vede tutto ciò che è stato detto prima.
+- Claude, ChatGPT e Antigravity rispondono con il tuo account, tramite i loro programmi ufficiali. Le altre IA chiedono una chiave, che si incolla nella chat e si toglie da Impostazioni › Account. Le IA rispondono soltanto: non aprono file e non eseguono comandi.
+
 ## 3.0.37
 - Widget Cartella, «Aggiungi app»: una ricerca senza risultati dice «Nessuna app corrispondente» invece di restare su «Caricamento».
 - Widget Cartella: un clic sul campo di ricerca non aggiunge né toglie più l’app della riga che scorre lì sotto.

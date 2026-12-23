@@ -306,8 +306,9 @@ impl Island {
     /// Some(s): look again in that long (a new track still loading).
     fn commit(&mut self) -> Option<f32> {
         let l = self.media().clone();
-        // The player closed: its last track must not stay on the card, which now outlives it.
-        if !flag(&l, "available") {
+        // The player closed: its last track must not stay on the card, which now outlives it (nor while another app has a
+        // session with no title).
+        if !has_track(&l, &self.shown) {
             self.shown = Value::Null;
             self.leaving = None;
             self.swap_at = None;

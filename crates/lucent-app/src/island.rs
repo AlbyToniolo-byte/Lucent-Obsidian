@@ -148,6 +148,17 @@ pub struct Island {
     lyrics: Vec<(i64, String)>,
 }
 
+/// Is there a track to show? A new one still loading (no title yet) keeps the last one, `shown`, on screen, but only in
+/// the player it came from: a closed player's track stayed for as long as another app had an untitled session.
+fn has_track(m: &Value, shown: &Value) -> bool {
+    let loading = || {
+        !text(shown, "title").is_empty()
+            && text(m, "sourceApp") == text(shown, "sourceApp")
+            && !matches!(text(m, "status"), "Stopped" | "Closed")
+    };
+    flag(m, "available") && (!text(m, "title").is_empty() || loading())
+}
+
 /// The saved position (`{"x":…,"y":…}`, the card's top-left in screen px) if it still lands on a monitor.
 pub fn saved_pos(json: Option<&str>) -> Option<(i32, i32)> {
     use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromPoint};
@@ -185,9 +196,7 @@ impl Island {
 
     /// A track is there to show.
     pub fn has_track(&self) -> bool {
-        let m = self.media();
-        // A new track still loading keeps the card up with the last one.
-        flag(m, "available") && (!text(m, "title").is_empty() || !text(&self.shown, "title").is_empty())
+        has_track(self.media(), &self.shown)
     }
 
     fn playing(&self) -> bool {
@@ -200,6 +209,8 @@ impl Island {
             self.panel.show();
         } else {
             self.panel.hide();
+            // The next track comes up at once, not after a last look at this one.
+            self.shown = Value::Null;
         }
     }
 
@@ -295,8 +306,9 @@ impl Island {
     /// Some(s): look again in that long (a new track still loading).
     fn commit(&mut self) -> Option<f32> {
         let l = self.media().clone();
-        // The player closed: its last track must not stay on the card, which now outlives it.
-        if !flag(&l, "available") {
+        // The player closed: its last track must not stay on the card, which now outlives it (nor while another app has a
+        // session with no title).
+        if !has_track(&l, &self.shown) {
             self.shown = Value::Null;
             self.leaving = None;
             self.swap_at = None;
@@ -681,6 +693,20 @@ mod tests {
         assert_eq!(fade.sample(true, 3_000, true).0, 1.0);
         assert_eq!(fade.sample(true, 3_500, true), (0.0, None));
     }
+
+    #[test]
+    fn a_closed_players_track_leaves_the_island() {
+        let m = |app: &str, title: &str, status: &str| serde_json::json!({ "available": true, "sourceApp": app, "title": title, "status": status });
+        let song = m("Spotify.exe", "Song", "Playing");
+        assert!(has_track(&song, &Value::Null));
+        // Between two tracks the same player names nothing for a moment.
+        assert!(has_track(&m("Spotify.exe", "", "Changing"), &song));
+        assert!(!has_track(&m("Spotify.exe", "", "Stopped"), &song));
+        // Spotify is closed; a browser still has a session with no title.
+        assert!(!has_track(&m("Chrome", "", "Paused"), &song));
+        assert!(!has_track(&serde_json::json!({ "available": false }), &song));
+    }
+
     #[test]
     fn usb_notices_name_the_new_drive_and_stay_quiet_otherwise() {
         let d = |id: &str, label: &str, letter: &str| serde_json::json!({ "id": id, "label": label, "letter": letter });

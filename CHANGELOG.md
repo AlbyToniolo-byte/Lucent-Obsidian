@@ -2,9 +2,21 @@
 
 Ogni sezione `## <versione>` è mostrata nell'app (Impostazioni › Info) al primo avvio dopo l'aggiornamento a quella versione. Una voce per riga, con il trattino.
 
-## 3.0.39
+## 3.0.40
 - Chat IA: rispondono anche i modelli che girano su questo PC. Se llama.cpp, Ollama o LM Studio sono accesi (sulla loro porta predefinita), i loro modelli compaiono in fondo all’elenco delle IA; quello che scrivi resta sul PC, finché non passi a un’IA online: quella riceve tutta la conversazione.
 - Chat IA: a un modello locale grande (da 14 miliardi di parametri, per esempio Qwen 35B) si può chiedere di cambiare le impostazioni di Lucent: «metti la barra in alto». Ogni modifica si annulla con un clic sotto la risposta. Diritti di amministratore, account e barra di Windows restano fuori.
+
+## 3.0.39
+- «Riserva spazio» non rimescola più le icone del desktop all’avvio, al cambio di impostazione e alla chiusura di Lucent.
+- Pomodoro e timer rapido finiscono in orario anche con la barra nascosta. Dietro un’app a schermo intero l’avviso arriva appena la chiudi.
+- Un widget trascinato fuori dalla barra, o un notch portato via, segue subito il cursore.
+- Menu Lucent: una cartella con più di 12 app si scorre con la rotellina, prima le altre non si vedevano.
+- Icone nascoste: non sfarfallano più quando cambiano, e dopo un riavvio di Lucent tengono i clic e il loro menu.
+- Uso IA: il limite settimanale di ChatGPT non è più chiamato «5h» e Claude mostra i limiti settimanali dei singoli modelli. La riga Opus compare solo se il piano ha quel limite.
+- Un’app dello Store chiusa durante una chiamata non risulta più al microfono.
+- Il brano di un lettore chiuso non resta più nel lettore di Lucent quando un’altra app ha una sessione senza titolo.
+- La ricerca trova i programmi come «Revo Uninstaller» e «HiBit Uninstaller».
+- Impostazioni: la voce scelta nella barra laterale si illumina subito.
 
 ## 3.0.38
 - Nuovo widget «Chat IA» (categoria IA): una conversazione con Claude, ChatGPT, Antigravity, Gemini, GLM, Gemma, Nemotron o DeepSeek. Si può cambiare IA tra un messaggio e l’altro: quella nuova vede tutto ciò che è stato detto prima.

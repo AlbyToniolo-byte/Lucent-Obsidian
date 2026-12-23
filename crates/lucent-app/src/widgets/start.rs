@@ -29,6 +29,8 @@ pub fn make() -> Box<dyn DockWidget> {
 const WIDTH: f32 = 540.0;
 const COLS: usize = 6;
 const ROWS: usize = 3;
+/// The open folder's own scroll.
+const FOLDER_SCROLL: u64 = 0xF01D;
 const CELL_H: f32 = 84.0;
 /// A typed command's row: two of them take one line of the grid.
 const CMD_H: f32 = 40.0;
@@ -398,6 +400,8 @@ impl StartMenu {
         self.fold_open = true;
         self.fold_at = None;
         self.fold_glow = Glow::default();
+        // From its first row, whatever folder was scrolled before.
+        ui.input.scroll.remove(&ui.id(FOLDER_SCROLL));
         ui.moving = true;
     }
 
@@ -877,23 +881,33 @@ impl StartMenu {
         let mut closing = ui.icon_button(close, glyph::CLOSE, 10.0, cx.theme.muted, None);
         let cw = inner[2] / COLS as f32;
         let top = area[1] + 38.0 + rise;
-        let rects: Vec<[f32; 4]> = (0..g.apps.len().min(COLS * 2))
-            .map(|k| [ui.at(inner, (k % COLS) as f32 * cw, cw), top + (k / COLS) as f32 * CELL_H, cw - 4.0, CELL_H - 4.0])
-            .collect();
-        let dragging = self.drag.as_ref().is_some_and(|d| d.live);
-        let target = if dragging { None } else { rects.iter().copied().find(|b| ui.hovered(*b)) };
-        let mut glow = std::mem::take(&mut self.fold_glow);
-        glow.draw(ui, target);
-        self.fold_glow = glow;
-        for (app, b) in g.apps.iter().zip(&rects) {
-            self.cell(ui, &Item::App(app.clone(), Some(fi)), *b);
-        }
+        // More rows than the panel is tall: they scroll inside it (past two rows the apps could not be reached).
+        let view = [inner[0], top, inner[2], area[3] - 50.0];
+        let rects = ui.scroll(FOLDER_SCROLL, view, g.apps.len().div_ceil(COLS) as f32 * CELL_H, |ui, off| {
+            let rects: Vec<[f32; 4]> = (0..g.apps.len())
+                .map(|k| [ui.at(inner, (k % COLS) as f32 * cw, cw), top - off + (k / COLS) as f32 * CELL_H, cw - 4.0, CELL_H - 4.0])
+                .collect();
+            let enabled = ui.enabled;
+            let on_view = inside(view, ui.input.cursor);
+            // The clip hides the rows out of view but does not stop a click on them.
+            ui.enabled = enabled && (on_view || ui.input.press.is_none() && ui.input.release.is_none());
+            let dragging = self.drag.as_ref().is_some_and(|d| d.live);
+            let target = if dragging || !on_view { None } else { rects.iter().copied().find(|b| ui.hovered(*b)) };
+            let mut glow = std::mem::take(&mut self.fold_glow);
+            glow.draw(ui, target);
+            self.fold_glow = glow;
+            for (app, b) in g.apps.iter().zip(&rects) {
+                self.cell(ui, &Item::App(app.clone(), Some(fi)), *b);
+            }
+            ui.enabled = enabled;
+            rects
+        });
         if g.apps.is_empty() {
             let msg = super::folder::s(cx.lang, "Glissez des apps sur ce dossier", "Drag apps onto this folder");
             ui.label(msg, 12.0, 400, inner[0], inner[2], area[1] + area[3] / 2.0, Align::Center, cx.theme.muted);
         }
         // A click on an empty spot of the panel ends a rename, or else closes the folder.
-        let on_app = rects.iter().any(|b| inside(*b, ui.input.cursor));
+        let on_app = inside(view, ui.input.cursor) && rects.iter().any(|b| inside(*b, ui.input.cursor));
         if ui.clicked(area) && !on_app && !inside(name_r, ui.input.cursor) && !inside(close, ui.input.cursor) {
             if self.renaming.is_some() {
                 self.finish_rename(ui, true);
@@ -1548,6 +1562,36 @@ mod tests {
     fn a_search_hit_launches_its_own_path() {
         let h = serde_json::json!({ "name": "Notepad", "path": "C:\\x\\Notepad.lnk", "kind": "shortcut" });
         assert_eq!(hit(&h), App { name: "Notepad".into(), target: "C:\\x\\Notepad.lnk".into(), icon: "C:\\x\\Notepad.lnk".into() });
+    }
+
+    #[test]
+    fn a_full_folder_scrolls_inside_its_panel() {
+        struct Fixed;
+        impl crate::dock::Measure for Fixed {
+            fn measure(&mut self, _: &str, _: lucent_render::TextStyle) -> [f32; 2] {
+                [40.0, 16.0]
+            }
+            fn has_icons(&self) -> bool {
+                true
+            }
+        }
+        let settings = lucent_core::storage::settings::Settings::default();
+        let (theme, size) = (crate::ui::theme::theme("dark", ""), crate::ui::theme::size("medium"));
+        let parts = crate::widgets::CxParts { settings: &settings, theme: &theme, size: &size, lang: lucent_core::i18n::Lang::En, now: chrono::Local::now(), card_radius: 14.0, icons: &Default::default(), pictures: &Default::default() };
+        let data = Default::default();
+        let cx = parts.cx(&data, "start");
+        let area = [0.0, 0.0, 500.0, ROWS as f32 * CELL_H];
+        for (wheel, last_shown) in [(0.0, false), (-20.0, true)] {
+            let apps = (0..20).map(|i| App { name: format!("App {i}"), target: format!("{i}.lnk"), icon: String::new() }).collect();
+            let mut m = StartMenu { groups: vec![Group { name: "F".into(), id: 1, apps }], fold: Some(0), fold_open: true, fold_from: [0.0, 0.0, 80.0, CELL_H], ..Default::default() };
+            let mut p = crate::ui::paint::Painter::new(1.0, (600.0, 900.0));
+            let mut input = super::super::ui::Input { cursor: (40.0, 100.0), wheel, ..Default::default() };
+            let (mut acts, mut fixed) = (Vec::new(), Fixed);
+            m.folder_panel(&mut Ui::new(&mut p, &mut fixed, &mut input, &mut acts, &cx, 1.0), area, 1.0);
+            let names: Vec<_> = p.texts.iter().filter(|t| t.text.starts_with("App ")).collect();
+            assert!(!names.is_empty() && names.iter().all(|t| t.clip[3] <= area[3]), "no name past the panel");
+            assert_eq!(names.iter().any(|t| t.text == "App 19" && t.y + 10.0 < area[3]), last_shown, "the wheel reaches the last app");
+        }
     }
 
     #[test]

@@ -1,5 +1,5 @@
-//! « Chat IA »: a conversation with the AIs that can answer (`providers::chat`), in message
-//! bubbles. The header names the AI that answers next;
+//! « Chat IA »: a conversation with the AIs that can answer (`providers::chat`) and the models of
+//! a server running on this PC (`providers::local_ai`), in message bubbles. The header names the AI that answers next;
 //! a click on it lists every AI ranked best to worst (`chat::ARENA`) to switch.
 //! The AI is picked per message. An AI not set up yet connects right there: a key AI takes its free key pasted in the
 //! row (saved like Settings', DPAPI), a CLI AI opens its official sign-in. Lucent keeps the conversation and sends all of it with each message, so the next
@@ -10,7 +10,7 @@
 
 use std::time::Instant;
 
-use lucent_core::providers::chat;
+use lucent_core::providers::{chat, local_ai};
 use lucent_render::Quad;
 use serde_json::Value;
 
@@ -68,6 +68,8 @@ struct Chat {
     ai: Option<String>,
     /// The request waiting for its reply (id, AI, sent at).
     pending: Option<(u64, String, Instant)>,
+    /// The last turn says a setting was changed: « Undo » shows under it.
+    changed: bool,
     next_id: u64,
     error: Option<String>,
     /// Each turn wrapped (lines, widest line) for (turn count, text width): turns are only appended or all cleared.
@@ -124,9 +126,10 @@ fn installed(cx: &Cx) -> Vec<String> {
     cx.data.get("chat:ais").as_array().into_iter().flatten().filter_map(|v| Some(v.as_str()?.to_string())).collect()
 }
 
-/// The ranking: every AI, set up or not, best first.
-fn ranked() -> Vec<String> {
+/// The ranking: every AI, set up or not, best first, then the models on this PC (no score).
+fn ranked(ais: &[String]) -> Vec<String> {
     let mut all: Vec<String> = chat::CHAT_AIS.iter().map(|a| a.to_string()).collect();
+    all.extend(ais.iter().filter(|a| a.starts_with(local_ai::PREFIX)).cloned());
     chat::rank(&mut all);
     all
 }
@@ -146,9 +149,9 @@ fn wrap(ui: &mut Ui, text: &str, w: f32) -> (Vec<String>, f32) {
     (out, widest)
 }
 
-/// What an AI answers with: its ranked model.
-fn model_line(id: &str) -> &'static str {
-    chat::arena(id).map_or("", |a| a.0)
+/// What an AI answers with: its ranked model, or « On this PC ».
+fn model_line(cx: &Cx, id: &str) -> &'static str {
+    if id.starts_with(local_ai::PREFIX) { cx.t("chat.onPc") } else { chat::arena(id).map_or("", |a| a.0) }
 }
 
 /// A bubble's height for `n` lines.
@@ -167,6 +170,7 @@ impl Chat {
         self.pending = None;
         match v.get("text").and_then(Value::as_str) {
             Some(t) => {
+                self.changed = v.get("changed").is_some();
                 self.turns.push((who, t.to_string()));
             }
             None => self.error = Some(text(v, "error").to_string()),
@@ -181,7 +185,12 @@ impl Chat {
         }
         self.turns.push(("user".into(), msg));
         self.next_id += 1;
-        ui.act(Act::Chat(self.next_id, ai.clone(), self.turns.clone()));
+        self.changed = false;
+        ui.act(if ai.starts_with(local_ai::PREFIX) {
+            Act::ChatLocal(self.next_id, ai.clone(), self.turns.clone(), crate::settings::ask::catalog(ui.cx.settings))
+        } else {
+            Act::Chat(self.next_id, ai.clone(), self.turns.clone())
+        });
         self.pending = Some((self.next_id, ai, Instant::now()));
         self.draft.clear();
         self.caret = Caret::default();
@@ -261,7 +270,7 @@ impl Chat {
     }
 
     /// The header: the AI that answers next (a click lists them all), and « New chat ».
-    fn header(&mut self, ui: &mut Ui, r: [f32; 4], t: &Theme) {
+    fn header(&mut self, ui: &mut Ui, r: [f32; 4], t: &Theme, ais: &[String]) {
         let cx = ui.cx;
         let y = r[1];
         let cy = y + HEADER / 2.0;
@@ -288,7 +297,7 @@ impl Chat {
         let d = 30.0;
         let bx = ui.at(r, left + 6.0, d);
         ui.quad(Quad::new(bx, cy - d / 2.0, d, d, with_alpha(t.accent, 0.18)).radius(d / 2.0));
-        let rank = self.ai.as_ref().and_then(|a| ranked().iter().position(|x| x == a));
+        let rank = self.ai.as_ref().and_then(|a| ranked(ais).iter().position(|x| x == a));
         match rank {
             Some(i) => {
                 ui.label(&(i + 1).to_string(), 12.5, 700, bx, d, cy, Align::Center, t.accent);
@@ -299,7 +308,7 @@ impl Chat {
         let w = r[2] - right - x - 30.0;
         match &self.ai {
             Some(a) => {
-                let sub = model_line(a);
+                let sub = model_line(cx, a);
                 ui.label(ai_name(a), 14.0, 650, ui.at(r, x, w), w, if sub.is_empty() { cy } else { cy - 8.0 }, Align::Start, t.text);
                 if !sub.is_empty() {
                     ui.label(sub, 11.5, 400, ui.at(r, x, w), w, cy + 9.0, Align::Start, t.muted);
@@ -318,7 +327,7 @@ impl Chat {
     /// Every AI, best first, with its model and Arena score. A click picks a ready one; one not set up yet is dimmed and
     /// opens its connect step.
     fn ranking(&mut self, ui: &mut Ui, r: [f32; 4], t: &Theme, ais: &[String], top: f32) -> f32 {
-        let rows = ranked();
+        let rows = ranked(ais);
         let cx = ui.cx;
         let mut y = top;
         let note = cx.tf("chat.ranked", &[("date", chat::ARENA_DATE)]);
@@ -372,7 +381,7 @@ impl Chat {
                 let score = chat::arena(a).map(|s| s.1);
                 let bar_w = 56.0;
                 let w = r[2] - 40.0 - bar_w - 22.0;
-                let sub = if ready { model_line(a).to_string() } else { format!("{} · {}", model_line(a), cx.t("chat.setUp")) };
+                let sub = if ready { model_line(cx, a).to_string() } else { format!("{} · {}", model_line(cx, a), cx.t("chat.setUp")) };
                 ui.label(ai_name(a), 13.0, 600, ui.at(r, 40.0, w), w, if sub.is_empty() { cy } else { cy - 8.0 }, Align::Start, if ready { t.text } else { with_alpha(t.text, 0.72) });
                 if !sub.is_empty() {
                     ui.label(&sub, 11.0, 400, ui.at(r, 40.0, w), w, cy + 9.0, Align::Start, t.muted);
@@ -490,7 +499,7 @@ impl DockWidget for Chat {
         }
 
         // ------------------------------------------------ header
-        self.header(ui, r, &t);
+        self.header(ui, r, &t, &ais);
         let mut y = r[1] + HEADER + 4.0;
         ui.quad(Quad::new(r[0], y - 1.0, r[2], 1.0, with_alpha(t.text, 0.08)));
         y += 8.0;
@@ -504,7 +513,7 @@ impl DockWidget for Chat {
         // ------------------------------------------------ conversation
         let tw = (r[2] * BUBBLE - 2.0 * PAD_X).floor();
         if self.turns.is_empty() && self.pending.is_none() {
-            let hint = cx.t("chat.empty");
+            let hint = cx.t(if self.ai.as_deref().and_then(local_ai::model_name).is_some_and(local_ai::can_act) { "chat.emptyLocal" } else { "chat.empty" });
             let d = 44.0;
             let mid = r[0] + r[2] / 2.0;
             ui.quad(Quad::new(mid - d / 2.0, y + 8.0, d, d, with_alpha(t.accent, 0.16)).radius(d / 2.0));
@@ -581,6 +590,13 @@ impl DockWidget for Chat {
                 }
             });
             y += view + 8.0;
+            if self.changed && self.pending.is_none() {
+                if ui.pill_button(ui.at(r, 0.0, 0.0), y + 10.0, lucent_core::i18n::bi(cx.lang, "Annuler la dernière action", "Undo last change"), 11.5, cx.rtl).1 {
+                    ui.act(Act::UndoSettings);
+                    self.changed = false;
+                }
+                y += 28.0;
+            }
         }
         if let Some(e) = &self.error {
             y += ui.wrapped(e, 11.5, 400, r[0] + 6.0, r[2] - 12.0, y, 16.0, RED) + 8.0;
@@ -625,7 +641,8 @@ mod tests {
         for a in chat::CHAT_AIS {
             assert!(key_of(a).is_some() || matches!(*a, "claude" | "chatgpt" | "antigravity"), "{a} has no way to connect");
         }
-        assert_eq!(ranked(), chat::CHAT_AIS);
+        assert_eq!(ranked(&["claude".to_string()]), chat::CHAT_AIS);
+        assert_eq!(ranked(&["local:8080:Qwen4-35B".to_string()]).last().map(String::as_str), Some("local:8080:Qwen4-35B"));
     }
 
     struct Panel {
@@ -705,6 +722,19 @@ mod tests {
         assert_eq!((who.as_str(), turns.len(), turns[1].0.as_str()), ("gemini", 3, "claude"));
         p.data.apply("chat:reply", json!({ "id": 2, "who": "gemini", "error": "Gemini: no answer" }));
         assert!(p.shows("Gemini: no answer") && p.chat.pending.is_none());
+    }
+
+    #[test]
+    fn a_local_model_gets_the_settings_and_its_change_can_be_undone_once() {
+        let mut p = Panel::new(Lang::En, json!(["local:8080:Qwen4-35B"]));
+        assert!(p.shows("Qwen4-35B") && p.shows("On this PC"));
+        p.key(KeyIn::Text("put the bar at the top".into()));
+        let sent = p.key(KeyIn::Enter);
+        let Some(Act::ChatLocal(1, who, turns, catalog)) = sent.iter().find(|a| matches!(a, Act::ChatLocal(..))) else { panic!("{sent:?}") };
+        assert!(who == "local:8080:Qwen4-35B" && turns.len() == 1 && catalog.contains("Position ["));
+        p.data.apply("chat:reply", json!({ "id": 1, "who": who, "text": "Done. Position: Top", "changed": true }));
+        assert!(p.click("Undo last change").contains(&Act::UndoSettings));
+        assert!(!p.shows("Undo last change"));
     }
 
     #[test]

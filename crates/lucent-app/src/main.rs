@@ -3693,6 +3693,31 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             UserEvent::Data(topic, _) if topic == "open:games" => self.open_settings(event_loop, Some(settings::Tab::Gaming)),
+            UserEvent::Data(topic, _) if topic == "settings:undo" => self.undo(event_loop),
+            // A local model asked for these changes in the chat: checked and made here in one go (one Undo), then told there.
+            UserEvent::Data(topic, v) if topic == "chat:set" => {
+                let mut s = self.settings.clone();
+                let asked = v["changes"].as_array().map_or(&[][..], Vec::as_slice);
+                let mut lines: Vec<String> = asked
+                    .iter()
+                    .filter_map(|c| {
+                        let change = settings::ask::Change { row: c["row"].as_u64()? as usize, value: c["value"].as_str()?.into() };
+                        let (what, value) = settings::ask::apply(&mut s, &change, self.lang)?;
+                        Some(i18n::ui_fill(self.lang, "chat.changed", &[("what", &what), ("value", &value)]))
+                    })
+                    .collect();
+                let (done, refused) = (lines.len(), i18n::ui(self.lang, "chat.refused"));
+                let answer = if done == 0 {
+                    serde_json::json!({ "id": v["id"], "who": v["who"], "error": refused })
+                } else {
+                    self.apply_settings(event_loop, s, true);
+                    if done < asked.len() {
+                        lines.push(format!("{refused} ({})", asked.len() - done));
+                    }
+                    serde_json::json!({ "id": v["id"], "who": v["who"], "text": lines.join("\n"), "changed": true })
+                };
+                self.host.emit("chat:reply", answer);
+            }
             UserEvent::Data(topic, _) if topic == "open:accounts" => self.open_settings(event_loop, Some(settings::Tab::Accounts)),
             UserEvent::Data(topic, v) if topic == "game:boosted" => {
                 self.boosted_at = Some(Instant::now());

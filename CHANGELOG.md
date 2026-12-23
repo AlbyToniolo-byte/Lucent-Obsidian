@@ -2,6 +2,10 @@
 
 Ogni sezione `## <versione>` è mostrata nell'app (Impostazioni › Info) al primo avvio dopo l'aggiornamento a quella versione. Una voce per riga, con il trattino.
 
+## 3.0.39
+- Chat IA: rispondono anche i modelli che girano su questo PC. Se llama.cpp, Ollama o LM Studio sono accesi (sulla loro porta predefinita), i loro modelli compaiono in fondo all’elenco delle IA; quello che scrivi non lascia il PC.
+- Chat IA: a un modello locale grande (da 14 miliardi di parametri, per esempio Qwen 35B) si può chiedere di cambiare le impostazioni di Lucent: «metti la barra in alto». Ogni modifica si annulla con un clic sotto la risposta. Diritti di amministratore, account e barra di Windows restano fuori.
+
 ## 3.0.38
 - Nuovo widget «Chat IA» (categoria IA): una conversazione con Claude, ChatGPT, Antigravity, Gemini, GLM, Gemma, Nemotron o DeepSeek. Si può cambiare IA tra un messaggio e l’altro: quella nuova vede tutto ciò che è stato detto prima.
 - Claude, ChatGPT e Antigravity rispondono con il tuo account, tramite i loro programmi ufficiali. Le altre IA chiedono una chiave, che si incolla nella chat e si toglie da Impostazioni › Account. Le IA rispondono soltanto: non aprono file e non eseguono comandi.

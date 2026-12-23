@@ -257,8 +257,14 @@ Decided 2026-12-23, asked for by the user: the « AI Chat » widget (`widgets/ch
 upstream up to dd79f28, by hand. The user had never been asked when it was left out on 2026-12-21. Ours: a side bar tile (the
 icon alone), no MiniMax (the fork has no MiniMax account), the gear opens Settings › Accounts (no « AI Chat » tab), where the
 Gemini and OpenRouter keys can be removed, DeepSeek's paid key is not called free, and `agy` runs
-without `--disable-slash-commands`, which turned its read-only mode off (upstream). Local models (Ollama) and changing
-Lucent's settings from the chat come in a PR of their own. Not taken: the chat as a desktop card.
+without `--disable-slash-commands`, which turned its read-only mode off (upstream). Not taken: the chat as a desktop card.
+
+Decided 2026-12-23, asked for by the user: local models in the AI Chat and Lucent's settings changed from it
+(`providers/local_ai.rs`, `settings/ask.rs`, `chat:set` in main.rs). Written for the fork: it uses a server already running on
+this PC, by its OpenAI-style API on the default port of llama.cpp (the user's), Ollama or LM Studio. Not taken from upstream:
+installing Ollama, downloading models, the speed estimate, the « AI Chat » settings page. Only a model whose name says 14B or
+more sees the settings; smaller ones only talk (upstream gives them a short list to pick from). Never offered: administrator
+rights, the other apps' sign-ins, the Windows taskbar. One « Undo » takes the whole answer back.
 
 Decided 2026-12-19, battery tiles (ours, at the user's request):
 - The PC's battery and the device batteries are charge rings with the device drawn inside (`Ui::ring`, `Quad::arc` in

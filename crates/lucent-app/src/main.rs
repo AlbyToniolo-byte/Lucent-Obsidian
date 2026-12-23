@@ -633,7 +633,10 @@ struct Bar {
     /// A hover delay ends then: draw again.
     wake_at: Option<Instant>,
     /// When the bar was made: live glass that has no picture soon after falls back to the theme surface.
+    /// Set again when it goes to another monitor.
     made: Instant,
+    /// Going to another monitor: its window stays where it is until the first picture from there (`arrive`).
+    arriving: bool,
     /// Since when the bar has looked wrong (slid away but not hidden, or meant to show but not shown): `keep_on_screen`.
     stuck_since: Option<Instant>,
     /// Current blend of the cover art and when its drifting band was last uploaded.
@@ -730,13 +733,42 @@ impl Bar {
         self.dock.placed = self.dock.settings.edge_offset() as f32;
         self.window_rect = r;
         self.shared.set_window(r);
-        overlay::place(self.hwnd, r);
         let (w, h) = ((r.right - r.left) as u32, (r.bottom - r.top) as u32);
-        self.renderer.resize(w, h);
+        if !self.arriving {
+            overlay::place(self.hwnd, r);
+            self.renderer.resize(w, h);
+        }
         self.dock.set_window(w as f32 / self.scale as f32, h as f32 / self.scale as f32);
         self.capture_rect = None;
         self.sync_capture();
         self.force();
+    }
+
+    /// The bar goes to another monitor of the same graphics card with its window and everything loaded on the card: made
+    /// again, it took far longer. Live glass waits for the new background, so the old one never shows there.
+    fn move_to(&mut self, monitor: MonitorHandle, base: RECT, full: RECT) {
+        self.dock.change_screen();
+        (self.monitor, self.monitor_rect) = (monitor, full);
+        (self.full, self.auto_hidden, self.peek, self.stuck_since) = (false, false, false, None);
+        self.made = Instant::now();
+        if self.live() {
+            self.arriving = true;
+            self.frame_size = (0, 0);
+        }
+        self.layout(base);
+        if !self.live() {
+            self.show();
+        }
+    }
+
+    /// The new monitor's background is here: the window goes there, drawn with it.
+    fn arrive(&mut self) {
+        if std::mem::take(&mut self.arriving) {
+            let r = self.window_rect;
+            overlay::place(self.hwnd, r);
+            self.renderer.resize((r.right - r.left) as u32, (r.bottom - r.top) as u32);
+            lucent_core::perf::log(&format!("dock on its new monitor after {:.1}ms", self.made.elapsed().as_secs_f32() * 1e3));
+        }
     }
 
     /// CSS px in the window -> screen physical px.
@@ -794,6 +826,7 @@ impl Bar {
 
     /// Solid / pure themes and the frosted fallback: the glass refracts a flat frame of the surface colour.
     fn upload_flat(&mut self) {
+        self.arrive();
         // Under the cover backdrop the frame is the cover itself, stretched over the capsule: the glass blurs and refracts
         // it, and the bulge past the capsule shows the cover's own edges.
         if self.dock.has_music_backdrop() && !self.test_pill {
@@ -817,6 +850,15 @@ impl Bar {
         // Hidden behind a fullscreen app: nothing draws, so nothing is uploaded either (the last picture stays).
         if self.full && self.frame_size != (0, 0) {
             return;
+        }
+        if self.arriving {
+            // A last picture of the monitor it leaves may still come.
+            let m = self.monitor_rect;
+            let here = dxgi_capture::with_latest(|f| f.origin[0] >= m.left && f.origin[0] < m.right && f.origin[1] >= m.top && f.origin[1] < m.bottom);
+            if here != Some(true) {
+                return;
+            }
+            self.arrive();
         }
         let pill = Self::rect_of(self.to_screen(self.dock.screen_pill()));
         let renderer = &mut self.renderer;
@@ -1581,6 +1623,7 @@ impl App {
             thumbs: Vec::new(),
             wake_at: None,
             made: Instant::now(),
+            arriving: false,
             stuck_since: None,
             cover: None,
             cover_at: Instant::now(),
@@ -1631,6 +1674,9 @@ impl App {
                     self.bars[i].layout(base);
                 }
             }
+        } else if self.move_bar(&wanted) {
+            self.sync_watch();
+            set_overlays_hidden(false);
         } else {
             // Windows (and their capture slots) go before the new ones come.
             let data = self.bars.first_mut().map(|b| std::mem::take(&mut b.dock.widgets.data));
@@ -1652,6 +1698,8 @@ impl App {
                     bar.capture_rect = None;
                     bar.sync_capture();
                 }
+                // The bar before may have been hidden, its capture paused: this one comes up on its first picture.
+                graphics::set_paused(false);
             }
             self.sync_watch();
             set_overlays_hidden(false);
@@ -1661,6 +1709,23 @@ impl App {
         self.sync_icon_rects();
         self.sync_keys();
         Ok(())
+    }
+
+    /// The one dock goes to another monitor as it is. False: it must be made again (monitors on different graphics cards,
+    /// or the one it was on is gone).
+    fn move_bar(&mut self, wanted: &[MonitorHandle]) -> bool {
+        let ([monitor], [bar]) = (wanted, self.bars.as_slice()) else { return false };
+        let Some((base, full)) = self.base(monitor) else { return false };
+        let card = dxgi_capture::adapter_ids_for(&bar.monitor_rect);
+        if monitor.hmonitor() == bar.monitor.hmonitor() || card.is_none() || card != dxgi_capture::adapter_ids_for(&full) {
+            return false;
+        }
+        let bar = &mut self.bars[0];
+        bar.move_to(monitor.clone(), base, full);
+        if bar.live() {
+            graphics::set_paused(false);
+        }
+        true
     }
 
     /// The keyboard helper for the keys Lucent takes over: the lone Win key (it gives the primary dock the keyboard) and

@@ -57,7 +57,7 @@ use windows::Win32::Graphics::Dxgi::{
     IDXGIAdapter1, IDXGIFactory1, IDXGIOutput1, IDXGIOutputDuplication, IDXGIResource,
 };
 use windows::Win32::Foundation::POINT;
-use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetForegroundWindow, GetWindowDisplayAffinity, IsWindow, IsWindowVisible, SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WINDOW_DISPLAY_AFFINITY};
+use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowDisplayAffinity, IsWindow, IsWindowVisible, SM_CMONITORS, SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WINDOW_DISPLAY_AFFINITY};
 use windows::core::Interface;
 
 use super::FrameBuffer;
@@ -144,6 +144,9 @@ const BLUR_MARGIN: i32 = 64;
 const PARK_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long AcquireNextFrame blocks (in the kernel) waiting for the desktop to change.
 const ACQUIRE_TIMEOUT_MS: u32 = 250;
+/// Same with several monitors: that wait cannot be interrupted, and a dock that just went to another monitor would
+/// wait for it to end before its new background is read.
+const ACQUIRE_TIMEOUT_MOVES_MS: u32 = 25;
 
 /// Run `f` on the latest frame, if there is one.
 pub fn with_latest<T>(f: impl FnOnce(&FrameBuffer) -> T) -> Option<T> {
@@ -1164,7 +1167,9 @@ pub fn start(sink: Sink) {
                 // AcquireNextFrame always returns the complete current image.
                 let dock_force = dock_region.is_some() && FORCE_FULL.load(Ordering::SeqCst);
                 // Give DWM time to apply a fresh exclusion (start, resume, snapshot) before taking the picture.
-                if dock_force && EXCLUDED_AT.lock().elapsed() < EXCLUDE_SETTLE {
+                // A dock still hidden (it is shown on its first picture) cannot be in that picture: no wait.
+                let dock_shown = || unsafe { IsWindowVisible(HWND(DOCK_HWND.load(Ordering::SeqCst) as *mut core::ffi::c_void)) }.as_bool();
+                if dock_force && EXCLUDED_AT.lock().elapsed() < EXCLUDE_SETTLE && dock_shown() {
                     std::thread::sleep(Duration::from_millis(30));
                     continue;
                 }
@@ -1175,7 +1180,8 @@ pub fn start(sink: Sink) {
                 }
                 let forced = dock_force || panel_force;
                 let reusable = !snap && !panel_force && cap.dock_read.zip(dock_region).is_some_and(|(read, (_, pill))| contains_rect(&read, &pill));
-                let timeout = acquire_timeout(forced, reusable);
+                let several = unsafe { GetSystemMetrics(SM_CMONITORS) } > 1;
+                let timeout = if !forced && several { ACQUIRE_TIMEOUT_MOVES_MS } else { acquire_timeout(forced, reusable) };
                 match unsafe { cap.duplication.AcquireNextFrame(timeout, &mut info, &mut resource) } {
                     Ok(()) => failures = 0,
                     Err(err) if err.code() == DXGI_ERROR_WAIT_TIMEOUT => {
@@ -1412,5 +1418,50 @@ mod tests {
         let window = RECT { left: -200, top: 100, right: 800, bottom: 780 };
         let captured = RECT { left: 0, top: 100, right: 800, bottom: 780 };
         assert_eq!(inner_rect(&window, &captured), [200, 0, 800, 680]);
+    }
+
+    /// Live, needs two monitors: how long after the dock moves to the other one its first picture from there comes.
+    /// `cargo test -p lucent-core --release picture_after_a_screen_change -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn picture_after_a_screen_change() {
+        struct Quiet;
+        impl crate::events::EventSink for Quiet {
+            fn emit(&self, _: &str, _: serde_json::Value) {}
+            fn emit_to(&self, _: &str, _: &str, _: serde_json::Value) {}
+        }
+        let mut screens = Vec::new();
+        unsafe {
+            let factory: IDXGIFactory1 = CreateDXGIFactory1().unwrap();
+            for adapter in (0..).map_while(|a| factory.EnumAdapters1(a).ok()) {
+                for output in (0..).map_while(|o| adapter.EnumOutputs(o).ok()) {
+                    let d = output.GetDesc().unwrap();
+                    if d.AttachedToDesktop.as_bool() {
+                        println!("{:?} on adapter {:x}", d.DesktopCoordinates, adapter.GetDesc1().unwrap().DeviceId);
+                        screens.push(d.DesktopCoordinates);
+                    }
+                }
+            }
+        }
+        assert!(screens.len() > 1, "one monitor only");
+        let pill = |r: &RECT| RECT { left: r.left + 500, top: r.bottom - 70, right: r.right - 500, bottom: r.bottom - 10 };
+        start(Arc::new(Quiet));
+        ENABLED.store(true, Ordering::SeqCst);
+        let mut times = Vec::new();
+        for turn in 0..21 {
+            let screen = screens[turn % 2];
+            // Not in step with the capture thread's waits.
+            std::thread::sleep(Duration::from_millis(400 + 37 * turn as u64));
+            let at = Instant::now();
+            set_rect(pill(&screen));
+            while !with_latest(|f| contains_point(&screen, f.origin[0], f.origin[1])).unwrap_or(false) {
+                assert!(at.elapsed() < Duration::from_secs(5), "{}", status());
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            times.push(at.elapsed().as_millis());
+        }
+        times.remove(0);
+        times.sort();
+        println!("ms: {times:?}, median {}", times[times.len() / 2]);
     }
 }

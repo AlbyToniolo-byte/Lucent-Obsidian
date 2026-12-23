@@ -2,6 +2,9 @@
 
 Ogni sezione `## <versione>` è mostrata nell'app (Impostazioni › Info) al primo avvio dopo l'aggiornamento a quella versione. Una voce per riga, con il trattino.
 
+## 3.0.41
+- Passando a un altro monitor, la barra mostra subito lo sfondo di quello schermo: se prima era nascosta potevano volerci circa 2 secondi, ora circa un decimo di secondo. La barra si sposta già pronta invece di essere ricreata.
+
 ## 3.0.40
 - Chat IA: rispondono anche i modelli che girano su questo PC. Se llama.cpp, Ollama o LM Studio sono accesi (sulla loro porta predefinita), i loro modelli compaiono in fondo all’elenco delle IA; quello che scrivi resta sul PC, finché non passi a un’IA online: quella riceve tutta la conversazione.
 - Chat IA: a un modello locale grande (da 14 miliardi di parametri, per esempio Qwen 35B) si può chiedere di cambiare le impostazioni di Lucent: «metti la barra in alto». Ogni modifica si annulla con un clic sotto la risposta. Diritti di amministratore, account e barra di Windows restano fuori.

@@ -2,6 +2,10 @@
 
 Ogni sezione `## <versione>` è mostrata nell'app (Impostazioni › Info) al primo avvio dopo l'aggiornamento a quella versione. Una voce per riga, con il trattino.
 
+## 3.0.37
+- Widget Cartella, «Aggiungi app»: una ricerca senza risultati dice «Nessuna app corrispondente» invece di restare su «Caricamento».
+- Widget Cartella: un clic sul campo di ricerca non aggiunge né toglie più l’app della riga che scorre lì sotto.
+
 ## 3.0.36
 - Chiudere le Impostazioni di Windows (per esempio aperte dal widget batteria dei dispositivi) o un’altra finestra con la X non dovrebbe più bloccare lo schermo e farlo diventare nero: un clic sulla parte sinistra della X veniva scambiato per «riduci a icona» e l’animazione di Lucent interferiva con la chiusura.
 

@@ -197,12 +197,15 @@ impl Folder {
         let y = y + 40.0;
         let apps = self.candidates(cx);
         if apps.is_empty() {
-            ui.label(cx.t("common.loading"), 12.0, 400, r[0], r[2], y + 30.0, Align::Center, cx.theme.muted);
+            // An answer for this very query: nothing matches, there is nothing left to wait for.
+            let none = !self.query.trim().is_empty() && text(cx.data.get("search"), "query") == self.query;
+            ui.label(cx.t(if none { "search.noResults" } else { "common.loading" }), 12.0, 400, r[0], r[2], y + 30.0, Align::Center, cx.theme.muted);
             return 40.0 + 60.0;
         }
         let content = apps.len() as f32 * ROW;
         let h = content.min(LIST_H);
-        let picked = ui.scroll(7, [r[0], y, r[2], h], content, |ui, off| {
+        let list = [r[0], y, r[2], h];
+        let picked = ui.scroll(7, list, content, |ui, off| {
             let mut picked = None;
             for (i, app) in apps.iter().enumerate() {
                 let ry = y + i as f32 * ROW - off;
@@ -220,7 +223,9 @@ impl Folder {
                 let mark = if inside { glyph::CHECK } else { glyph::ADD };
                 let mx = ui.at(b, b[2] - 26.0, 20.0);
                 ui.glyph(mark, 12.0, mx + 10.0, ry + ROW / 2.0, if inside { cx.theme.accent } else { cx.theme.muted });
-                if ui.clicked(b) {
+                // A row half scrolled out reaches under the search field: a click there is the field's. The release is
+                // checked, not the cursor, so the keyboard still picks a row wherever the mouse rests.
+                if ui.clicked(b) && ui.input.release.is_none_or(|(x, y, _)| super::ui::inside(list, (x, y))) {
                     picked = Some(app.clone());
                 }
             }
@@ -350,5 +355,73 @@ mod tests {
         assert_eq!(ratio(&with_ratio("", 0.1)), MIN_RATIO);
         assert_eq!(parse(&with_ratio(&to_json(&c), 3.0)).apps, c.apps, "a resize keeps the apps");
         assert_eq!(parse(r#"{"picture":"","apps":[{"name":"x","path":""}]}"#), Config::default());
+    }
+
+    struct Fixed;
+    impl Measure for Fixed {
+        fn measure(&mut self, text: &str, style: lucent_render::TextStyle) -> [f32; 2] {
+            [text.chars().count() as f32 * style.size * 0.5, style.size * 1.3]
+        }
+        fn has_icons(&self) -> bool {
+            true
+        }
+    }
+
+    /// One frame of the open flyout: the texts it shows.
+    fn frame(f: &mut Folder, input: &mut crate::widgets::ui::Input, data: &crate::widgets::Data) -> Vec<String> {
+        let parts = crate::widgets::CxParts {
+            settings: &Default::default(),
+            theme: &crate::ui::theme::theme("dark", ""),
+            size: &crate::ui::theme::size("medium"),
+            lang: lucent_core::i18n::Lang::En,
+            now: chrono::Local::now(),
+            card_radius: 14.0,
+            icons: &Default::default(),
+            pictures: &Default::default(),
+        };
+        let cx = parts.cx(data, "folder");
+        let mut p = crate::ui::paint::Painter::new(1.0, (400.0, 600.0));
+        f.flyout(&mut Ui::new(&mut p, &mut Fixed, input, &mut Vec::new(), &cx, 1.0), [0.0, 0.0, WIDTH, 560.0]);
+        input.end_frame();
+        p.texts.iter().map(|t| t.text.to_string()).collect()
+    }
+
+    #[test]
+    fn a_search_without_a_match_says_so() {
+        let mut f = Folder { adding: true, query: "zzz".into(), ..Folder::default() };
+        let (mut input, mut data) = (Default::default(), crate::widgets::Data::default());
+        let none = "No matching apps".to_string();
+        data.apply("search", json!({ "query": "zz", "hits": [] }));
+        assert!(!frame(&mut f, &mut input, &data).contains(&none), "the answer is still on its way");
+        data.apply("search", json!({ "query": "zzz", "hits": [] }));
+        assert!(frame(&mut f, &mut input, &data).contains(&none));
+    }
+
+    #[test]
+    fn a_click_on_the_search_field_never_picks_the_row_under_it() {
+        let mut f = Folder { adding: true, ..Folder::default() };
+        let mut input = crate::widgets::ui::Input::default();
+        let mut data = crate::widgets::Data::default();
+        let apps: Vec<Value> = (0..20).map(|i| json!({ "name": format!("App {i}"), "path": format!("{i}.lnk") })).collect();
+        data.apply("apps:all", json!(apps));
+        // The field is at 36..68 and the list starts at 76: scrolled by 18, the first row spans 58..92.
+        input.cursor = (100.0, 200.0);
+        input.wheel = -0.3;
+        frame(&mut f, &mut input, &data);
+        let click = |f: &mut Folder, input: &mut crate::widgets::ui::Input, y: f32| {
+            input.pointer_down(Button::Left, (100.0, y));
+            input.pointer_up(Button::Left, (100.0, y));
+            frame(f, input, &data);
+        };
+        click(&mut f, &mut input, 62.0);
+        assert!(f.config.apps.is_empty(), "the field's click");
+        click(&mut f, &mut input, 84.0);
+        assert_eq!(f.config.apps.iter().map(|a| a.path.as_str()).collect::<Vec<_>>(), ["0.lnk"]);
+        // Space / Enter on the second row (after the header's two pills), the mouse resting on the field.
+        input.cursor = (100.0, 50.0);
+        input.kb_focus = Some(3);
+        input.kb_activate = true;
+        frame(&mut f, &mut input, &data);
+        assert_eq!(f.config.apps.iter().map(|a| a.path.as_str()).collect::<Vec<_>>(), ["0.lnk", "1.lnk"]);
     }
 }

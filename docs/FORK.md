@@ -282,6 +282,13 @@ Decided 2026-12-23 for upstream 3.0.26–dd79f28 (after 3.0.28), asked for by th
 - Left for the user to decide: timers kept across restarts (f0f76e1), the volume on a glass drop (c322c2b, its key bit is
   our `KEYS_SCREENSHOT`), a hidden icon's right click opening the app's own menu (473fbea, 2784bd3, 727cb83).
 
+Decided 2026-12-24 for upstream dd79f28–d1520d4:
+- Taken with `cherry-pick -x`, a bug the fork had too: Open-Meteo was asked at each poll with no weather widget on screen
+  (3838c8f).
+- Left for the user to decide: lyrics lit word by word (4ad70c8).
+- Not taken: the lyrics line centred in the small player (18c23c3), pinned limits and service colours on the AI usage tile
+  (21b8171).
+
 Decided 2026-12-19, battery tiles (ours, at the user's request):
 - The PC's battery and the device batteries are charge rings with the device drawn inside (`Ui::ring`, `Quad::arc` in
   `ui.wgsl`), on the bar, the side bar and in the flyouts; upstream keeps an icon and a bar. Same colours: blue charging,

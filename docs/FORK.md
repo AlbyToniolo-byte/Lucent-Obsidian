@@ -76,7 +76,8 @@ The UI follows the **WinGlass** fork's look. Upstream restyles of these areas ar
 - « Desktop only » visibility is gone: WinGlass's « Stay visible on the desktop » replaces it.
 - An always-visible bar does not follow the cursor to another screen (only with auto-hide).
 - Going to another screen of the same graphics card, the bar's window moves there (`move_bar`, `Bar::move_to` / `arrive`
-  in main.rs) on the first picture of its new background, instead of being made again. Before (2026-12-23), a bar that was
+  in main.rs) on the first picture of its new background, instead of being made again. It first slides away where it is
+  (`Bar::leave`, `App::depart`) while that background is captured, then slides in. Before (2026-12-23), a bar that was
   hidden left the capture paused: its glass came only after the 1.5 s fallback.
 - The bar's visibility rules (auto-hide, fullscreen, game mode, desktop, which screen) are the fork's: `watch.rs` is
   kept as ours on upstream merges. Upstream 3.0.13–3.0.16 changes there are not taken (see « Not taken »). Taken,

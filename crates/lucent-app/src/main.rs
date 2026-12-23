@@ -637,6 +637,10 @@ struct Bar {
     made: Instant,
     /// Going to another monitor: its window stays where it is until the first picture from there (`arrive`).
     arriving: bool,
+    /// Sliding away before it goes to another monitor: which one, its base and full rects, and since when.
+    leaving: Option<(MonitorHandle, RECT, RECT, Instant)>,
+    /// The next frame is the first one on a new monitor.
+    landed: bool,
     /// Since when the bar has looked wrong (slid away but not hidden, or meant to show but not shown): `keep_on_screen`.
     stuck_since: Option<Instant>,
     /// Current blend of the cover art and when its drifting band was last uploaded.
@@ -661,6 +665,9 @@ const FLASH_FOR: Duration = Duration::from_millis(3000);
 const TRACK_SETTLES: Duration = Duration::from_millis(700);
 /// How long a live-glass bar waits for its first picture of the desktop.
 const FIRST_PICTURE_WAIT: Duration = Duration::from_millis(1500);
+/// A bar going to another monitor leaves once it is this far out of sight, or after this long whatever happened.
+const LEFT: f32 = 0.95;
+const LEAVE_WAIT: Duration = Duration::from_millis(400);
 /// How long a bar may look wrong (slid away yet not auto-hidden, or meant to show yet hidden) before it is put back.
 const STUCK_WAIT: Duration = Duration::from_millis(2000);
 
@@ -744,6 +751,30 @@ impl Bar {
         self.force();
     }
 
+    /// First half of a change of monitor: the bar slides away here, over the last picture of this background, while the
+    /// background it goes to is already captured. `App::depart` then moves it.
+    fn leave(&mut self, monitor: MonitorHandle, base: RECT, full: RECT) {
+        let since = self.leaving.take().map_or_else(Instant::now, |l| l.3);
+        self.dock.set_hidden(true);
+        if self.live() {
+            let scale = monitor.scale_factor();
+            let r = overlay::bar_rect(base, scale, self.dock.window_height() as f64, PAD as f64, self.dock.settings.edge_offset(), &self.dock.settings.position);
+            let size = |r: RECT, s: f64| ((r.right - r.left) as f32 / s as f32, (r.bottom - r.top) as f32 / s as f32);
+            let ((w, h), (w0, h0), s) = (size(r, scale), size(self.window_rect, self.scale), scale as f32);
+            self.dock.set_window(w, h);
+            let p = self.dock.screen_target_pill();
+            self.dock.set_window(w0, h0);
+            graphics::set_rect(Self::rect_of([r.left as f32 + p[0] * s, r.top as f32 + p[1] * s, p[2] * s, p[3] * s]));
+        }
+        self.leaving = Some((monitor, base, full, since));
+        self.redraw();
+    }
+
+    /// Out of sight (slid away, hidden meanwhile, or too slow about it): it can go.
+    fn left(&self) -> bool {
+        self.leaving.as_ref().is_some_and(|l| !self.shown || self.dock.slide_amount() >= LEFT || l.3.elapsed() >= LEAVE_WAIT)
+    }
+
     /// The bar goes to another monitor of the same graphics card with its window and everything loaded on the card: made
     /// again, it took far longer. Live glass waits for the new background, so the old one never shows there.
     fn move_to(&mut self, monitor: MonitorHandle, base: RECT, full: RECT) {
@@ -756,7 +787,10 @@ impl Bar {
             self.frame_size = (0, 0);
         }
         self.layout(base);
-        if !self.live() {
+        if self.live() {
+            // Captured while the bar was sliding away: nothing to wait for.
+            self.on_frame();
+        } else {
             self.show();
         }
     }
@@ -764,6 +798,7 @@ impl Bar {
     /// The new monitor's background is here: the window goes there, drawn with it.
     fn arrive(&mut self) {
         if std::mem::take(&mut self.arriving) {
+            self.landed = true;
             let r = self.window_rect;
             overlay::place(self.hwnd, r);
             self.renderer.resize((r.right - r.left) as u32, (r.bottom - r.top) as u32);
@@ -805,6 +840,8 @@ impl Bar {
     fn show(&mut self) {
         if !self.shown {
             self.shown = true;
+            // The time spent hidden is not part of the slide in (it used to start most of the way in).
+            self.last_frame = None;
             overlay::show_no_activate(self.hwnd);
         }
         if self.main() && self.live() {
@@ -847,6 +884,10 @@ impl Bar {
     }
 
     fn on_frame(&mut self) {
+        // The picture is of the monitor it goes to (`leave`).
+        if self.leaving.is_some() {
+            return;
+        }
         // Hidden behind a fullscreen app: nothing draws, so nothing is uploaded either (the last picture stays).
         if self.full && self.frame_size != (0, 0) {
             return;
@@ -860,7 +901,8 @@ impl Bar {
             }
             self.arrive();
         }
-        let pill = Self::rect_of(self.to_screen(self.dock.screen_pill()));
+        // Where it rests: a bar still sliding in is past the picture, and read as black.
+        let pill = Self::rect_of(self.to_screen(self.dock.screen_target_pill()));
         let renderer = &mut self.renderer;
         let read = |f: &graphics::FrameBuffer| {
             renderer.upload(f.width, f.height, &f.bgra);
@@ -940,7 +982,7 @@ impl Bar {
     /// the open popups (menu, flyout, preview card), frosted over what it captures.
     /// Also called from `layout`: a live dock draws nothing before its first frame, so it must ask for one first.
     fn sync_capture(&mut self) {
-        if !self.live() {
+        if !self.live() || self.leaving.is_some() {
             return;
         }
         let (_, _, popups, card) = self.dock.shape();
@@ -980,7 +1022,8 @@ impl Bar {
             return false;
         }
         let now = Instant::now();
-        let dt = self.last_frame.map_or(1.0 / 60.0, |t| (now - t).as_secs_f32()).min(0.1);
+        // An animation's first step is a small one: a 60 Hz step was a visible jump on a faster screen.
+        let dt = self.last_frame.map_or(1.0 / 240.0, |t| (now - t).as_secs_f32()).min(0.1);
         self.last_frame = Some(now);
         let s = self.scale as f32;
         self.sync_stone();
@@ -1076,6 +1119,10 @@ impl Bar {
             self.dirty = true;
             let retry = now + Duration::from_millis(if self.backdrop_pending { 12 } else { 120 });
             self.wake_at = Some(self.wake_at.map_or(retry, |w| w.min(retry)));
+        }
+        if std::mem::take(&mut self.landed) {
+            // Text drawn anew for another scale makes this frame long: the slide in starts after it, not halfway.
+            self.last_frame = None;
         }
         if moving && !genie {
             self.redraw();
@@ -1624,6 +1671,8 @@ impl App {
             wake_at: None,
             made: Instant::now(),
             arriving: false,
+            leaving: None,
+            landed: false,
             stuck_since: None,
             cover: None,
             cover_at: Instant::now(),
@@ -1671,12 +1720,15 @@ impl App {
         if same {
             for i in 0..self.bars.len() {
                 if let Some((base, _)) = self.base(&self.bars[i].monitor.clone()) {
+                    // The monitor it was leaving for is gone: it stays.
+                    if self.bars[i].leaving.take().is_some() {
+                        self.bars[i].dock.set_hidden(false);
+                    }
                     self.bars[i].layout(base);
                 }
             }
         } else if self.move_bar(&wanted) {
-            self.sync_watch();
-            set_overlays_hidden(false);
+            // It slides away first; `depart` does the rest.
         } else {
             // Windows (and their capture slots) go before the new ones come.
             let data = self.bars.first_mut().map(|b| std::mem::take(&mut b.dock.widgets.data));
@@ -1721,11 +1773,25 @@ impl App {
             return false;
         }
         let bar = &mut self.bars[0];
-        bar.move_to(monitor.clone(), base, full);
+        bar.leave(monitor.clone(), base, full);
+        self.depart();
+        true
+    }
+
+    /// A bar that slid away for another monitor (at once when it was hidden) goes there and slides in.
+    fn depart(&mut self) {
+        let Some(bar) = self.bars.first_mut().filter(|b| b.left()) else { return };
+        let Some((monitor, base, full, _)) = bar.leaving.take() else { return };
+        // First: a hidden bar has no capture to take its picture from.
         if bar.live() {
             graphics::set_paused(false);
         }
-        true
+        bar.move_to(monitor, base, full);
+        self.sync_watch();
+        set_overlays_hidden(false);
+        self.sync_bands();
+        self.icon_rects.clear();
+        self.sync_icon_rects();
     }
 
     /// The keyboard helper for the keys Lucent takes over: the lone Win key (it gives the primary dock the keyboard) and
@@ -1885,7 +1951,8 @@ impl App {
     /// (slid away without being marked hidden, auto-hide turned off mid-slide, a window never shown) comes back.
     fn keep_on_screen(&mut self) {
         let auto = self.settings.auto_hide_dock || self.settings.desktop_only;
-        for bar in &mut self.bars {
+        // One sliding away for another monitor is meant to (`depart`).
+        for bar in self.bars.iter_mut().filter(|b| b.leaving.is_none()) {
             let slid = bar.dock.slid_away();
             match repair(auto, bar.auto_hidden, slid, bar.visible(), bar.shown, bar.stuck_since.map(|t| t.elapsed())) {
                 Repair::None => bar.stuck_since = None,
@@ -2175,6 +2242,8 @@ impl App {
                         bar.auto_hidden = true;
                         bar.hide();
                     }
+                    // On its way to another monitor: it slides in there.
+                    AutoHideEffect::Reveal if bar.leaving.is_some() => {}
                     AutoHideEffect::Reveal => {
                         bar.auto_hidden = false;
                         bar.dock.set_hidden(false);
@@ -4227,6 +4296,7 @@ impl ApplicationHandler<UserEvent> for App {
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let now = Instant::now();
+        self.depart();
         self.update_notice(event_loop, now);
         self.track_notice(event_loop, now);
         if self.ambient_cover_due.is_some_and(|due| now >= due) {

@@ -2,6 +2,10 @@
 
 Ogni sezione `## <versione>` è mostrata nell'app (Impostazioni › Info) al primo avvio dopo l'aggiornamento a quella versione. Una voce per riga, con il trattino.
 
+## 3.0.42
+- Passando a un altro monitor, la barra scivola via dal primo schermo e poi entra nel secondo, con l’animazione scelta per «Nascondi automaticamente». Prima compariva di colpo.
+- Quando la barra nascosta ricompare, l’animazione parte dall’inizio e il primo passo non è più uno scatto sugli schermi veloci.
+
 ## 3.0.41
 - Passando a un altro monitor, la barra mostra subito lo sfondo di quello schermo: se prima era nascosta potevano volerci circa 2 secondi, ora circa un decimo di secondo. La barra si sposta già pronta invece di essere ricreata.
 

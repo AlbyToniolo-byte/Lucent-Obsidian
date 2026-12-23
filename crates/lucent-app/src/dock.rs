@@ -935,10 +935,10 @@ impl Dock {
         (self.slide_target > 0.5, self.slide >= 0.99)
     }
 
-    /// Taken to another screen: there at once, whatever it was doing on the last one (closed, slid away, widened).
+    /// Taken to another screen: it slides in there, whatever it was doing on the last one (closed, widened).
     pub fn change_screen(&mut self) {
         self.dismiss();
-        (self.slide, self.slide_target) = (0.0, 0.0);
+        (self.slide, self.slide_target) = (1.0, 0.0);
         self.wide = false;
     }
 

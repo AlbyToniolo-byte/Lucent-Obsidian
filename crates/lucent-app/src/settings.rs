@@ -8,6 +8,8 @@
 //!
 //! Every row comes from one table (`table`): drawn, searched and jumped to from the same entries.
 
+pub mod ask;
+
 use std::collections::HashMap;
 use std::sync::OnceLock;
 use std::time::{Duration, Instant};

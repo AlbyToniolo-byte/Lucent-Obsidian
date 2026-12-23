@@ -98,11 +98,16 @@ pub enum Act {
     Refresh(String),
     /// Open an AI provider's official CLI sign-in and watch for its credentials (`accounts::start_login`).
     SignIn(&'static str),
-    /// AI chat: which AIs can answer (answered as `chat:ais`, a list of ids, best first).
+    /// AI chat: which AIs can answer, the local servers' models last (answered as `chat:ais`, a list of ids, best first).
     ChatAis,
     /// AI chat: one reply (request id, AI id, the conversation as `(who, text)`), answered as `chat:reply`
     /// `{ id, who, text }` or `{ id, who, error }`.
     Chat(u64, String, Vec<(String, String)>),
+    /// The same to a model on this PC, with the settings it may change (`settings::ask::catalog`): answered as `chat:set`
+    /// `{ id, who, changes: [{ row, value }] }` if it asks for some (main.rs makes them), else like `Chat`.
+    ChatLocal(u64, String, Vec<(String, String)>, String),
+    /// Take back the last change (main.rs, `settings:undo`).
+    UndoSettings,
     ClearRam,
     Power(PowerAction),
     /// Windows' battery saver on / off.
@@ -872,11 +877,28 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
             Err(e) => report("sign in", Err(e)),
         },
         Act::ChatAis => {
-            let host = host.clone();
+            let (host, rt) = (host.clone(), rt.clone());
             slow("chat-ais", move || {
-                use lucent_core::{providers::chat, storage::secrets};
-                let ids: Vec<&str> = chat::CHAT_AIS.iter().copied().filter(|p| chat::available(p, |n| secrets::get(host.db(), n))).collect();
+                use lucent_core::{providers::{chat, local_ai}, storage::secrets};
+                let mut ids: Vec<String> = chat::CHAT_AIS.iter().filter(|p| chat::available(p, |n| secrets::get(host.db(), n))).map(|p| p.to_string()).collect();
+                ids.extend(rt.block_on(local_ai::chat_ids()));
                 host.emit("chat:ais", serde_json::json!(ids));
+            });
+        }
+        Act::UndoSettings => emit("settings:undo", Value::Null),
+        Act::ChatLocal(id, who, turns, catalog) => {
+            use lucent_core::providers::{chat, local_ai};
+            let host = host.clone();
+            let turns: Vec<chat::Turn> = turns.into_iter().map(|(who, text)| chat::Turn { who, text }).collect();
+            rt.spawn(async move {
+                match local_ai::reply(&who, &turns, &catalog).await {
+                    Ok(local_ai::Answer::Changes(list)) => {
+                        let changes: Vec<Value> = list.into_iter().map(|(row, value)| serde_json::json!({ "row": row, "value": value })).collect();
+                        host.emit("chat:set", serde_json::json!({ "id": id, "who": who, "changes": changes }));
+                    }
+                    Ok(local_ai::Answer::Text(text)) => host.emit("chat:reply", serde_json::json!({ "id": id, "who": who, "text": text })),
+                    Err(error) => host.emit("chat:reply", serde_json::json!({ "id": id, "who": who, "error": error })),
+                }
             });
         }
         Act::Chat(id, who, turns) => {

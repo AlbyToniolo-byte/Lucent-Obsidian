@@ -45,12 +45,12 @@ pub fn rank(ids: &mut [String]) {
     ids.sort_by_key(|id| std::cmp::Reverse(arena(id).map_or(0, |a| a.1)));
 }
 
-/// An AI's name: a provider's, or an OpenRouter-only AI's.
+/// An AI's name: a provider's, an OpenRouter-only AI's, or a local model's own.
 pub fn chat_name(who: &str) -> &str {
     match who {
         "gemma" => "Gemma",
         "nemotron" => "Nemotron",
-        _ => accounts::ai(who).map_or(who, |p| p.name),
+        _ => accounts::ai(who).map_or_else(|| super::local_ai::model_name(who).unwrap_or(who), |p| p.name),
     }
 }
 
@@ -347,7 +347,7 @@ mod tests {
         let mut ids: Vec<String> = ["unknown", "claude", "gemma", "antigravity"].map(String::from).to_vec();
         rank(&mut ids);
         assert_eq!(ids, ["antigravity", "claude", "gemma", "unknown"]);
-        assert_eq!((chat_name("gemma"), chat_name("glm"), chat_name("claude")), ("Gemma", "GLM", "Claude"));
+        assert_eq!((chat_name("gemma"), chat_name("glm"), chat_name("local:8080:Qwen4-35B")), ("Gemma", "GLM", "Qwen4-35B"));
     }
 
     #[test]

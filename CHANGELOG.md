@@ -2,6 +2,10 @@
 
 Ogni sezione `## <versione>` è mostrata nell'app (Impostazioni › Info) al primo avvio dopo l'aggiornamento a quella versione. Una voce per riga, con il trattino.
 
+## 3.0.40
+- Chat IA: rispondono anche i modelli che girano su questo PC. Se llama.cpp, Ollama o LM Studio sono accesi (sulla loro porta predefinita), i loro modelli compaiono in fondo all’elenco delle IA; quello che scrivi resta sul PC, finché non passi a un’IA online: quella riceve tutta la conversazione.
+- Chat IA: a un modello locale grande (da 14 miliardi di parametri, per esempio Qwen 35B) si può chiedere di cambiare le impostazioni di Lucent: «metti la barra in alto». Ogni modifica si annulla con un clic sotto la risposta. Diritti di amministratore, account e barra di Windows restano fuori.
+
 ## 3.0.39
 - «Riserva spazio» non rimescola più le icone del desktop all’avvio, al cambio di impostazione e alla chiusura di Lucent.
 - Pomodoro e timer rapido finiscono in orario anche con la barra nascosta. Dietro un’app a schermo intero l’avviso arriva appena la chiudi.

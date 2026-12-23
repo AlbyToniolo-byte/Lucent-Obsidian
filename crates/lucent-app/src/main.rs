@@ -783,6 +783,8 @@ impl Bar {
 
     fn hide(&mut self) {
         self.shown = false;
+        // Its timers still end on time (`App::unseen`).
+        self.wake_at = Some(Instant::now());
         overlay::hide(self.hwnd);
         if self.main() && self.live() {
             graphics::set_paused(true);
@@ -2085,6 +2087,9 @@ impl App {
                     bar.hide();
                 } else if !bar.auto_hidden {
                     bar.show();
+                } else {
+                    // Still auto-hidden: a timer that ended behind the fullscreen app says so now.
+                    bar.wake_at = Some(Instant::now());
                 }
                 // The title-bar genie is refused behind a fullscreen app.
                 set_overlays_hidden(self.bars.iter().any(|b| b.full));
@@ -2564,13 +2569,25 @@ impl App {
         })
     }
 
-    /// A widget dragged off the bar: it floats now and its window rides the still-held button (Windows' move loop).
+    /// A widget dragged off the bar: it floats now and is carried by the cursor, held by its near corner so it opens
+    /// away from the bar and stays on screen.
     fn tear_off(&mut self, event_loop: &ActiveEventLoop, i: usize, cmd: Command) {
         let count = self.pinned.len();
         self.command(i, Some(cmd), event_loop);
+        // No Windows move loop for a card born out of the bar: the press belongs to the bar, and the loop on the new
+        // window never sees the mouse — the card sat where it was born and appeared under the cursor only at release.
+        // The card is carried by hand instead (`about_to_wait`), which also keeps it where the cursor holds it.
         if self.pinned.len() > count {
-            if let Some(p) = self.pinned.last() {
-                overlay::drag_keeping_clip(&p.panel.window);
+            let cursor = overlay::cursor();
+            let top = self.bars.get(i).map(|b| b.dock.top());
+            if let (Some(p), Some((cx, cy))) = (self.pinned.last_mut(), cursor) {
+                let s = p.panel.scale as f32;
+                let (w, h) = (p.panel.card.0 * s, p.panel.card.1 * s);
+                let inset = (20.0 * s).round() as i32;
+                let gx = inset.min((w as i32 - inset).max(1));
+                let gy = if top.unwrap_or(false) { inset } else { (h as i32 - inset).max(1) };
+                p.carry = Some((gx, gy));
+                p.panel.shift((cx - gx, cy - gy));
             }
         }
         if let Some(bar) = self.bars.get_mut(i) {
@@ -3323,6 +3340,22 @@ impl App {
         let exclude = self.panels_excluded();
         if let Err(e) = self.toasts.push(event_loop, &mut self.gpus, t, anchor, self.lang, exclude) {
             eprintln!("lucent-obsidian: toast: {e}");
+        }
+    }
+
+    /// A hidden bar draws no frame: the timers on it end here. Behind a fullscreen app, where no toast shows, they wait
+    /// until it is over.
+    fn unseen(&mut self, event_loop: &ActiveEventLoop, now: Instant) {
+        let quiet = self.bars.first().is_none_or(|b| b.full);
+        let mut acts = Vec::new();
+        for bar in self.bars.iter_mut().filter(|b| !b.shown && b.wake_at.is_some_and(|w| now >= w)) {
+            bar.wake_at = if quiet { None } else { bar.dock.unseen(&mut acts).map(|s| now + Duration::from_secs_f32(s)) };
+        }
+        for a in acts {
+            match a {
+                Act::Toast(t) => self.toast(event_loop, t),
+                a => self.runner.send(a),
+            }
         }
     }
 
@@ -4122,6 +4155,25 @@ impl ApplicationHandler<UserEvent> for App {
                 p.panel.redraw();
             }
         }
+        // A card carried by hand follows the cursor here, frame by frame (`Panel::shift` only moves the window), and is
+        // let go where the button comes up: `save_at` then hands it to the docking check below.
+        if self.pinned.iter().any(|p| p.carry.is_some()) {
+            if let Some((cx, cy)) = overlay::cursor() {
+                let held = key_down(VK_LBUTTON.0);
+                for p in &mut self.pinned {
+                    if let Some((gx, gy)) = p.carry {
+                        p.panel.shift((cx - gx, cy - gy));
+                    }
+                    if !held && p.carry.take().is_some() {
+                        p.save_at = Some(now);
+                    }
+                }
+                if held {
+                    self.update_lures();
+                }
+                event_loop.set_control_flow(ControlFlow::WaitUntil(Instant::now() + Duration::from_millis(8)));
+            }
+        }
         // Still dragging (Windows move loop): look again shortly, dock it the moment the button is let go.
         if key_down(VK_LBUTTON.0) && self.pinned.iter().any(|p| p.save_at.is_some_and(|t| now >= t)) {
             for p in self.pinned.iter_mut().filter(|p| p.save_at.is_some()) {
@@ -4177,6 +4229,7 @@ impl ApplicationHandler<UserEvent> for App {
             }
             *due = (*due + frames[*i].1).max(now);
         }
+        self.unseen(event_loop, now);
         // Hover delays that ended.
         for bar in &mut self.bars {
             if bar.wake_at.is_some_and(|w| now >= w) {
@@ -4277,6 +4330,14 @@ impl ApplicationHandler<UserEvent> for App {
         let save = self.island.as_ref().and_then(|is| is.save_at);
         let next = self.bars.iter().filter_map(|b| b.wake_at).chain(self.media_due).chain(self.anims.values().map(|a| a.2)).chain(self.floaters.iter().filter_map(|f| f.due)).chain(self.pinned.iter().flat_map(|p| [p.wake, p.save_at]).flatten()).chain(self.island_wake).chain(self.notice_until).chain(self.track_due.as_ref().map(|t| t.1)).chain(save).chain(self.toast_due).chain(self.prayer_due).chain(self.calendar_due).chain(self.picker.as_ref().and_then(|p| p.wake)).chain(self.settings_panel.as_ref().and_then(|p| p.wake)).chain(self.settings_save).chain(self.switcher.as_ref().and_then(|s| s.due)).min();
         let next = next.into_iter().chain(self.ambiance.due()).chain(self.ambient_cover_due).min();
+        // A card carried by hand is moved here, not by Windows: the loop has to come back for it even when nothing
+        // else is due.
+        let next = if self.pinned.iter().any(|p| p.carry.is_some()) {
+            let tick = now + Duration::from_millis(8);
+            Some(next.map_or(tick, |n| n.min(tick)))
+        } else {
+            next
+        };
         event_loop.set_control_flow(next.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 }

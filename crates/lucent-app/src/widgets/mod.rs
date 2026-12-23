@@ -357,6 +357,10 @@ pub trait DockWidget {
     fn tick(&self, _cx: &Cx, _open: bool) -> Option<f32> {
         None
     }
+    /// What must happen on time with no frame drawn: a timer's end, while the bar is hidden. Seconds until the next.
+    fn unseen(&mut self, _cx: &Cx, _acts: &mut Vec<Act>) -> Option<f32> {
+        None
+    }
     /// A right click there is the widget's own (no dock menu).
     fn takes_right_click(&self, _p: (f32, f32)) -> bool {
         false
@@ -588,6 +592,12 @@ impl Widgets {
         self.toggle(i, true, &mut acts);
         self.pending.extend(acts);
         Some(self.open_index() == Some(i))
+    }
+
+    /// The widgets' `unseen` work, for a hidden dock: seconds until the next.
+    pub fn unseen(&mut self, cx: &CxParts, acts: &mut Vec<Act>) -> Option<f32> {
+        let (data, items) = (&self.data, &self.items);
+        self.inst.iter_mut().zip(items).filter_map(|(w, item)| w.unseen(&cx.cx(data, &item.instance), acts)).min_by(f32::total_cmp)
     }
 
     /// Tile widths for this frame (CSS px).

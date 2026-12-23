@@ -260,6 +260,18 @@ Gemini and OpenRouter keys can be removed, DeepSeek's paid key is not called fre
 without `--disable-slash-commands`, which turned its read-only mode off (upstream). Local models (Ollama) and changing
 Lucent's settings from the chat come in a PR of their own. Not taken: the chat as a desktop card.
 
+Decided 2026-12-23 for upstream 3.0.26–dd79f28 (after 3.0.28), asked for by the user: only bugs the fork had too.
+- Taken with `cherry-pick -x`: programs named « … Uninstaller » in the search (f606e0e), a closed Store app on the
+  microphone (e1c2be0), a closed player's track (a32fea4, also on our floating card, which outlives the track), desktop icons
+  kept through « Reserve space » (b48b3ae), cards carried by hand off the bar (7cb516e).
+- Adapted by hand: AI limits named by their length and per model (fdbbbf2), the clicked Settings page lit at once (dd79f28),
+  steady hidden icons (aa1e39f), a Start folder that scrolls past two rows of our full-width panel (cdc59aa), clickable
+  tray icons remembered across restarts (234358b, in `lucent-obsidian`, upstream writes in `lucent`), timers ending while the
+  bar is hidden (dd3b394: they wait only behind a fullscreen app, as our toasts do show in game mode).
+- Not taken: one tray icon per program (rest of b48b3ae, 04a25f9, a84cd83): the fork lists no process that hides its path.
+- Left for the user to decide: timers kept across restarts (f0f76e1), the volume on a glass drop (c322c2b, its key bit is
+  our `KEYS_SCREENSHOT`), a hidden icon's right click opening the app's own menu (473fbea, 2784bd3, 727cb83).
+
 Decided 2026-12-19, battery tiles (ours, at the user's request):
 - The PC's battery and the device batteries are charge rings with the device drawn inside (`Ui::ring`, `Quad::arc` in
   `ui.wgsl`), on the bar, the side bar and in the flyouts; upstream keeps an icon and a bar. Same colours: blue charging,

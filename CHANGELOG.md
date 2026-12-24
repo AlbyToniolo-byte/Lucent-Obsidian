@@ -2,6 +2,11 @@
 
 Ogni sezione `## <versione>` è mostrata nell'app (Impostazioni › Info) al primo avvio dopo l'aggiornamento a quella versione. Una voce per riga, con il trattino.
 
+## 3.0.47
+- Dopo aver bloccato il PC con Win+L, il primo tocco del tasto Windows apre di nuovo il menu Lucent. Prima apriva Start di Windows, e fino ad allora anche Alt+Tab restava quello di Windows.
+- Se il file dei dati è danneggiato e non si può più leggere, Lucent lo mette da parte, riparte con uno nuovo e ti avvisa. Prima non si avviava più, senza alcun messaggio.
+- La barra si nasconde prima di essere chiusa o ricreata, come già le Impostazioni, per evitare che lo schermo diventi nero per un attimo.
+
 ## 3.0.45
 - La barra e i pannelli usano meno memoria grafica per il vetro e saltano la sfocatura quando non serve.
 - Ai bordi del monitor la luminosità del vetro segue solo la parte visibile. Cambiando pannello non resta lo sfondo precedente in attesa della nuova cattura.

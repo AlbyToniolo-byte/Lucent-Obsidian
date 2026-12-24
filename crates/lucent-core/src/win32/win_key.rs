@@ -483,6 +483,9 @@ pub fn run_helper(args: &[String]) {
         let events = SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(foreground_changed), 0, 0, WINEVENT_OUTOFCONTEXT);
         let instance = GetModuleHandleW(None).unwrap_or_default();
         let Ok(mut hook) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(keyboard_proc), Some(instance.into()), 0) else { return };
+        if let Err(e) = session_window() {
+            eprintln!("[lucent] the Windows key helper is not told when the session is unlocked: {e}");
+        }
         // This thread must stay free to answer the hook at once: Windows skips (and then drops) a busy one.
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
             if msg.message == WM_REHOOK {
@@ -599,6 +602,48 @@ fn alt_tab(vk: u32, pressed: bool, alt: bool) -> bool {
     swallow
 }
 
+fn win_state() -> WinKey {
+    WinKey {
+        down: WIN_DOWN.load(Ordering::SeqCst),
+        chord: WIN_CHORD.load(Ordering::SeqCst),
+        used: WIN_USED.load(Ordering::SeqCst),
+        digit: WIN_DIGIT.load(Ordering::SeqCst),
+    }
+}
+
+fn set_win_state(s: WinKey) {
+    WIN_DOWN.store(s.down, Ordering::SeqCst);
+    WIN_CHORD.store(s.chord, Ordering::SeqCst);
+    WIN_USED.store(s.used, Ordering::SeqCst);
+    WIN_DIGIT.store(s.digit, Ordering::SeqCst);
+}
+
+unsafe extern "system" fn session_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    use windows::Win32::UI::WindowsAndMessaging::{DefWindowProcW, WM_WTSSESSION_CHANGE, WTS_SESSION_UNLOCK};
+    if msg == WM_WTSSESSION_CHANGE && wp.0 as u32 == WTS_SESSION_UNLOCK {
+        set_win_state(WinKey::default());
+    }
+    unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+}
+
+/// Helper: a window never shown, told when the session is unlocked. After Win+L the Windows key is released on the lock
+/// screen, where no hook is called: it still counted as held, so the next tap opened Windows' Start and Alt+Tab stayed
+/// Windows'. The helper listens by itself: a message from the dock would not reach its administrator copy (UIPI).
+fn session_window() -> windows::core::Result<HWND> {
+    use windows::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows::Win32::System::RemoteDesktop::{NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification};
+    use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, RegisterClassW, WINDOW_EX_STYLE, WNDCLASSW, WS_POPUP};
+    use windows::core::w;
+    unsafe {
+        let instance = GetModuleHandleW(None)?;
+        let class = w!("LucentWinKeySession");
+        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(session_proc), hInstance: instance.into(), lpszClassName: class, ..Default::default() });
+        let hwnd = CreateWindowExW(WINDOW_EX_STYLE(0), class, w!(""), WS_POPUP, 0, 0, 0, 0, None, None, Some(instance.into()), None)?;
+        WTSRegisterSessionNotification(hwnd, NOTIFY_FOR_THIS_SESSION)?;
+        Ok(hwnd)
+    }
+}
+
 unsafe extern "system" fn keyboard_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     use windows::Win32::UI::WindowsAndMessaging::{CallNextHookEx, HC_ACTION, KBDLLHOOKSTRUCT, LLKHF_ALTDOWN, LLKHF_INJECTED, PostThreadMessageW, WM_KEYDOWN, WM_SYSKEYDOWN};
     let keys = KEYS.load(Ordering::SeqCst);
@@ -621,12 +666,7 @@ unsafe extern "system" fn keyboard_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LR
         let info = unsafe { &*(lp.0 as *const KBDLLHOOKSTRUCT) };
         let pressed = matches!(wp.0 as u32, WM_KEYDOWN | WM_SYSKEYDOWN);
         let is_win = info.vkCode == VK_LWIN || info.vkCode == VK_RWIN;
-        let state = WinKey {
-            down: WIN_DOWN.load(Ordering::SeqCst),
-            chord: WIN_CHORD.load(Ordering::SeqCst),
-            used: WIN_USED.load(Ordering::SeqCst),
-            digit: WIN_DIGIT.load(Ordering::SeqCst),
-        };
+        let state = win_state();
         // Win+Shift+digit and the like stay Windows' shortcuts.
         let digits = keys & KEYS_DIGITS != 0 && slot(info.vkCode).is_some() && ![0x10, VK_CONTROL, 0x12].iter().any(|&vk| held(vk));
         let flags = Keys { toggle: keys & KEYS_WIN != 0, digits };
@@ -634,10 +674,7 @@ unsafe extern "system" fn keyboard_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LR
         let fresh = info.flags.0 & LLKHF_INJECTED.0 == 0 && is_win && pressed && state.down == 0;
         let take_over = fresh && can_take_over();
         let (next, verdict) = state.event(info.vkCode, pressed, info.flags.0, take_over, flags);
-        WIN_DOWN.store(next.down, Ordering::SeqCst);
-        WIN_CHORD.store(next.chord, Ordering::SeqCst);
-        WIN_USED.store(next.used, Ordering::SeqCst);
-        WIN_DIGIT.store(next.digit, Ordering::SeqCst);
+        set_win_state(next);
         #[cfg(debug_assertions)]
         if (is_win || verdict != Verdict::Pass) && !ADMIN.load(Ordering::SeqCst) {
             use std::io::Write;
@@ -911,6 +948,24 @@ mod tests {
         let taps = run_from(&mut s, &[(VK_LWIN, true), (VK_LWIN, false), (VK_LWIN, true), (VK_LWIN, false), (VK_LWIN, true), (VK_LWIN, false)]);
         assert_eq!(taps, [Swallow, Toggle, Swallow, Toggle, Swallow, Toggle]);
         assert_eq!(s, WinKey::default());
+    }
+
+    #[test]
+    fn unlocking_forgets_the_win_press_released_on_the_lock_screen() {
+        use windows::Win32::UI::WindowsAndMessaging::{DestroyWindow, SendMessageW, WM_WTSSESSION_CHANGE, WTS_SESSION_UNLOCK};
+        const L: u32 = 0x4C;
+        let mut s = win_state();
+        // Win+L: neither release reaches the hook.
+        assert_eq!(run_from(&mut s, &[(VK_LWIN, true), (L, true)]), [Swallow, ReplayWin]);
+        set_win_state(s);
+        // The helper's real window, told what Windows tells it.
+        let hwnd = session_window().unwrap();
+        unsafe {
+            SendMessageW(hwnd, WM_WTSSESSION_CHANGE, Some(WPARAM(WTS_SESSION_UNLOCK as usize)), None);
+            DestroyWindow(hwnd).unwrap();
+        }
+        assert_eq!(WIN_DOWN.load(Ordering::SeqCst), 0, "Alt+Tab is Lucent's again");
+        assert_eq!(run_from(&mut win_state(), &[(VK_LWIN, true), (VK_LWIN, false)]), [Swallow, Toggle]);
     }
 
     #[test]

@@ -707,6 +707,11 @@ fn repair(auto: bool, auto_hidden: bool, slid: (bool, bool), visible: bool, show
 
 impl Drop for Bar {
     fn drop(&mut self) {
+        // As `Drop for Panel`: out of DWM's composition before the swapchain and the window go, or dwm.exe may crash.
+        if self.shown {
+            overlay::hide(self.hwnd);
+            let _ = unsafe { windows::Win32::Graphics::Dwm::DwmFlush() };
+        }
         self.shared.gone.store(true, Ordering::Relaxed);
         if !self.thumbs.is_empty() {
             let _ = window_previews::set_live(self.hwnd.0 as isize, self.scale, Vec::new());
@@ -4671,6 +4676,24 @@ fn set_autostart(on: bool) {
     }
 }
 
+/// A Windows message box on its own thread: seen whatever happens to the bar, « Do not disturb » included. In Windows'
+/// language: the one chosen in Lucent may be among what was lost.
+fn tell_data_lost(old: &std::path::Path) {
+    use windows::Win32::Globalization::GetUserDefaultLocaleName;
+    use windows::Win32::UI::WindowsAndMessaging::{MB_ICONWARNING, MB_SETFOREGROUND, MB_TOPMOST, MessageBoxW};
+    use windows::core::{HSTRING, w};
+    let mut name = [0u16; 85];
+    let len = unsafe { GetUserDefaultLocaleName(&mut name) }.max(0) as usize;
+    let lang = Lang::parse(String::from_utf16_lossy(&name[..len]).split(['-', '\0']).next().unwrap_or_default());
+    let text = i18n::bi(
+        lang,
+        "Le fichier de données de Lucent était endommagé et Lucent a redémarré avec un nouveau. Ce qui n'a pas pu être lu (réglages, applications épinglées, clés) repart de zéro. L'ancien fichier est conservé ici :",
+        "Lucent's data file was damaged and Lucent started with a new one. What could not be read (settings, pinned apps, keys) starts from scratch. The old file was kept here:",
+    );
+    let text = HSTRING::from(format!("{text}\n\n{}", old.display()));
+    std::thread::spawn(move || unsafe { MessageBoxW(None, &text, w!("Lucent Obsidian"), MB_ICONWARNING | MB_TOPMOST | MB_SETFOREGROUND) });
+}
+
 fn main() {
     // The key helper copy (`--lucent-winkey …`) only hooks the keyboard for the dock. First of all: it may run as
     // administrator, where nothing below may touch the user's files.
@@ -4730,6 +4753,10 @@ fn main() {
             std::process::exit(1);
         }
     };
+    if let Some(old) = &db.lost {
+        lucent_core::win32::exit_log(&format!("lucent-obsidian: lucent.db was damaged, started with a new one, the old file is {}", old.display()));
+        tell_data_lost(old);
+    }
     apps_enum::load_pins(&db);
     let mut settings = Settings::load(&db);
     // Where the settings came from, in exit.log: a start with the wrong ones can then be traced (2026-12-15).

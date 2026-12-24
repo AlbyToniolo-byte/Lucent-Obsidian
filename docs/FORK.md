@@ -105,11 +105,18 @@ The UI follows the **WinGlass** fork's look. Upstream restyles of these areas ar
 - Upstream's « icons grow on hover », « dim minimized apps » and their opacity (3.0.11) sit in Widgets › Dock, not in the
   glass page; the size presets + pixel height dial replace the old « Dock height » presets under « Shape and colour ».
 
+## Data
+- A `lucent.db` that is damaged beyond reading (« not a database », « malformed ») is set aside as `lucent.db.damaged-<time>`
+  with its WAL, Lucent starts with an empty one, writes it in exit.log and says so in a message box (`Db::lost`): it never
+  started again before, without a word. In use, access denied or a disk error: the file is never touched.
+
 ## Search
 - WinGlass palette: `#` clipboard texts, `>` command (Ctrl+Shift+Enter elevated), `timer` / `remind`, `/` files
   only, right-click « Run as administrator » / « Open file location », localized Windows Settings pages.
 - The `/` file index holds the profile folders themselves too (Desktop, Documents…), not only their contents.
 - Alt+Space toggles Lucent search.
+- The keyboard helper forgets a held Windows key when the session is unlocked (`session_window`, win_key.rs): after Win+L
+  its release is never seen, and the next tap opened Windows' Start.
 
 ## Settings
 - The sidebar scrolls when the window is short; the hidden screen picker leaves no blank row; « Remove feeds »
@@ -131,7 +138,8 @@ The UI follows the **WinGlass** fork's look. Upstream restyles of these areas ar
   in captures » takes a new still on every reveal. The glass status row says why the capture is idle.
 - A closing panel (Settings and every other `Panel`) is hidden and waits one DWM composition (`DwmFlush`) before
   its swapchain and window go (`Drop for Panel`, panel.rs): closed while still on screen, Settings sometimes froze
-  the screen, went black ~1 s and crashed dwm.exe in udwm.dll (2026-12-21).
+  the screen, went black ~1 s and crashed dwm.exe in udwm.dll (2026-12-21). A bar does the same (`Drop for Bar`, main.rs):
+  wake from sleep, another graphics card, quit.
 - Title-bar minimize hook (`min_button`, genie.rs): a window that answers HTCLOSE / HTMAXBUTTON is never taken for a
   minimize, and a guessed press makes no DWM thumbnail before the window is really minimized. The guess zone reaches
   over the left half of a 46 px close button: closing Windows Settings there left a thumbnail without properties on a

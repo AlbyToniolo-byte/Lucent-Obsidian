@@ -707,6 +707,11 @@ fn repair(auto: bool, auto_hidden: bool, slid: (bool, bool), visible: bool, show
 
 impl Drop for Bar {
     fn drop(&mut self) {
+        // As `Drop for Panel`: out of DWM's composition before the swapchain and the window go, or dwm.exe may crash.
+        if self.shown {
+            overlay::hide(self.hwnd);
+            let _ = unsafe { windows::Win32::Graphics::Dwm::DwmFlush() };
+        }
         self.shared.gone.store(true, Ordering::Relaxed);
         if !self.thumbs.is_empty() {
             let _ = window_previews::set_live(self.hwnd.0 as isize, self.scale, Vec::new());

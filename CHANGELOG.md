@@ -2,6 +2,10 @@
 
 Ogni sezione `## <versione>` è mostrata nell'app (Impostazioni › Info) al primo avvio dopo l'aggiornamento a quella versione. Una voce per riga, con il trattino.
 
+## 3.0.45
+- La barra e i pannelli usano meno memoria grafica per il vetro e saltano la sfocatura quando non serve.
+- Ai bordi del monitor la luminosità del vetro segue solo la parte visibile. Cambiando pannello non resta lo sfondo precedente in attesa della nuova cattura.
+
 ## 3.0.44
 - Widget Wi-Fi: se la rete a cui sei collegato non ha accesso a Internet compaiono un «!» e le tacche ambra, con la scritta «Nessuna connessione a Internet» sul widget, al passaggio del mouse e nell’elenco delle reti.
 - Batterie dei dispositivi: un mouse Bluetooth mostra la carica indicata da Windows. Prima i modelli generici potevano comparire due volte, con un secondo valore letto direttamente dal mouse e diverso da quello di Windows.

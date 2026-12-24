@@ -83,7 +83,7 @@ pub struct Panel {
     /// Live glass: the capture label behind the card (None = the flat frosted frame), and the card's rect inside the
     /// last captured frame (frame px), with its mean luminance.
     pub live: Option<String>,
-    inner: [f32; 4],
+    inner: Option<[f32; 4]>,
     lum: f32,
     /// Deep matte frost over the live desktop (Settings, System Settings style): heavy blur, no lens refraction.
     pub matte: bool,
@@ -149,7 +149,7 @@ impl Panel {
             opacity: 1.0,
             instance: "panel".into(),
             live: None,
-            inner: [0.0, 0.0, 32.0, 16.0],
+            inner: None,
             lum: 0.0,
         };
         panel.place(pos);
@@ -173,7 +173,7 @@ impl Panel {
         self.renderer.resize(w, h);
         // The flat frame the glass refracts: nothing to capture, nothing to refresh.
         if !self.renderer.has_frame() {
-            self.renderer.upload(32, 16, &[0x20u8, 0x20, 0x20, 0xFF].repeat(32 * 16));
+            self.renderer.upload(1, 1, &[0x20, 0x20, 0x20, 0xFF]);
         }
         self.sync_region();
         self.sync_capture();
@@ -201,13 +201,11 @@ impl Panel {
         let renderer = &mut self.renderer;
         let got = lucent_core::graphics::dxgi_capture::with_extra(&label, |f| {
             renderer.upload(f.width, f.height, &f.bgra);
-            let x = (card.left - f.origin[0]).clamp(0, f.width as i32) as u32;
-            let y = (card.top - f.origin[1]).clamp(0, f.height as i32) as u32;
-            let inner = [x, y, ((card.right - card.left).max(0) as u32).min(f.width - x), ((card.bottom - card.top).max(0) as u32).min(f.height - y)];
+            let inner = crate::visible_rect(f, card);
             (inner, crate::pill_luminance(&f.bgra, f.width, inner))
         });
         let Some((inner, lum)) = got else { return };
-        self.inner = inner.map(|v| v as f32);
+        self.inner = Some(inner.map(|v| v as f32));
         self.lum = lum;
         self.dirty = true;
         self.window.request_redraw();
@@ -222,9 +220,8 @@ impl Panel {
             lucent_core::graphics::dxgi_capture::clear_overlay(&old);
         }
         self.live = label;
-        self.inner = [0.0, 0.0, 32.0, 16.0];
-        if self.live.is_none() {
-            self.renderer.upload(32, 16, &[0x20u8, 0x20, 0x20, 0xFF].repeat(32 * 16));
+        if self.inner.take().is_some() {
+            self.renderer.upload(1, 1, &[0x20, 0x20, 0x20, 0xFF]);
         }
         self.sync_capture();
         self.dirty = true;
@@ -232,7 +229,7 @@ impl Panel {
 
     /// Showing a captured desktop (else the flat frosted frame).
     pub fn is_live(&self) -> bool {
-        self.live.is_some() && self.inner != [0.0, 0.0, 32.0, 16.0]
+        self.inner.is_some()
     }
 
 
@@ -457,8 +454,8 @@ impl Panel {
         let (vw, vh) = (fw * self.zoom, fh * self.zoom);
         let viewport = [v[0] * s + (fw - vw) / 2.0, v[1] * s + (fh - vh) / 2.0, vw, vh];
         let pad = (PAD as f64 * self.scale).round() as f32;
-        let frost = self.is_live().then(|| [self.inner[0] - pad, self.inner[1] - pad]);
-        let glass = GlassDraw { look, hover: Hover::default(), viewport, inner: self.inner, frost };
+        let frost = self.inner.map(|r| [r[0] - pad, r[1] - pad]);
+        let glass = GlassDraw { look, hover: Hover::default(), viewport, inner: self.inner.unwrap_or([0.0, 0.0, 1.0, 1.0]), frost };
         let scene = crate::scene_hash(&glass, &p.quads, &p.texts);
         if self.shown && (self.dirty || scene != self.last_scene) {
             self.dirty = false;

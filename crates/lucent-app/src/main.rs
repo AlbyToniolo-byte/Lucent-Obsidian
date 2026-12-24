@@ -478,6 +478,14 @@ fn cover_frame(img: &image::RgbaImage, t: f32) -> (u32, u32, Vec<u8>) {
     (w, h, px)
 }
 
+/// Clip both edges: the left/top can lie outside the capture on a monitor boundary.
+fn visible_rect(frame: &graphics::FrameBuffer, rect: RECT) -> [u32; 4] {
+    let x = |v: i32| (v - frame.origin[0]).clamp(0, frame.width as i32) as u32;
+    let y = |v: i32| (v - frame.origin[1]).clamp(0, frame.height as i32) as u32;
+    let (left, top) = (x(rect.left), y(rect.top));
+    [left, top, x(rect.right).saturating_sub(left), y(rect.bottom).saturating_sub(top)]
+}
+
 /// Mean luminance (0..1, gamma-space Rec.709 weights like the WebGL readback) of the pill area of a BGRA frame,
 /// every 4th pixel each way. The WebGL version read the second blur level back from the GPU; the pixels are
 /// already in RAM here, so no readback.
@@ -878,9 +886,9 @@ impl Bar {
         }
         let c = self.dock.theme.surface;
         let px = |v: f32| ((v * c[3] + 0.25 * (1.0 - c[3])).clamp(0.0, 1.0) * 255.0).round() as u8;
-        let flat: Vec<u8> = if self.test_pill { [0x30u8, 0x80, 0xF0, 0xFF] } else { [px(c[2]), px(c[1]), px(c[0]), 0xFF] }.repeat(32 * 16);
-        self.renderer.upload(32, 16, &flat);
-        self.frame_size = (32, 16);
+        let flat = if self.test_pill { [0x30u8, 0x80, 0xF0, 0xFF] } else { [px(c[2]), px(c[1]), px(c[0]), 0xFF] };
+        self.renderer.upload(1, 1, &flat);
+        self.frame_size = (1, 1);
     }
 
     fn on_frame(&mut self) {
@@ -906,9 +914,7 @@ impl Bar {
         let renderer = &mut self.renderer;
         let read = |f: &graphics::FrameBuffer| {
             renderer.upload(f.width, f.height, &f.bgra);
-            let x = (pill.left - f.origin[0]).clamp(0, f.width as i32) as u32;
-            let y = (pill.top - f.origin[1]).clamp(0, f.height as i32) as u32;
-            let inner = [x, y, ((pill.right - pill.left).max(0) as u32).min(f.width - x), ((pill.bottom - pill.top).max(0) as u32).min(f.height - y)];
+            let inner = visible_rect(f, pill);
             (f.origin, (f.width, f.height), pill_luminance(&f.bgra, f.width, inner))
         };
         let got = if self.label == MAIN { dxgi_capture::with_latest(read) } else { dxgi_capture::with_extra(&self.label, read) };
@@ -5005,6 +5011,14 @@ mod tests {
         assert!(insert_pins(pins, vec![pin("x")], &order, &apps, 0).is_none());
         let (_, order) = insert_pins(vec![], vec![pin("z")], &[], &apps, 1).unwrap();
         assert_eq!(order, ["c", "z"]);
+    }
+
+    #[test]
+    fn visible_area_excludes_pixels_past_a_clipped_card() {
+        let f = graphics::FrameBuffer { width: 100, height: 80, origin: [-100, 10], ..graphics::FrameBuffer::empty() };
+        assert_eq!(visible_rect(&f, RECT { left: -120, top: 0, right: -60, bottom: 30 }), [0, 0, 40, 20]);
+        assert_eq!(visible_rect(&f, RECT { left: -20, top: 60, right: 50, bottom: 100 }), [80, 50, 20, 30]);
+        assert_eq!(visible_rect(&f, RECT { left: -150, top: 0, right: -120, bottom: 8 }), [0; 4]);
     }
 
     #[test]

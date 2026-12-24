@@ -3,11 +3,20 @@
 use std::path::PathBuf;
 
 use parking_lot::Mutex;
+use rusqlite::config::DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE;
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 
 pub struct Db {
     conn: Mutex<Connection>,
+    /// The file was so damaged that some of it, or all, starts again from nothing: where the old one was kept.
+    pub lost: Option<PathBuf>,
+}
+
+/// The file itself is broken. Anything else (in use, access denied, a disk error) may pass: the file must stay.
+fn is_damage(err: &rusqlite::Error) -> bool {
+    use rusqlite::ErrorCode::{DatabaseCorrupt, NotADatabase};
+    matches!(err.sqlite_error_code(), Some(DatabaseCorrupt | NotADatabase))
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -225,21 +234,39 @@ CREATE TABLE IF NOT EXISTS secrets (
 
 /// Copies every row a table scan can read into a fresh file, then swaps it in; the damaged file stays beside it as
 /// `lucent.db.damaged-<time>`. Rows only the broken index still knew are lost (they were unreadable anyway).
+/// Returns that file's path when a whole table, or everything, could not be read.
 // shortcut: a table whose scan itself fails midway is skipped whole; copy row by row if that is ever seen.
-fn rebuild(path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
+fn rebuild(path: &std::path::Path) -> Result<Option<PathBuf>, Box<dyn std::error::Error>> {
     let fresh = path.with_extension("db.rebuild");
     let _ = std::fs::remove_file(&fresh);
+    let mut lost = false;
     {
         let conn = Connection::open(&fresh)?;
         conn.execute_batch(SCHEMA)?;
-        conn.execute("ATTACH ?1 AS old", params![path.to_string_lossy()])?;
-        // `WHERE` turns off SQLite's bulk-copy shortcut, which would copy the broken index pages along.
-        for table in ["kv", "notes", "todos", "screen_time", "secrets"] {
-            if let Err(err) = conn.execute(&format!("INSERT OR IGNORE INTO main.{table} SELECT * FROM old.{table} NOT INDEXED WHERE true"), []) {
-                eprintln!("[lucent] {table} could not be recovered: {err}");
+        // Letting go of the old file must not delete its WAL, which may hold the last rows written.
+        conn.set_db_config(SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
+        match conn.execute("ATTACH ?1 AS old", params![path.to_string_lossy()]) {
+            // Not a database at all: nothing to copy, the fresh file starts empty.
+            Err(err) if is_damage(&err) => lost = true,
+            Err(err) => return Err(err.into()),
+            Ok(_) => {
+                // `WHERE` turns off SQLite's bulk-copy shortcut, which would copy the broken index pages along.
+                for table in ["kv", "notes", "todos", "screen_time", "secrets"] {
+                    if let Err(err) = conn.execute(&format!("INSERT OR IGNORE INTO main.{table} SELECT * FROM old.{table} NOT INDEXED WHERE true"), []) {
+                        eprintln!("[lucent] {table} could not be recovered: {err}");
+                        // `Unknown`: an older file without this table. Else unreadable just now: no swap, nothing is lost.
+                        if is_damage(&err) {
+                            lost = true;
+                        } else if err.sqlite_error_code() != Some(rusqlite::ErrorCode::Unknown) {
+                            return Err(err.into());
+                        }
+                    }
+                }
+                conn.execute_batch("DETACH old")?;
             }
         }
-        conn.execute_batch("DETACH old")?;
+        // The fresh file has to be whole without its own.
+        conn.set_db_config(SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, false)?;
     }
     let with = |p: &std::path::Path, suffix: &str| {
         let mut s = p.as_os_str().to_owned();
@@ -260,7 +287,7 @@ fn rebuild(path: &std::path::Path) -> Result<(), Box<dyn std::error::Error>> {
         return Err(err.into());
     }
     std::fs::rename(&fresh, path)?;
-    Ok(())
+    Ok(lost.then_some(damaged))
 }
 
 fn now_ts() -> i64 {
@@ -275,19 +302,26 @@ impl Db {
     }
 
     /// A damaged file (seen live: a WinGlass db whose kv tree was out of order) could not be read or written by key,
-    /// so settings silently never loaded nor saved. It is rebuilt from every row a table scan still reads.
+    /// so settings silently never loaded nor saved. It is rebuilt from every row a table scan still reads; one that is
+    /// not a database any more is set aside for an empty one (`lost`), else Lucent never started again.
     pub(crate) fn open_file(path: &std::path::Path) -> rusqlite::Result<Db> {
         let mut conn = Connection::open(path)?;
-        let healthy = conn.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0)).is_ok_and(|s| s == "ok");
-        if !healthy {
+        let damaged = match conn.query_row("PRAGMA integrity_check", [], |r| r.get::<_, String>(0)) {
+            Ok(s) => s != "ok",
+            Err(err) => is_damage(&err),
+        };
+        let mut lost = None;
+        if damaged {
+            conn.set_db_config(SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
             drop(conn);
-            if let Err(err) = rebuild(path) {
-                eprintln!("[lucent] could not rebuild the damaged database: {err}");
+            match rebuild(path) {
+                Ok(l) => lost = l,
+                Err(err) => eprintln!("[lucent] could not rebuild the damaged database: {err}"),
             }
             conn = Connection::open(path)?;
         }
         conn.execute_batch(SCHEMA)?;
-        Ok(Db { conn: Mutex::new(conn) })
+        Ok(Db { conn: Mutex::new(conn), lost })
     }
 
     // ---------- key/value ----------
@@ -571,6 +605,90 @@ mod tests {
         assert_eq!(db.kv_get("layout").as_deref(), Some("[]"));
         assert!(std::fs::read_dir(&root).unwrap().any(|e| e.unwrap().file_name().to_string_lossy().starts_with("lucent.db.damaged-")));
         drop(db);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// Every file of `dir` with its bytes, by name.
+    fn files(dir: &std::path::Path) -> std::collections::BTreeMap<String, Vec<u8>> {
+        std::fs::read_dir(dir).unwrap().map(|e| e.unwrap()).map(|e| (e.file_name().to_string_lossy().into_owned(), std::fs::read(e.path()).unwrap())).collect()
+    }
+
+    #[test]
+    fn a_file_that_is_not_a_database_is_set_aside_for_an_empty_one() {
+        let root = std::env::temp_dir().join(format!("lucent-notadb-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        // A valid file whose first page (the list of tables) is wiped after its header: « malformed », not « not a database ».
+        let corrupt = {
+            let dir = root.join("source");
+            std::fs::create_dir_all(&dir).unwrap();
+            Db::open_file(&dir.join("lucent.db")).unwrap().kv_set("settings", "{}").unwrap();
+            let mut bytes = std::fs::read(dir.join("lucent.db")).unwrap();
+            bytes[100..4096].fill(0xA5);
+            bytes
+        };
+        for (name, bytes) in [("noise", vec![0x5A; 8192]), ("zeros", vec![0; 8192]), ("corrupt", corrupt)] {
+            let dir = root.join(name);
+            std::fs::create_dir_all(&dir).unwrap();
+            let path = dir.join("lucent.db");
+            std::fs::write(&path, &bytes).unwrap();
+            std::fs::write(dir.join("lucent.db-wal"), "old wal").unwrap();
+            std::fs::write(dir.join("lucent.db-shm"), "old shm").unwrap();
+            let db = Db::open_file(&path).unwrap();
+            let kept = db.lost.clone().expect(name);
+            db.kv_set("settings", "{\"theme\":\"black\"}").unwrap();
+            drop(db);
+            assert_eq!(std::fs::read(&kept).unwrap(), bytes, "{name}: the old file is kept as it was");
+            let kept = kept.file_name().unwrap().to_string_lossy().into_owned();
+            let names: Vec<String> = files(&dir).into_keys().collect();
+            assert!(names.contains(&format!("{kept}-wal")) && names.contains(&format!("{kept}-shm")), "{name}: {names:?}");
+            // The next start is an ordinary one.
+            let db = Db::open_file(&path).unwrap();
+            assert!(db.lost.is_none());
+            assert_eq!(db.kv_get("settings").as_deref(), Some("{\"theme\":\"black\"}"));
+        }
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn a_file_in_use_or_refused_is_never_replaced() {
+        use std::os::windows::fs::OpenOptionsExt;
+        use std::os::windows::process::CommandExt;
+        let root = std::env::temp_dir().join(format!("lucent-inuse-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let path = root.join("lucent.db");
+        Db::open_file(&path).unwrap().kv_set("settings", "{\"theme\":\"black\"}").unwrap();
+        let before = files(&root);
+
+        // Another program holds the file for itself.
+        let held = std::fs::OpenOptions::new().read(true).share_mode(0).open(&path).unwrap();
+        assert!(Db::open_file(&path).is_err());
+        drop(held);
+        assert_eq!(files(&root), before);
+
+        // Another connection holds SQLite's own lock.
+        let busy = Connection::open(&path).unwrap();
+        busy.execute_batch("PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE; UPDATE kv SET value = value;").unwrap();
+        assert!(Db::open_file(&path).is_err());
+        busy.execute_batch("ROLLBACK").unwrap();
+        drop(busy);
+        assert_eq!(files(&root), before);
+
+        // Windows refuses to open it (everyone denied; the owner can still give the right back).
+        let icacls = |args: &[&str]| std::process::Command::new("icacls").arg(&path).args(args).creation_flags(0x0800_0000).output().unwrap().status.success();
+        assert!(icacls(&["/deny", "*S-1-1-0:(R,W)"]));
+        let refused = Db::open_file(&path);
+        assert!(icacls(&["/remove:d", "*S-1-1-0"]));
+        assert!(refused.is_err());
+        assert_eq!(files(&root), before);
+
+        // Damaged, but held by another program: it stays too, for the next start.
+        std::fs::write(&path, vec![0x5A; 8192]).unwrap();
+        let held = std::fs::OpenOptions::new().read(true).share_mode(1 | 2).open(&path).unwrap();
+        assert!(Db::open_file(&path).is_err());
+        drop(held);
+        assert_eq!(std::fs::read(&path).unwrap(), vec![0x5A; 8192]);
+        assert!(!files(&root).keys().any(|n| n.contains("damaged")));
         let _ = std::fs::remove_dir_all(&root);
     }
 

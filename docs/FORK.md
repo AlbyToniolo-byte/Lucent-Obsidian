@@ -105,6 +105,11 @@ The UI follows the **WinGlass** fork's look. Upstream restyles of these areas ar
 - Upstream's « icons grow on hover », « dim minimized apps » and their opacity (3.0.11) sit in Widgets › Dock, not in the
   glass page; the size presets + pixel height dial replace the old « Dock height » presets under « Shape and colour ».
 
+## Data
+- A `lucent.db` that is damaged beyond reading (« not a database », « malformed ») is set aside as `lucent.db.damaged-<time>`
+  with its WAL, Lucent starts with an empty one, writes it in exit.log and says so in a message box (`Db::lost`): it never
+  started again before, without a word. In use, access denied or a disk error: the file is never touched.
+
 ## Search
 - WinGlass palette: `#` clipboard texts, `>` command (Ctrl+Shift+Enter elevated), `timer` / `remind`, `/` files
   only, right-click « Run as administrator » / « Open file location », localized Windows Settings pages.

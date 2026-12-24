@@ -31,6 +31,9 @@ Each new fork-specific choice gets a line here in the same PR (what, where, why)
 
 ## Look: WinGlass, not upstream's glass
 
+- Native panels use overlay capture slots. The retired Tauri Settings capture is unused. Preserve the native
+  renderer's per-window scene reuse and invalidate it on resize or font changes.
+
 - `lucent-render` reuses blur targets and skips the bar blur for flat, opaque and hollow surfaces. Keep popup frost independent.
 The UI follows the **WinGlass** fork's look. Upstream restyles of these areas are to be skipped or redone in this style:
 - Settings: quiet selected tab (9 % ink fill + 2 px ink bar), Lucide line nav icons, rows on hairlines without

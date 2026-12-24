@@ -1,10 +1,4 @@
-//! Liquid-glass backdrop source.
-//!
-//! * `dxgi_capture`: desktop duplication of whatever is behind the dock (and the Settings window).
-//!
-//! The dock source only runs while the theme is liquid glass; the Settings one while it is open. How a frame
-//! reaches the screen is the app's business: the Tauri app serves it as `glass://capture`, the native app
-//! uploads it to a wgpu texture.
+//! Native BGRA backdrop capture for the dock and overlay panels.
 
 pub mod dxgi_capture;
 
@@ -24,15 +18,13 @@ pub struct FrameBuffer {
     /// Screen position (physical px) of the frame's top-left pixel (dock frames): lets a pill that resizes between
     /// captures find itself inside the last frame.
     pub origin: [i32; 2],
-    /// Tightly packed BGRA rows, `width * height * 4` bytes (RGBA for the Settings-window frame).
+    /// Tightly packed BGRA rows, `width * height * 4` bytes.
     pub bgra: Vec<u8>,
-    /// Mean relative luminance, 0..1 (Settings-window frame only; 0 for the dock's).
-    pub lum: f32,
 }
 
 impl FrameBuffer {
     pub const fn empty() -> FrameBuffer {
-        FrameBuffer { seq: 0, width: 0, height: 0, inner: [0; 4], origin: [0; 2], bgra: Vec::new(), lum: 0.0 }
+        FrameBuffer { seq: 0, width: 0, height: 0, inner: [0; 4], origin: [0; 2], bgra: Vec::new() }
     }
 }
 
@@ -51,11 +43,6 @@ pub fn configure(dock_hwnd: Option<isize>, liquid_glass: bool, snapshot: bool, a
 /// Screen-space physical rect of the dock pill.
 pub fn set_rect(rect: RECT) {
     dxgi_capture::set_rect(rect);
-}
-
-/// Track the Settings window (excluded from capture, captured behind); `None` once it is destroyed.
-pub fn set_panel(hwnd: isize, rect: Option<RECT>) {
-    dxgi_capture::set_panel(hwnd, rect);
 }
 
 /// Pause while the dock is hidden behind a fullscreen app.

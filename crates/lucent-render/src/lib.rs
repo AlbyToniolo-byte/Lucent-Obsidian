@@ -22,7 +22,7 @@ const SLOT: u64 = 256;
 const MAX_PASSES: u64 = 13;
 
 /// The glass hover state (port of `GlassHover` in src/lib/magnify.ts), all in CSS px.
-#[derive(Clone, Copy, Debug, Default)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Hover {
     /// 0..1 envelope.
     pub active: f32,
@@ -41,7 +41,7 @@ pub struct Hover {
 }
 
 /// Everything the composite pass needs besides the hover.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Look {
     pub frost: Frost,
     /// « Clean glass »: flat sharp middle, narrow rim, no reflections (with `Frost::clean`).
@@ -77,7 +77,7 @@ pub struct Look {
 }
 
 /// Where the glass goes this frame.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub struct GlassDraw {
     pub look: Look,
     pub hover: Hover,
@@ -130,7 +130,18 @@ struct Target {
     h: u32,
 }
 
+/// Move the draw lists here after layout. The last successful present owns them until the next one.
+#[derive(PartialEq)]
+pub struct Scene {
+    pub glass: GlassDraw,
+    pub quads: Vec<Quad>,
+    pub texts: Vec<TextDraw>,
+    /// First quad and first text of the upper layer (menus).
+    pub over: (usize, usize),
+}
+
 pub struct GlassRenderer {
+    previous: Option<Scene>,
     device: wgpu::Device,
     queue: wgpu::Queue,
     surface: wgpu::Surface<'static>,
@@ -401,7 +412,13 @@ pub struct Gpu {
     pub choice: GpuChoice,
     /// The integrated GPU this device stands in for (see `new`).
     avoided: Option<(u32, u32)>,
-    glass: std::sync::Arc<[std::sync::OnceLock<GlassPipelines>; 2]>,
+    pipelines: std::sync::Arc<[Pipelines; 2]>,
+}
+
+#[derive(Default)]
+struct Pipelines {
+    glass: std::sync::OnceLock<GlassPipelines>,
+    ui: std::sync::OnceLock<ui::Shared>,
 }
 
 impl Gpu {
@@ -513,7 +530,7 @@ impl Gpu {
         }
         let info = adapter.get_info();
         let is_software = info.device_type == wgpu::DeviceType::Cpu;
-        Ok(Gpu { instance: instance.clone(), ids: (info.vendor, info.device), choice, avoided, adapter, device, queue, is_software, glass: Default::default() })
+        Ok(Gpu { instance: instance.clone(), ids: (info.vendor, info.device), choice, avoided, adapter, device, queue, is_software, pipelines: Default::default() })
     }
 
     /// This device can drive a window on the monitor scanned out by `scanout` without a cross-adapter copy.
@@ -604,16 +621,17 @@ impl GlassRenderer {
             view_formats: vec![],
             color_space: wgpu::SurfaceColorSpace::Auto,
         };
-        surface.configure(&device, &config);
 
         // Overlap first-use shader compilation with independent UI and glyph resources.
-        let slot = &gpu.glass[usize::from(format == wgpu::TextureFormat::Rgba8Unorm)];
-        let compile = || slot.get_or_init(|| GlassPipelines::new(&device, format));
+        let slot = &gpu.pipelines[usize::from(format == wgpu::TextureFormat::Rgba8Unorm)];
+        let compile = || slot.glass.get_or_init(|| GlassPipelines::new(&device, format));
         let (ui, text) = std::thread::scope(|scope| {
-            if slot.get().is_none() {
+            if slot.glass.get().is_none() {
                 let _ = std::thread::Builder::new().name("lucent-glass".into()).spawn_scoped(scope, compile);
             }
-            (ui::UiPipeline::new(&device, &queue, format), Text::new(&device, &queue, format, locale))
+            surface.configure(&device, &config);
+            let shared = slot.ui.get_or_init(|| ui::Shared::new(&device, format));
+            (ui::UiPipeline::new(&device, &queue, shared.clone()), Text::new(&device, &queue, format, locale, &shared.glyphs))
         });
         let GlassPipelines { comp_layout, blur, comp } = compile().clone();
         let comp_uniforms = device.create_buffer(&wgpu::BufferDescriptor {
@@ -624,6 +642,7 @@ impl GlassRenderer {
         });
         let (glass_chain, popup_chain) = (Chain::new(&device), Chain::new(&device));
         Ok(GlassRenderer {
+            previous: None,
             glass_chain,
             popup_chain,
             ui,
@@ -649,6 +668,7 @@ impl GlassRenderer {
     pub fn resize(&mut self, width: u32, height: u32) {
         let (width, height) = (width.max(1), height.max(1));
         if (width, height) != (self.config.width, self.config.height) {
+            self.previous = None;
             self.config.width = width;
             self.config.height = height;
             self.surface.configure(&self.device, &self.config);
@@ -700,7 +720,8 @@ impl GlassRenderer {
 
     /// The UI language changed: a new font system for its CJK fallback (the window and its GPU state stay).
     pub fn set_locale(&mut self, locale: &str) {
-        self.text = Text::new(&self.device, &self.queue, self.config.format, locale);
+        self.previous = None;
+        self.text = Text::new(&self.device, &self.queue, self.config.format, locale, &self.ui.shared.glyphs);
     }
 
     /// Fill icon layer `layer` (see `ui::UiPipeline::set_icon`).
@@ -721,16 +742,26 @@ impl GlassRenderer {
         self.staged(pixels.len());
     }
 
-    /// Draw the glass, then `quads` and `texts` over it, and present. `over`: the first quad and the first text of the
-    /// top layer (a menu): texts are drawn after the quads of their layer, so one layer's card never covers its own
-    /// texts, and everything under the top one is covered by it. False when there is nothing to draw yet
-    /// (no backdrop) or the surface is unavailable this time (minimised, occluded, lost: reconfigured for the
-    /// next call).
-    pub fn render(&mut self, glass: &GlassDraw, quads: &[Quad], texts: &[TextDraw], over: (usize, usize)) -> bool {
+    /// A deferred animation needs a retry only if it would change what is on screen.
+    pub fn changed(&self, scene: &Scene) -> bool {
+        self.previous.as_ref() != Some(scene)
+    }
+
+    /// A new desktop, icon or media texture forces a present even if layout is unchanged.
+    /// Keep the GPU's instance and glyph buffers when only the glass changes.
+    pub fn render(&mut self, scene: Scene, force: bool, pre_present: impl FnOnce()) -> bool {
+        let Scene { glass, quads, texts, over } = &scene;
+        let old = self.previous.as_ref();
+        let same_quads = old.is_some_and(|p| bytemuck::cast_slice::<_, u8>(&p.quads) == bytemuck::cast_slice::<_, u8>(quads));
+        let same_text = old.is_some_and(|p| p.over.1 == over.1 && p.texts == *texts);
+        if !force && same_quads && same_text && old.is_some_and(|p| p.over.0 == over.0 && p.glass == *glass) {
+            return true;
+        }
         let (look, hover) = (&glass.look, &glass.hover);
         if self.source.is_none() {
             return false;
         }
+        pre_present();
         let frame = match self.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(f) | wgpu::CurrentSurfaceTexture::Suboptimal(f) => f,
             wgpu::CurrentSurfaceTexture::Outdated | wgpu::CurrentSurfaceTexture::Lost => {
@@ -807,8 +838,8 @@ impl GlassRenderer {
         };
         self.queue.write_buffer(&self.comp_uniforms, 0, bytemuck::bytes_of(&u));
         let frost = glass.frost.map(|o| [o[0], o[1], sw, sh]);
-        self.ui.prepare(&self.device, &self.queue, [tw, th], frost, quads);
-        self.text.prepare(&self.device, &self.queue, [self.config.width, self.config.height], texts, over.1);
+        self.ui.prepare(&self.device, &self.queue, [tw, th], frost, (!same_quads).then_some(quads.as_slice()));
+        let text_ready = same_text || self.text.prepare(&self.device, &self.queue, [self.config.width, self.config.height], texts, over.1);
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("composite"),
@@ -835,7 +866,10 @@ impl GlassRenderer {
         self.staged = 0;
         self.queue.present(frame);
         let _ = self.device.poll(wgpu::PollType::Poll);
-        self.text.trim();
+        if !same_text {
+            self.text.trim();
+        }
+        self.previous = text_ready.then_some(scene);
         true
     }
 }

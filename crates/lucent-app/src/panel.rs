@@ -67,7 +67,6 @@ pub struct Panel {
     /// Enter / exit motion: the glass scales about the card centre, the content fades.
     pub zoom: f32,
     pub alpha: f32,
-    last_scene: u64,
     dirty: bool,
     region: (i32, i32, i32, i32, i32),
     /// The shape actually drawn and hit inside the card (CSS px from the card's top-left); None = the whole card. The
@@ -140,7 +139,6 @@ impl Panel {
             pictures: Pictures::default(),
             zoom: 1.0,
             alpha: 1.0,
-            last_scene: 0,
             dirty: true,
             region: (0, 0, 0, 0, 0),
             view: None,
@@ -456,12 +454,10 @@ impl Panel {
         let pad = (PAD as f64 * self.scale).round() as f32;
         let frost = self.inner.map(|r| [r[0] - pad, r[1] - pad]);
         let glass = GlassDraw { look, hover: Hover::default(), viewport, inner: self.inner.unwrap_or([0.0, 0.0, 1.0, 1.0]), frost };
-        let scene = crate::scene_hash(&glass, &p.quads, &p.texts);
-        if self.shown && (self.dirty || scene != self.last_scene) {
-            self.dirty = false;
-            self.last_scene = scene;
-            self.window.pre_present_notify();
-            self.renderer.render(&glass, &p.quads, &p.texts, (p.quads.len(), p.texts.len()));
+        if self.shown {
+            let over = (p.quads.len(), p.texts.len());
+            let scene = lucent_render::Scene { glass, quads: p.quads, texts: p.texts, over };
+            self.dirty = !self.renderer.render(scene, self.dirty, || self.window.pre_present_notify());
         }
         out
     }

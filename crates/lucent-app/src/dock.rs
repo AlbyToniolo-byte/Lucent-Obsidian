@@ -1309,13 +1309,15 @@ impl Dock {
         // The apps give way first, then the widgets; each keeps a little of itself on show.
         let keep = [2.0 * layout::slot_width(&self.size), 120.0];
         for k in 0..2 {
-            let span: Vec<(f32, f32)> = l.items.iter().filter(|p| in_strip(k, p.node)).map(|p| (p.x, p.x + p.w)).collect();
-            if self.side() || excess <= 0.0 || span.is_empty() {
+            if self.side() || excess <= 0.0 {
                 self.scroll[k] = 0.0;
                 continue;
             }
-            let start = span.iter().map(|a| a.0).fold(f32::MAX, f32::min);
-            let end = span.iter().map(|a| a.1).fold(f32::MIN, f32::max);
+            let span = l.items.iter().filter(|p| in_strip(k, p.node)).map(|p| (p.x, p.x + p.w));
+            let Some((start, end)) = span.reduce(|(l, r), (x, y)| (l.min(x), r.max(y))) else {
+                self.scroll[k] = 0.0;
+                continue;
+            };
             let e = excess.min(end - start - keep[k]);
             if e <= 0.0 {
                 self.scroll[k] = 0.0;
@@ -1397,9 +1399,8 @@ impl Dock {
     }
 
     /// Where the dragged widget would land: (its position, the target position) among `widget_slots`.
-    fn widget_target(&self) -> Option<(usize, usize)> {
+    fn widget_target(&self, slots: &[(usize, f32, f32)]) -> Option<(usize, usize)> {
         let d = self.wdrag.as_ref()?;
-        let slots = self.widget_slots();
         let from = slots.iter().position(|s| s.0 == d.k)?;
         let centers: Vec<f32> = slots.iter().map(|s| s.1).collect();
         Some((from, drag::target(&centers, from, d.x - d.grab, self.rtl())))
@@ -1430,26 +1431,15 @@ impl Dock {
             return None;
         }
         let mut t = self.theme.clone();
-        {
-            let t = &mut t;
-            // Tiles clear: they show the very glass (the refracted cover) under them, same colour as the capsule.
-            t.card[3] = 0.0;
-            // Hover: a white lift whatever the theme (its own hover colour over the cover read pink).
-            t.card_hover = [1.0, 1.0, 1.0, 0.2];
-            t.track[3] *= 0.5;
-            // The cover is dimmed (`cover_frame`): white type on it, whatever the cover.
-            {
-                t.text = [1.0, 1.0, 1.0, 1.0];
-                t.muted = [1.0, 1.0, 1.0, 0.9];
-                t.faint = [1.0, 1.0, 1.0, 0.72];
-                // A faint smoke under the tiles so the type holds over the cover's bright patches.
-                t.card = [0.0, 0.0, 0.0, 0.24];
-                // Menus and flyouts keep their own background: a dark one under the white type, never white on white.
-                t.menu = [0.09, 0.09, 0.1, 0.94];
-            }
-            // The Start tile is see-through like the tiles: the cover's colour, not white over red (pink).
-            t.surface = t.card;
-        }
+        // Keep white type legible even over bright patches on the cover.
+        t.card = [0.0, 0.0, 0.0, 0.24];
+        t.surface = t.card;
+        t.card_hover = [1.0, 1.0, 1.0, 0.2];
+        t.track[3] *= 0.5;
+        t.text = [1.0, 1.0, 1.0, 1.0];
+        t.muted = [1.0, 1.0, 1.0, 0.9];
+        t.faint = [1.0, 1.0, 1.0, 0.72];
+        t.menu = [0.09, 0.09, 0.1, 0.94];
         Some(t)
     }
 
@@ -1570,19 +1560,19 @@ impl Dock {
 
         // Item glides; the dragged icon follows the pointer, its neighbours make room.
         let drag_to = self.drag_target();
-        let wslots = self.widget_slots();
-        let wdrag_to = self.widget_target();
+        let wslots = self.wdrag.as_ref().map(|_| self.widget_slots()).unwrap_or_default();
+        let wdrag_to = self.widget_target(&wslots);
         let wstep = wdrag_to.and_then(|(f, _)| wslots.get(f)).map_or(0.0, |s| s.2 + self.size.gap);
         let step = self.size.icon + 12.0 + layout::SLOT_GAP;
-        let items = self.layout.items.clone();
+        let items = &self.layout.items;
         // The open-apps group (centre from the pill centre, width with its gaps) while it is dragged.
         let apps_block = self.adrag.as_ref().and_then(|_| {
-            let span: Vec<_> = items.iter().filter(|p| matches!(p.node, Node::App(_) | Node::Empty | Node::Separator)).collect();
-            let (l, r) = (span.iter().map(|p| p.x).fold(f32::MAX, f32::min), span.iter().map(|p| p.x + p.w).fold(f32::MIN, f32::max));
+            let (l, r) = items.iter().filter(|p| matches!(p.node, Node::App(_) | Node::Empty | Node::Separator))
+                .map(|p| (p.x, p.x + p.w)).reduce(|(l, r), (x, y)| (l.min(x), r.max(y)))?;
             (l < r).then(|| ((l + r) / 2.0 - self.layout.width / 2.0, r - l + 2.0 * self.size.gap + 2.0))
         });
         let mut seen = Vec::with_capacity(items.len());
-        for p in &items {
+        for p in items {
             let key = self.key(p.node);
             let mut target = p.x + p.w / 2.0 - self.layout.width / 2.0;
             let mut dragged = false;
@@ -2643,13 +2633,13 @@ impl Dock {
         if self.wdrag.is_some() {
             self.press = None;
             self.widgets.input.press_at = None;
-            let target = self.widget_target();
+            let slots = self.widget_slots();
+            let target = self.widget_target(&slots);
             let d = self.wdrag.take()?;
             let (from, to) = target?;
             if from == to {
                 return None;
             }
-            let slots = self.widget_slots();
             let inst = |k: usize| self.widgets.items.get(k).map(|it| it.instance.clone());
             return Some(Command::MoveWidget(inst(d.k)?, inst(slots.get(to)?.0)?, to > from));
         }
@@ -3274,11 +3264,6 @@ impl Dock {
             return (self.screen_pill(), self.radius(), popups.filter_map(|r| self.to_window(r)).collect(), card);
         }
         (self.pill(), self.radius(), popups.collect(), self.preview.as_ref().map_or(Vec::new(), |pv| vec![pv.rect, pv.funnel_box()]))
-    }
-
-    /// The body the capsule is painted with (live capture only where the theme wants it and Windows allows it).
-    pub fn body(&self, live_ok: bool) -> Body {
-        body_of(&self.settings, live_ok)
     }
 }
 

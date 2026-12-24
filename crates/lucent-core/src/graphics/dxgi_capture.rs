@@ -4,7 +4,7 @@
 //!   texture), never the full desktop.
 //! * Zero per-frame heap allocations: one staging `ID3D11Texture2D` and one pixel buffer are
 //!   allocated up front and reused; they are only re-created when the dock rect changes size.
-//!   Rows are copied as-is (BGRA): the WebGL shader swizzles, so there is no per-pixel CPU work.
+//!   Rows are copied as-is (BGRA): wgpu accepts this layout directly.
 //! * Idle gating: frames whose `AccumulatedFrames` is zero, that only moved the cursor, or whose
 //!   dirty/move rects miss the dock between safety checks are released without readback, so a
 //!   static desktop costs no GPU copies and no IPC.
@@ -20,20 +20,11 @@
 //!   hidden dock. WDA_MONITOR is never used. Before Windows 10
 //!   2004 (8.1, early 10) that flag acts as WDA_MONITOR (a black window in its own capture), so
 //!   nothing is captured there: the dock and Settings keep their frosted fallback surfaces.
-//! * Each new frame is announced through the `EventSink` given to `start` (`glass:frame` to `dock`); the Tauri app
-//!   serves it to WebGL as `glass://capture?t=<seq>`, the native app uploads it to a wgpu texture.
-//! * Second region, the Settings window ("panel"): captured exactly behind it so its clear glass can blur and
-//!   refract the desktop. Same thread and same duplication (one per output per process); served as
-//!   `glass://capture?panel=1`, announced to the Settings window with `glass:panel`. The window is excluded from
-//!   capture and its glass follows the live desktop; with « Visible dans les captures » (`SNAPSHOT`) it takes one
-//!   still per placement instead, excluded only until that picture is taken (`PANEL_DONE`), then it shows in
-//!   screenshots and streams again; moving it takes a new one. Runs whenever Settings is open, whatever the theme. Half
-//!   resolution RGBA (no per-pixel work in the page), at most ~15 fps, and never refreshed while the
-//!   pointer is over Settings: a software cursor is baked into the desktop image and showed up behind
-//!   the glass (frames that must be taken then, on open / move, get the pointer box painted over).
+//! * The native dock and overlay panels read BGRA frames on `glass:frame`. Panels use their own
+//!   capture slots (`set_overlay_rect`) even when the main dock is parked.
 //! * « Verre liquide sur tous les écrans » (off by default): each extra dock (`dock-1`…, one per other
 //!   monitor) gets its own thread, D3D device and duplication of its own output (`extra_loop`), excluded
-//!   from capture like the main dock, served as `glass://capture?dock=<label>`. Same idle gating, at most 60 fps (15 in eco mode); it polls
+//!   from capture like the main dock. Same idle gating, at most 60 fps (15 in eco mode); it polls
 //!   every 250 ms instead of parking while its dock is hidden. Off: threads end, exclusions are dropped.
 
 use std::collections::HashMap;
@@ -56,8 +47,7 @@ use windows::Win32::Graphics::Dxgi::{
     CreateDXGIFactory1, DXGI_ERROR_WAIT_TIMEOUT, DXGI_OUTDUPL_FRAME_INFO, DXGI_OUTDUPL_MOVE_RECT, DXGI_OUTPUT_DESC,
     IDXGIAdapter1, IDXGIFactory1, IDXGIOutput1, IDXGIOutputDuplication, IDXGIResource,
 };
-use windows::Win32::Foundation::POINT;
-use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowDisplayAffinity, IsWindow, IsWindowVisible, SM_CMONITORS, SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WINDOW_DISPLAY_AFFINITY};
+use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetSystemMetrics, GetWindowDisplayAffinity, IsWindow, IsWindowVisible, SM_CMONITORS, SetWindowDisplayAffinity, WDA_EXCLUDEFROMCAPTURE, WDA_NONE, WINDOW_DISPLAY_AFFINITY};
 use windows::core::Interface;
 
 use super::FrameBuffer;
@@ -100,31 +90,11 @@ static DOCK_HWND: AtomicIsize = AtomicIsize::new(0);
 /// Where frame announcements go (set once by `start`).
 static SINK: once_cell::sync::OnceCell<Sink> = once_cell::sync::OnceCell::new();
 
-/// Announce frame `seq` to `target` (`glass:frame` to a dock, `glass:panel` to Settings).
-fn notify(target: &str, event: &str, seq: u64) {
+fn notify(target: &str, seq: u64) {
     if let Some(sink) = SINK.get() {
-        sink.emit_to(target, event, seq.into());
+        sink.emit_to(target, "glass:frame", seq.into());
     }
 }
-
-/// Settings window ("panel"): its screen rect, its latest frame, and whether it needs a full frame.
-static PANEL_RECT: Lazy<Mutex<Option<RECT>>> = Lazy::new(|| Mutex::new(None));
-static PANEL: Lazy<Mutex<FrameBuffer>> = Lazy::new(|| Mutex::new(FrameBuffer::empty()));
-static PANEL_FORCE: AtomicBool = AtomicBool::new(true);
-/// The region behind Settings changed but was not refreshed yet (pointer over it, or throttled).
-static PANEL_PENDING: AtomicBool = AtomicBool::new(false);
-/// Window the panel belongs to (Settings, or the dock for its Start menu), excluded until its still is taken.
-static PANEL_HWND: AtomicIsize = AtomicIsize::new(0);
-/// Snapshot mode only: the still behind the panel is taken, its window is capturable again and nothing is read for it.
-static PANEL_DONE: AtomicBool = AtomicBool::new(false);
-/// When the panel's exclusion went on (DWM applies it on a later composition).
-static PANEL_EXCLUDED_AT: Lazy<Mutex<Instant>> = Lazy::new(|| Mutex::new(Instant::now()));
-/// Settings frames are downsampled by this factor (seen through blurred, distorted glass).
-const PANEL_SCALE: usize = 2;
-/// Settings refreshes at most this often; the dock keeps MAX_FPS.
-const PANEL_MIN_INTERVAL: Duration = Duration::from_millis(66);
-/// Box painted over a baked-in pointer, physical px from its hotspot (covers large accessibility cursors).
-const POINTER_BOX: (i32, i32, i32, i32) = (-16, -16, 112, 112);
 
 const MAX_FPS: u64 = 60;
 /// « Mode économie » or Windows battery saver: the dock's glass refreshes at most this often.
@@ -154,12 +124,6 @@ pub fn with_latest<T>(f: impl FnOnce(&FrameBuffer) -> T) -> Option<T> {
     (frame.seq != 0).then(|| f(&frame))
 }
 
-/// Run `f` on the latest Settings-window frame, if there is one.
-pub fn with_panel<T>(f: impl FnOnce(&FrameBuffer) -> T) -> Option<T> {
-    let frame = PANEL.lock();
-    (frame.seq != 0).then(|| f(&frame))
-}
-
 pub fn status() -> String {
     STATUS.lock().clone()
 }
@@ -176,53 +140,12 @@ fn wake() {
     WAKE.1.notify_all();
 }
 
-/// What to capture: the dock region (liquid-glass theme, known rect, visible dock) and the
-/// Settings window region (while it is open).
-fn targets() -> (Option<RECT>, Option<RECT>) {
-    if shot_active() {
-        return (None, None);
-    }
+fn dock_target() -> Option<RECT> {
     let frozen = SNAPSHOT.load(Ordering::SeqCst) && SNAP_DONE.load(Ordering::SeqCst);
-    let dock = if !ENABLED.load(Ordering::SeqCst) || PAUSED.load(Ordering::SeqCst) || frozen { None } else { *CAPTURE_RECT.lock() };
-    let panel = if PANEL_DONE.load(Ordering::SeqCst) { None } else { *PANEL_RECT.lock() };
-    (dock, panel)
-}
-
-/// Track the Settings window (`hwnd`, screen-space physical `rect`): exclude it from capture (in snapshot mode until
-/// the still behind it is taken). `None` (window destroyed) stops and frees the frame.
-pub fn set_panel(hwnd: isize, rect: Option<RECT>) {
-    let rect = rect.filter(|_| live_supported());
-    let mut current = PANEL_RECT.lock();
-    if *current == rect && PANEL_HWND.load(Ordering::SeqCst) == hwnd {
-        return;
+    if shot_active() || !ENABLED.load(Ordering::SeqCst) || PAUSED.load(Ordering::SeqCst) || frozen {
+        return None;
     }
-    *current = rect;
-    drop(current);
-    let previous = PANEL_HWND.swap(hwnd, Ordering::SeqCst);
-    if previous != 0 && previous != hwnd {
-        release_panel(previous);
-    }
-    PANEL_DONE.store(false, Ordering::SeqCst);
-    if rect.is_some() && hwnd != 0 {
-        set_affinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
-        *PANEL_EXCLUDED_AT.lock() = Instant::now();
-    }
-    if rect.is_none() {
-        let mut frame = PANEL.lock();
-        frame.seq = 0;
-        frame.bgra = Vec::new();
-    }
-    PANEL_FORCE.store(true, Ordering::SeqCst);
-    wake();
-}
-
-/// The panel's window shows in captures again: Settings plainly, the dock with its own rule (`apply_affinity`).
-fn release_panel(hwnd: isize) {
-    if hwnd == DOCK_HWND.load(Ordering::SeqCst) {
-        apply_affinity();
-    } else {
-        set_affinity(hwnd, WDA_NONE);
-    }
+    *CAPTURE_RECT.lock()
 }
 
 /// Screen-space physical rect behind the dock pill.
@@ -234,7 +157,7 @@ pub fn set_rect(rect: RECT) {
         drop(current);
         if SNAPSHOT.load(Ordering::SeqCst) && SNAP_DONE.load(Ordering::SeqCst) {
             if let Some(seq) = SNAP_READ.lock().and_then(|read| republish(&LATEST, &read, &rect)) {
-                notify("dock", "glass:frame", seq);
+                notify("dock", seq);
                 return;
             }
         }
@@ -276,9 +199,7 @@ fn apply_affinity() {
     }
     let shot = shot_active();
     let frozen = shot || (SNAPSHOT.load(Ordering::SeqCst) && SNAP_DONE.load(Ordering::SeqCst));
-    // The Start menu's still is being taken behind the dock: it stays excluded until then.
-    let menu_still = !shot && raw == PANEL_HWND.load(Ordering::SeqCst) && !PANEL_DONE.load(Ordering::SeqCst) && PANEL_RECT.lock().is_some();
-    let wanted = if menu_still { WDA_EXCLUDEFROMCAPTURE } else { wanted_affinity(ENABLED.load(Ordering::SeqCst), PAUSED.load(Ordering::SeqCst), frozen) };
+    let wanted = wanted_affinity(ENABLED.load(Ordering::SeqCst), PAUSED.load(Ordering::SeqCst), frozen);
     if set_affinity(raw, wanted) && wanted == WDA_EXCLUDEFROMCAPTURE {
         mark_dock_excluded();
     }
@@ -331,10 +252,6 @@ fn hold_shot(time: Duration) {
         return;
     }
     apply_affinity();
-    let panel = PANEL_HWND.load(Ordering::SeqCst);
-    if panel != 0 && panel != DOCK_HWND.load(Ordering::SeqCst) {
-        set_affinity(panel, WDA_NONE);
-    }
     for slot in EXTRAS.lock().values() {
         set_affinity(slot.hwnd, WDA_NONE);
     }
@@ -348,7 +265,6 @@ fn end_shot() {
     }
     FORCE_FULL.store(true, Ordering::SeqCst);
     apply_affinity();
-    rearm_panel();
     wake();
 }
 
@@ -560,7 +476,7 @@ fn extra_loop(label: String, slot: Arc<ExtraSlot>) {
                     match cap.dock_read.and_then(|read| republish(&slot.frame, &read, &pill)) {
                         Some(seq) => {
                             slot.force.store(false, Ordering::SeqCst);
-                            notify(&label, "glass:frame", seq);
+                            notify(&label, seq);
                         }
                         None => capture = None,
                     }
@@ -578,7 +494,7 @@ fn extra_loop(label: String, slot: Arc<ExtraSlot>) {
         if let Some(texture) = resource.as_ref().filter(|_| !shot_active()).and_then(|r| r.cast::<ID3D11Texture2D>().ok()) {
             let watch = cap.dock_read.map_or(local, |read| union(&read, &local));
             if force || cap.dock_changed(&info, &watch) {
-                if let Ok(seq) = cap.read_region(&texture, &local, inner_rect(&local, &pill), 0, &slot.frame) {
+                if let Ok(seq) = cap.read_region(&texture, &local, inner_rect(&local, &pill), &slot.frame) {
                     cap.dock_read = Some(local);
                     cap.read_at = Instant::now();
                     if force {
@@ -587,7 +503,7 @@ fn extra_loop(label: String, slot: Arc<ExtraSlot>) {
                     }
                     if let Some(seq) = seq {
                         published = true;
-                        notify(&label, "glass:frame", seq);
+                        notify(&label, seq);
                     }
                 }
             }
@@ -640,25 +556,7 @@ pub fn set_snapshot(enabled: bool) {
     *SNAP_READ.lock() = None;
     FORCE_FULL.store(true, Ordering::SeqCst);
     apply_affinity();
-    rearm_panel();
     wake();
-}
-
-/// The open panel (Settings, or the dock's Start menu) takes a new picture: excluded again until it is read, then
-/// released in snapshot mode or kept live otherwise.
-fn rearm_panel() {
-    let hwnd = PANEL_HWND.load(Ordering::SeqCst);
-    if hwnd == 0 || PANEL_RECT.lock().is_none() {
-        return;
-    }
-    PANEL_DONE.store(false, Ordering::SeqCst);
-    if hwnd == DOCK_HWND.load(Ordering::SeqCst) {
-        apply_affinity();
-    } else {
-        set_affinity(hwnd, WDA_EXCLUDEFROMCAPTURE);
-    }
-    *PANEL_EXCLUDED_AT.lock() = Instant::now();
-    PANEL_FORCE.store(true, Ordering::SeqCst);
 }
 
 fn inflate(rect: &RECT, by: i32) -> RECT {
@@ -738,11 +636,8 @@ struct Capture {
     context: ID3D11DeviceContext,
     duplication: IDXGIOutputDuplication,
     desktop: RECT,
-    /// One reused staging texture per region (0 = dock, 1 = Settings window).
-    staging: [Option<(ID3D11Texture2D, u32, u32)>; 2],
+    staging: Option<(ID3D11Texture2D, u32, u32)>,
     metadata: Vec<u8>,
-    /// Settings frame being built; swapped with the published buffer (no per-frame allocation).
-    scratch: Vec<u8>,
     /// Output-local region the dock frame was last read from (`None` once it may be stale): see `republish`.
     dock_read: Option<RECT>,
     /// When the dock region was last read: `STALE_READ` later a presented frame re-reads it whatever its dirty rects
@@ -855,7 +750,7 @@ impl Capture {
             let device = device.ok_or("no D3D11 device")?;
             let context = context.ok_or("no D3D11 context")?;
             let duplication = output.DuplicateOutput(&device).map_err(|e| format!("DuplicateOutput: {e}"))?;
-            Ok(Capture { device, context, duplication, desktop: desc.DesktopCoordinates, staging: [None, None], metadata: Vec::new(), scratch: Vec::new(), dock_read: None, read_at: Instant::now(), foreground: HWND::default() })
+            Ok(Capture { device, context, duplication, desktop: desc.DesktopCoordinates, staging: None, metadata: Vec::new(), dock_read: None, read_at: Instant::now(), foreground: HWND::default() })
         }
     }
 
@@ -914,8 +809,8 @@ impl Capture {
         true
     }
 
-    fn staging_for(&mut self, slot: usize, w: u32, h: u32) -> Result<ID3D11Texture2D, String> {
-        if let Some((tex, sw, sh)) = &self.staging[slot] {
+    fn staging_for(&mut self, w: u32, h: u32) -> Result<ID3D11Texture2D, String> {
+        if let Some((tex, sw, sh)) = &self.staging {
             if *sw == w && *sh == h {
                 return Ok(tex.clone());
             }
@@ -935,7 +830,7 @@ impl Capture {
         let mut tex: Option<ID3D11Texture2D> = None;
         unsafe { self.device.CreateTexture2D(&desc, None, Some(&mut tex)) }.map_err(|e| format!("CreateTexture2D: {e}"))?;
         let tex = tex.ok_or("no staging texture")?;
-        self.staging[slot] = Some((tex.clone(), w, h));
+        self.staging = Some((tex.clone(), w, h));
         Ok(tex)
     }
 
@@ -946,10 +841,10 @@ impl Capture {
     /// DWM report the dock rect as dirty even though the dock is excluded from the captured image,
     /// so without it every published frame would trigger a repaint, which triggers a "changed"
     /// frame, and so on at `MAX_FPS` forever.
-    fn read_region(&mut self, frame_tex: &ID3D11Texture2D, local: &RECT, inner: [u32; 4], slot: usize, target: &Mutex<FrameBuffer>) -> Result<Option<u64>, String> {
+    fn read_region(&mut self, frame_tex: &ID3D11Texture2D, local: &RECT, inner: [u32; 4], target: &Mutex<FrameBuffer>) -> Result<Option<u64>, String> {
         let w = (local.right - local.left) as u32;
         let h = (local.bottom - local.top) as u32;
-        let staging = self.staging_for(slot, w, h)?;
+        let staging = self.staging_for(w, h)?;
         let region = D3D11_BOX {
             left: local.left as u32,
             top: local.top as u32,
@@ -986,103 +881,6 @@ impl Capture {
             Ok(Some(frame.seq))
         }
     }
-
-    /// The Settings region, downsampled to RGBA into `PANEL` with its mean luminance. `pointer` (output-
-    /// local px): a baked-in cursor to paint over. `inner` is in full-resolution window px. `None` when
-    /// the pixels match the published frame.
-    fn read_panel(&mut self, frame_tex: &ID3D11Texture2D, local: &RECT, inner: [u32; 4], pointer: Option<(i32, i32)>) -> Result<Option<u64>, String> {
-        let w = (local.right - local.left) as u32;
-        let h = (local.bottom - local.top) as u32;
-        let staging = self.staging_for(1, w, h)?;
-        let region = D3D11_BOX { left: local.left as u32, top: local.top as u32, front: 0, right: local.right as u32, bottom: local.bottom as u32, back: 1 };
-        let (w2, h2) = (w as usize / PANEL_SCALE, h as usize / PANEL_SCALE);
-        if w2 == 0 || h2 == 0 {
-            return Ok(None);
-        }
-        unsafe {
-            self.context.CopySubresourceRegion(&staging, 0, 0, 0, 0, frame_tex, 0, Some(&region));
-            let mut mapped = D3D11_MAPPED_SUBRESOURCE::default();
-            self.context.Map(&staging, 0, D3D11_MAP_READ, 0, Some(&mut mapped)).map_err(|e| format!("Map: {e}"))?;
-            let pitch = mapped.RowPitch as usize;
-            let src = std::slice::from_raw_parts(mapped.pData as *const u8, pitch * (h as usize - 1) + w as usize * 4);
-            downsample_bgra_to_rgba(src, pitch, w2, h2, &mut self.scratch);
-            self.context.Unmap(&staging, 0);
-        }
-        if let Some((px, py)) = pointer {
-            let (x0, y0, x1, y1) = POINTER_BOX;
-            let s = PANEL_SCALE as i32;
-            let (lx, ly) = (px - local.left, py - local.top);
-            fill_from_above(&mut self.scratch, w2, h2, ((lx + x0) / s, (ly + y0) / s, (lx + x1) / s, (ly + y1) / s));
-        }
-        let inner = inner.map(|v| v / PANEL_SCALE as u32);
-        let mut frame = PANEL.lock();
-        if frame.seq != 0 && frame.width as usize == w2 && frame.height as usize == h2 && frame.inner == inner && frame.bgra == self.scratch {
-            return Ok(None);
-        }
-        std::mem::swap(&mut frame.bgra, &mut self.scratch);
-        frame.width = w2 as u32;
-        frame.height = h2 as u32;
-        frame.inner = inner;
-        frame.lum = mean_luminance(&frame.bgra, w2, h2);
-        frame.seq = SEQ.fetch_add(1, Ordering::SeqCst) + 1;
-        Ok(Some(frame.seq))
-    }
-}
-
-/// 2×2 box downsample of BGRA rows (`pitch` bytes apart) into tightly packed opaque RGBA, `w2`×`h2`.
-fn downsample_bgra_to_rgba(src: &[u8], pitch: usize, w2: usize, h2: usize, out: &mut Vec<u8>) {
-    out.resize(w2 * h2 * 4, 0);
-    for y in 0..h2 {
-        let (r0, r1) = (&src[2 * y * pitch..], &src[(2 * y + 1) * pitch..]);
-        let dst = &mut out[y * w2 * 4..(y + 1) * w2 * 4];
-        for x in 0..w2 {
-            let i = 8 * x;
-            let avg = |c: usize| ((r0[i + c] as u16 + r0[i + 4 + c] as u16 + r1[i + c] as u16 + r1[i + 4 + c] as u16 + 2) / 4) as u8;
-            dst[4 * x] = avg(2);
-            dst[4 * x + 1] = avg(1);
-            dst[4 * x + 2] = avg(0);
-            dst[4 * x + 3] = 255;
-        }
-    }
-}
-
-/// Paint the box `(x0, y0, x1, y1)` (exclusive end, clamped) with the row just above it (below it at
-/// the top edge): behind blurred, distorted glass a baked-in pointer simply disappears.
-fn fill_from_above(px: &mut [u8], w: usize, h: usize, (x0, y0, x1, y1): (i32, i32, i32, i32)) {
-    let clamp = |v: i32, max: usize| v.clamp(0, max as i32) as usize;
-    let (x0, x1, y0, y1) = (clamp(x0, w), clamp(x1, w), clamp(y0, h), clamp(y1, h));
-    if x0 >= x1 || y0 >= y1 {
-        return;
-    }
-    let source = if y0 > 0 { y0 - 1 } else if y1 < h { y1 } else { return };
-    let row = px[(source * w + x0) * 4..(source * w + x1) * 4].to_vec();
-    for y in y0..y1 {
-        px[(y * w + x0) * 4..(y * w + x1) * 4].copy_from_slice(&row);
-    }
-}
-
-/// Mean relative luminance (WCAG, linearised sRGB) of an RGBA image, sampled every 4th pixel each way.
-fn mean_luminance(rgba: &[u8], w: usize, h: usize) -> f32 {
-    static LINEAR: Lazy<[f32; 256]> = Lazy::new(|| {
-        std::array::from_fn(|v| {
-            let c = v as f32 / 255.0;
-            if c <= 0.04045 { c / 12.92 } else { ((c + 0.055) / 1.055).powf(2.4) }
-        })
-    });
-    let (mut sum, mut n) = (0.0f32, 0u32);
-    for y in (0..h).step_by(4) {
-        for x in (0..w).step_by(4) {
-            let i = (y * w + x) * 4;
-            sum += 0.2126 * LINEAR[rgba[i] as usize] + 0.7152 * LINEAR[rgba[i + 1] as usize] + 0.0722 * LINEAR[rgba[i + 2] as usize];
-            n += 1;
-        }
-    }
-    if n == 0 { 0.0 } else { sum / n as f32 }
-}
-
-fn cursor_pos() -> Option<(i32, i32)> {
-    let mut p = POINT::default();
-    unsafe { GetCursorPos(&mut p) }.ok().map(|_| (p.x, p.y))
 }
 
 pub fn start(sink: Sink) {
@@ -1091,24 +889,19 @@ pub fn start(sink: Sink) {
         .name("lucent-dxgi".into())
         .spawn(move || {
             let mut capture: Option<Capture> = None;
-            let mut last_panel = Instant::now() - PANEL_MIN_INTERVAL;
             let mut failures = 0u32;
             loop {
-                let (dock, panel) = targets();
-                let Some(anchor) = dock.or(panel) else {
+                let Some(anchor) = dock_target() else {
                     // Fully paused: release the duplication + device and park until woken.
                     capture = None;
                     set_status(&if PAUSED.load(Ordering::SeqCst) && ENABLED.load(Ordering::SeqCst) { "paused (dock hidden)".to_string() } else { format!("idle (glass {}, rect {})", if ENABLED.load(Ordering::SeqCst) { "on" } else { "off" }, if CAPTURE_RECT.lock().is_some() { "set" } else { "none" }) });
                     let mut guard = WAKE.0.lock();
-                    if targets() == (None, None) {
+                    if dock_target().is_none() {
                         WAKE.1.wait_for(&mut guard, PARK_TIMEOUT);
                     }
                     continue;
                 };
 
-                // (Re)create when missing or when the dock (or, without it, Settings) moved to another
-                // output. A Settings window on another output than the dock gets no frames: its page
-                // falls back to frosted glass.
                 let stale = capture.as_ref().is_some_and(|c| {
                     let cx = (anchor.left + anchor.right) / 2;
                     let cy = (anchor.top + anchor.bottom) / 2;
@@ -1119,7 +912,6 @@ pub fn start(sink: Sink) {
                         Ok(c) => {
                             capture = Some(c);
                             FORCE_FULL.store(true, Ordering::SeqCst);
-                            PANEL_FORCE.store(true, Ordering::SeqCst);
                             set_status("running");
                         }
                         Err(err) if err == NO_OUTPUT => {
@@ -1140,23 +932,15 @@ pub fn start(sink: Sink) {
                 // Dock: a margin around the pill; `inner` tells the shader where the pill is.
                 // Snapshot mode reads the whole screen width once: later pill sizes re-point that still (`set_rect`).
                 let snap = SNAPSHOT.load(Ordering::SeqCst);
-                let dock_region = dock.and_then(|rect| {
-                    let mut wide = inflate(&rect, BLUR_MARGIN);
-                    if snap {
-                        (wide.left, wide.right) = (cap.desktop.left, cap.desktop.right);
-                    }
-                    Some((cap.local_rect(&wide)?, cap.local_rect(&rect)?))
-                });
-                // Settings: exactly its own rect (clamped to this output).
-                let panel_region = panel.and_then(|rect| cap.local_rect(&rect).map(|local| (local, rect)));
-                if dock_region.is_none() {
-                    // Not read meanwhile (Settings alone keeps the duplication): the dock frame may go stale.
-                    cap.dock_read = None;
+                let mut wide = inflate(&anchor, BLUR_MARGIN);
+                if snap {
+                    (wide.left, wide.right) = (cap.desktop.left, cap.desktop.right);
                 }
-                if dock_region.is_none() && panel_region.is_none() {
+                let (Some(local), Some(pill)) = (cap.local_rect(&wide), cap.local_rect(&anchor)) else {
+                    cap.dock_read = None;
                     std::thread::sleep(Duration::from_millis(200));
                     continue;
-                }
+                };
 
                 let mut published = false;
                 let started = Instant::now();
@@ -1165,7 +949,7 @@ pub fn start(sink: Sink) {
                 // A forced refresh (new rect, resume) cannot wait for the desktop to change: a static
                 // desktop never presents again, so the duplication is re-created below; its first
                 // AcquireNextFrame always returns the complete current image.
-                let dock_force = dock_region.is_some() && FORCE_FULL.load(Ordering::SeqCst);
+                let dock_force = FORCE_FULL.load(Ordering::SeqCst);
                 // Give DWM time to apply a fresh exclusion (start, resume, snapshot) before taking the picture.
                 // A dock still hidden (it is shown on its first picture) cannot be in that picture: no wait.
                 let dock_shown = || unsafe { IsWindowVisible(HWND(DOCK_HWND.load(Ordering::SeqCst) as *mut core::ffi::c_void)) }.as_bool();
@@ -1173,28 +957,22 @@ pub fn start(sink: Sink) {
                     std::thread::sleep(Duration::from_millis(30));
                     continue;
                 }
-                let panel_force = panel_region.is_some() && PANEL_FORCE.load(Ordering::SeqCst);
-                if panel_force && PANEL_EXCLUDED_AT.lock().elapsed() < EXCLUDE_SETTLE {
-                    std::thread::sleep(Duration::from_millis(30));
-                    continue;
-                }
-                let forced = dock_force || panel_force;
-                let reusable = !snap && !panel_force && cap.dock_read.zip(dock_region).is_some_and(|(read, (_, pill))| contains_rect(&read, &pill));
+                let reusable = !snap && cap.dock_read.is_some_and(|read| contains_rect(&read, &pill));
                 let several = unsafe { GetSystemMetrics(SM_CMONITORS) } > 1;
-                let timeout = if !forced && several { ACQUIRE_TIMEOUT_MOVES_MS } else { acquire_timeout(forced, reusable) };
+                let timeout = if !dock_force && several { ACQUIRE_TIMEOUT_MOVES_MS } else { acquire_timeout(dock_force, reusable) };
                 match unsafe { cap.duplication.AcquireNextFrame(timeout, &mut info, &mut resource) } {
                     Ok(()) => failures = 0,
                     Err(err) if err.code() == DXGI_ERROR_WAIT_TIMEOUT => {
                         // Static desktop: the frame held is still current, republished if the new pill fits in it.
                         // (Snapshot mode needs its real capture: the exclusion flips around it.)
-                        if dock_force && !panel_force && !SNAPSHOT.load(Ordering::SeqCst) {
-                            if let Some(seq) = cap.dock_read.zip(dock_region).and_then(|(read, (_, pill))| republish(&LATEST, &read, &pill)) {
+                        if dock_force && !SNAPSHOT.load(Ordering::SeqCst) {
+                            if let Some(seq) = cap.dock_read.and_then(|read| republish(&LATEST, &read, &pill)) {
                                 FORCE_FULL.store(false, Ordering::SeqCst);
-                                notify("dock", "glass:frame", seq);
+                                notify("dock", seq);
                                 continue;
                             }
                         }
-                        if forced {
+                        if dock_force {
                             capture = None;
                             std::thread::sleep(Duration::from_millis(50));
                         }
@@ -1217,14 +995,13 @@ pub fn start(sink: Sink) {
                     }
                 }
 
-                let presented = info.AccumulatedFrames > 0 && info.LastPresentTime != 0;
                 // A screenshot is being taken: the bar itself may be in this frame (released below all the same).
                 let texture = resource.as_ref().filter(|_| !shot_active()).and_then(|r| r.cast::<ID3D11Texture2D>().ok());
-                if let (Some(texture), Some((local, pill))) = (texture.as_ref(), dock_region) {
+                if let Some(texture) = texture.as_ref() {
                     // After a republish the frame still holds the older region: a change in either refreshes it.
                     let watch = cap.dock_read.map_or(local, |read| union(&read, &local));
                     if dock_force || cap.dock_changed(&info, &watch) {
-                        match cap.read_region(texture, &local, inner_rect(&local, &pill), 0, &LATEST) {
+                        match cap.read_region(texture, &local, inner_rect(&local, &pill), &LATEST) {
                             Ok(seq) => {
                                 cap.dock_read = Some(local);
                                 cap.read_at = Instant::now();
@@ -1233,7 +1010,7 @@ pub fn start(sink: Sink) {
                                 }
                                 if let Some(seq) = seq {
                                     published = true;
-                                    notify("dock", "glass:frame", seq);
+                                    notify("dock", seq);
                                 }
                                 // Snapshot taken: the dock shows in captures again, the duplication parks.
                                 if dock_force && SNAPSHOT.load(Ordering::SeqCst) {
@@ -1241,40 +1018,6 @@ pub fn start(sink: Sink) {
                                     *SNAP_READ.lock() = Some(RECT { left: local.left + d.left, top: local.top + d.top, right: local.right + d.left, bottom: local.bottom + d.top });
                                     SNAP_DONE.store(true, Ordering::SeqCst);
                                     apply_affinity();
-                                }
-                            }
-                            Err(err) => set_status(&format!("error: {err}")),
-                        }
-                    }
-                }
-                if let (Some(texture), Some((local, rect))) = (texture.as_ref(), panel_region) {
-                    if presented && cap.region_changed(&info, &local) {
-                        PANEL_PENDING.store(true, Ordering::SeqCst);
-                    }
-                    // Never refresh while the pointer is over Settings (a software cursor would be in the
-                    // picture, and every pointer move would cost a frame); catch up once it leaves.
-                    let pointer = cursor_pos().filter(|&(x, y)| contains_point(&rect, x, y));
-                    let due = PANEL_PENDING.load(Ordering::SeqCst) && pointer.is_none() && last_panel.elapsed() >= PANEL_MIN_INTERVAL;
-                    if panel_force || due {
-                        // `inner` = where the captured (output-clamped) area sits inside the window.
-                        let screen = RECT { left: local.left + cap.desktop.left, top: local.top + cap.desktop.top, right: local.right + cap.desktop.left, bottom: local.bottom + cap.desktop.top };
-                        let baked = pointer.map(|(x, y)| (x - cap.desktop.left, y - cap.desktop.top));
-                        match cap.read_panel(texture, &local, inner_rect(&rect, &screen), baked) {
-                            Ok(seq) => {
-                                // Only the read that consumed the flag clears it: one set meanwhile (switch, move) still counts.
-                                if panel_force {
-                                    PANEL_FORCE.store(false, Ordering::SeqCst);
-                                }
-                                PANEL_PENDING.store(false, Ordering::SeqCst);
-                                last_panel = Instant::now();
-                                if let Some(seq) = seq {
-                                    notify("settings", "glass:panel", seq);
-                                }
-                                // « Visible dans les captures »: still taken, the panel's window shows in screenshots
-                                // again until it moves. Otherwise it stays excluded and its glass stays live.
-                                if panel_force && SNAPSHOT.load(Ordering::SeqCst) {
-                                    PANEL_DONE.store(true, Ordering::SeqCst);
-                                    release_panel(PANEL_HWND.load(Ordering::SeqCst));
                                 }
                             }
                             Err(err) => set_status(&format!("error: {err}")),
@@ -1328,7 +1071,7 @@ mod tests {
     #[test]
     fn a_screenshot_freezes_the_glass_until_it_ends() {
         hold_shot(Duration::from_secs(60));
-        assert!(shot_active() && targets() == (None, None), "nothing is captured with the bar in the picture");
+        assert!(shot_active() && dock_target().is_none(), "nothing is captured with the bar in the picture");
         // A shorter hold never cuts a longer one.
         hold_shot(Duration::ZERO);
         assert!(SHOT_UNTIL.lock().is_some_and(|until| until > Instant::now() + Duration::from_secs(30)));
@@ -1349,7 +1092,7 @@ mod tests {
     fn a_pill_inside_the_held_region_republishes_that_frame() {
         let read = RECT { left: 100, top: 900, right: 1300, bottom: 1080 };
         let old = SEQ.fetch_add(1, Ordering::SeqCst) + 1;
-        let frame = Mutex::new(FrameBuffer { seq: old, width: 1200, height: 180, inner: [64, 64, 1072, 52], origin: [100, 900], bgra: vec![0; 1200 * 180 * 4], lum: 0.0 });
+        let frame = Mutex::new(FrameBuffer { seq: old, width: 1200, height: 180, inner: [64, 64, 1072, 52], origin: [100, 900], bgra: vec![0; 1200 * 180 * 4] });
         // Three px wider on the right: same pixels, the pill now ends further inside them.
         let pill = RECT { left: 164, top: 964, right: 1239, bottom: 1016 };
         let seq = republish(&frame, &read, &pill).expect("republished");
@@ -1376,48 +1119,6 @@ mod tests {
         // Dock flush with the top-left corner: no margin above or to the left.
         let pill = RECT { left: 0, top: 0, right: 800, bottom: 58 };
         assert_eq!(inner_rect(&RECT { left: 0, top: 0, right: 848, bottom: 106 }, &pill), [0, 0, 800, 58]);
-    }
-
-    #[test]
-    fn panel_frames_are_half_resolution_rgba() {
-        // 4×2 BGRA, pitch 20 (4 bytes of row padding): two 2×2 blocks, solid blue and mid grey.
-        let mut src = vec![0u8; 40];
-        for y in 0..2 {
-            for x in 0..4 {
-                let px = if x < 2 { [255, 0, 0, 255] } else { [100, 100, 100, 255] };
-                src[y * 20 + x * 4..y * 20 + x * 4 + 4].copy_from_slice(&px);
-            }
-        }
-        let mut out = Vec::new();
-        downsample_bgra_to_rgba(&src, 20, 2, 1, &mut out);
-        assert_eq!(out, vec![0, 0, 255, 255, 100, 100, 100, 255]);
-        assert!(mean_luminance(&[255; 16], 2, 2) > 0.999);
-        assert_eq!(mean_luminance(&[0, 0, 0, 255], 1, 1), 0.0);
-    }
-
-    #[test]
-    fn a_baked_pointer_is_painted_over_from_the_row_above() {
-        // 3×3 image, rows 10, 20, 30 (all channels); a pointer box over the centre pixel.
-        let mut px: Vec<u8> = [10u8, 20, 30].iter().flat_map(|&v| [v; 12]).collect();
-        fill_from_above(&mut px, 3, 3, (1, 1, 2, 2));
-        assert_eq!(&px[16..20], &[10, 10, 10, 10]);
-        assert_eq!(&px[12..16], &[20, 20, 20, 20]);
-        // Box at the top edge: filled from the row below; out-of-range boxes are clamped or ignored.
-        fill_from_above(&mut px, 3, 3, (0, -5, 3, 1));
-        assert_eq!(&px[0..12], &px[12..24]);
-        assert_eq!(&px[0..4], &[20, 20, 20, 20]);
-        fill_from_above(&mut px, 3, 3, (5, 5, 9, 9));
-    }
-
-    #[test]
-    fn panel_capture_offset_is_the_captured_area_inside_the_window() {
-        // Settings fully on the output: the capture is the whole window.
-        let window = RECT { left: 780, top: 380, right: 1780, bottom: 1060 };
-        assert_eq!(inner_rect(&window, &window), [0, 0, 1000, 680]);
-        // Hanging 200 px off the left edge of an output starting at x = 0: the capture starts 200 px in.
-        let window = RECT { left: -200, top: 100, right: 800, bottom: 780 };
-        let captured = RECT { left: 0, top: 100, right: 800, bottom: 780 };
-        assert_eq!(inner_rect(&window, &captured), [200, 0, 800, 680]);
     }
 
     /// Live, needs two monitors: how long after the dock moves to the other one its first picture from there comes.

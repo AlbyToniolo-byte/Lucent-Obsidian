@@ -20,7 +20,7 @@ pub type Rgba = [f32; 4];
 
 /// One rounded rectangle, px in the target. Colours are straight (not premultiplied) sRGB values with alpha.
 #[repr(C)]
-#[derive(Clone, Copy, Debug, bytemuck::Pod, bytemuck::Zeroable)]
+#[derive(Clone, Copy, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct Quad {
     pub rect: [f32; 4],
     /// Corner radius, border width, softness (shadow blur; 0 = crisp), opacity.
@@ -144,9 +144,17 @@ struct Globals {
     frost: [f32; 4],
 }
 
-pub(crate) struct UiPipeline {
+/// Only immutable pipeline resources are shared. Each window keeps its own textures and buffers.
+#[derive(Clone)]
+pub(crate) struct Shared {
     pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
+    sampler: wgpu::Sampler,
+    pub glyphs: glyphon::Cache,
+}
+
+pub(crate) struct UiPipeline {
+    pub shared: Shared,
     globals: wgpu::Buffer,
     instances: wgpu::Buffer,
     capacity: usize,
@@ -158,7 +166,6 @@ pub(crate) struct UiPipeline {
     pictures_view: wgpu::TextureView,
     /// The deep blur behind frosted quads (None: the media texture stands in, unread).
     frost_view: Option<wgpu::TextureView>,
-    sampler: wgpu::Sampler,
     group: wgpu::BindGroup,
     count: u32,
 }
@@ -193,8 +200,8 @@ fn half(w: u32, h: u32, px: &[u8]) -> (u32, u32, Vec<u8>) {
     (nw, nh, out)
 }
 
-impl UiPipeline {
-    pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat) -> UiPipeline {
+impl Shared {
+    pub(crate) fn new(device: &wgpu::Device, format: wgpu::TextureFormat) -> Self {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor { label: Some("ui.wgsl"), source: wgpu::ShaderSource::Wgsl(include_str!("ui.wgsl").into()) });
         let tex_entry = |binding, view_dimension| wgpu::BindGroupLayoutEntry {
             binding,
@@ -241,6 +248,19 @@ impl UiPipeline {
             multiview_mask: None,
             cache: None,
         });
+        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
+            label: Some("ui trilinear"),
+            mag_filter: wgpu::FilterMode::Linear,
+            min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
+            ..Default::default()
+        });
+        Self { pipeline, layout, sampler, glyphs: glyphon::Cache::new(device) }
+    }
+}
+
+impl UiPipeline {
+    pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue, shared: Shared) -> UiPipeline {
         let globals = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("ui globals"),
             size: std::mem::size_of::<Globals>() as u64,
@@ -256,15 +276,8 @@ impl UiPipeline {
         let media_view = media.create_view(&wgpu::TextureViewDescriptor::default());
         let pictures = tex2d(device, PICTURE_SIZE, PICTURE_SIZE, PICTURE_LAYERS, PICTURE_MIPS, "widget pictures");
         let pictures_view = pictures.create_view(&wgpu::TextureViewDescriptor { dimension: Some(wgpu::TextureViewDimension::D2Array), ..Default::default() });
-        let sampler = device.create_sampler(&wgpu::SamplerDescriptor {
-            label: Some("ui trilinear"),
-            mag_filter: wgpu::FilterMode::Linear,
-            min_filter: wgpu::FilterMode::Linear,
-            mipmap_filter: wgpu::MipmapFilterMode::Linear,
-            ..Default::default()
-        });
-        let group = Self::bind_group(device, &layout, &globals, [&icons_view, &media_view, &pictures_view, &media_view], &sampler);
-        UiPipeline { pipeline, layout, globals, instances, capacity, icons, icons_view, media, media_view, pictures, pictures_view, frost_view: None, sampler, group, count: 0 }
+        let group = Self::bind_group(device, &shared.layout, &globals, [&icons_view, &media_view, &pictures_view, &media_view], &shared.sampler);
+        UiPipeline { shared, globals, instances, capacity, icons, icons_view, media, media_view, pictures, pictures_view, frost_view: None, group, count: 0 }
     }
 
     fn instance_buffer(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
@@ -352,7 +365,7 @@ impl UiPipeline {
 
     fn regroup(&mut self, device: &wgpu::Device) {
         let frost = self.frost_view.as_ref().unwrap_or(&self.media_view);
-        self.group = Self::bind_group(device, &self.layout, &self.globals, [&self.icons_view, &self.media_view, &self.pictures_view, frost], &self.sampler);
+        self.group = Self::bind_group(device, &self.shared.layout, &self.globals, [&self.icons_view, &self.media_view, &self.pictures_view, frost], &self.shared.sampler);
     }
 
     /// The deep blur frosted quads read (a new texture whenever the blur chain was rebuilt).
@@ -362,9 +375,10 @@ impl UiPipeline {
     }
 
     /// `frost`: target px -> source px offset and source size, when frosted quads see the desktop.
-    pub(crate) fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, size: [f32; 2], frost: Option<[f32; 4]>, quads: &[Quad]) {
+    pub(crate) fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, size: [f32; 2], frost: Option<[f32; 4]>, quads: Option<&[Quad]>) {
         let g = Globals { size, frost_on: if frost.is_some() { 1.0 } else { 0.0 }, _pad: 0.0, frost: frost.unwrap_or([0.0, 0.0, 1.0, 1.0]) };
         queue.write_buffer(&self.globals, 0, bytemuck::bytes_of(&g));
+        let Some(quads) = quads else { return };
         if quads.len() > self.capacity {
             self.capacity = quads.len().next_power_of_two();
             self.instances = Self::instance_buffer(device, self.capacity);
@@ -380,7 +394,7 @@ impl UiPipeline {
         if range.is_empty() {
             return;
         }
-        pass.set_pipeline(&self.pipeline);
+        pass.set_pipeline(&self.shared.pipeline);
         pass.set_bind_group(0, &self.group, &[]);
         pass.set_vertex_buffer(0, self.instances.slice(..(self.count as u64 * std::mem::size_of::<Quad>() as u64)));
         pass.draw(0..4, range);

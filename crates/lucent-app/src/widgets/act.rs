@@ -313,10 +313,12 @@ fn fetch(need: Need, host: &HostRef) -> Value {
         Need::Bluetooth => bluetooth::devices().map(|l| value(&l)).unwrap_or_else(|e| serde_json::json!({ "error": e })),
         Need::Batteries => {
             // A device that tells no charge is listed too (`battery` null): the flyout says so.
-            let mut l: Vec<Value> = bluetooth::connected_with_battery().into_iter().map(|d| serde_json::json!({ "name": d.name, "kind": d.kind, "battery": d.battery, "charging": false })).collect();
+            let mut bt = bluetooth::connected_with_battery();
+            // Razer / standard-HID mice: a Bluetooth one is already listed, with the charge Windows shows.
+            let mice = bluetooth::merge_hid(&mut bt, lucent_core::win32::mouse_battery::batteries());
+            let mut l: Vec<Value> = bt.into_iter().map(|d| serde_json::json!({ "name": d.name, "kind": d.kind, "battery": d.battery, "charging": false })).collect();
             l.extend(lucent_core::win32::hidpp::batteries().iter().map(value));
-            // Razer / standard-HID mice, unless Bluetooth already lists the same device.
-            for m in lucent_core::win32::mouse_battery::batteries() {
+            for m in mice {
                 if !l.iter().any(|v| v["name"].as_str().is_some_and(|n| n.eq_ignore_ascii_case(&m.name))) {
                     l.push(value(&m));
                 }

@@ -2,6 +2,11 @@
 
 Ogni sezione `## <versione>` è mostrata nell'app (Impostazioni › Info) al primo avvio dopo l'aggiornamento a quella versione. Una voce per riga, con il trattino.
 
+## 3.0.44
+- Widget Wi-Fi: se la rete a cui sei collegato non ha accesso a Internet compaiono un «!» e le tacche ambra, con la scritta «Nessuna connessione a Internet» sul widget, al passaggio del mouse e nell’elenco delle reti.
+- Batterie dei dispositivi: un mouse Bluetooth mostra la carica indicata da Windows. Prima i modelli generici potevano comparire due volte, con un secondo valore letto direttamente dal mouse e diverso da quello di Windows.
+- Con una macchina virtuale in primo piano (VMware, VirtualBox, Hyper-V) il tasto Windows apre di nuovo il menu Lucent con la barra, non il menu Start di Windows. Anche Win+numero e Alt+Tab tornano a Lucent.
+
 ## 3.0.43
 - Il meteo viene chiesto a Open-Meteo solo quando un widget Meteo è sullo schermo; prima partiva anche senza, bastava un altro widget online. Quando il widget compare mostra subito l’ultimo meteo noto, poi lo aggiorna al massimo ogni 30 minuti.
 

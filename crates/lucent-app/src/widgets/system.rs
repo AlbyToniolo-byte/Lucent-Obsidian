@@ -899,6 +899,18 @@ impl Wifi {
     }
 }
 
+/// The Wi-Fi network in use does not reach the internet (nothing is said while the PC goes through a cable).
+fn wifi_offline(cx: &Cx) -> bool {
+    cx.data.sample().is_some_and(|s| text(s, "networkType") != "ethernet" && s.get("internet").and_then(Value::as_bool) == Some(false))
+}
+
+/// « ! » at the top right of the Wi-Fi glyph of size `g` centred on (`x`, `cy`): no internet.
+fn offline_mark(ui: &mut Ui, x: f32, cy: f32, g: f32) {
+    let (x, w, h) = (x + g * 0.55, 2.0, g * 0.4);
+    ui.quad(lucent_render::Quad::new(x, cy - g * 0.5, w, h, AMBER).radius(1.0));
+    ui.quad(lucent_render::Quad::new(x, cy - g * 0.5 + h + 1.5, w, 2.0, AMBER).radius(1.0));
+}
+
 /// Bars lit for a 0..=100 link quality (0..=4).
 fn wifi_bars(signal: f64) -> usize {
     match signal {
@@ -922,6 +934,8 @@ impl DockWidget for Wifi {
         let current = net.as_array().and_then(|l| l.iter().find(|n| flag(n, "connected")));
         let signal = current.and_then(|n| num(n, "signal")).unwrap_or(0.0);
         let lit = if on == Some(true) && current.is_some() { wifi_bars(signal) } else { 0 };
+        let offline = on != Some(false) && current.is_some() && wifi_offline(cx);
+        let bar_c = if offline { AMBER } else { cx.theme.accent };
         let color = if on == Some(false) && !ethernet { cx.theme.faint } else { cx.theme.text };
         let cy = r[1] + r[3] / 2.0;
         let one = span == Span::One;
@@ -930,11 +944,17 @@ impl DockWidget for Wifi {
             cx.t("net.connectedShort").to_string()
         } else if on == Some(false) {
             cx.t("net.wifiOff").to_string()
+        } else if offline {
+            cx.t("net.noInternet").to_string()
         } else if current.is_some() {
             format!("{} %", signal.round())
         } else {
             cx.t("net.notConnected").to_string()
         };
+        // The 1x1 tile has no room for the words.
+        if offline && ui.hovered(r) {
+            ui.hint = Some(format!("{title}  ·  {sub}"));
+        }
         // A tall side tile: a larger glyph over its bars, then the network's name and the signal.
         if ui.tall(r) {
             let (size, line) = (cx.size, super::column::line(cx.size));
@@ -944,9 +964,12 @@ impl DockWidget for Wifi {
             let top = r[1] + (r[3] - g - bars - 6.0 - 2.0 * line) / 2.0;
             let x = r[0] + r[2] / 2.0;
             ui.glyph(if ethernet { glyph::ETHERNET } else { glyph::WIFI }, g, x, top + g / 2.0, color);
+            if offline {
+                offline_mark(ui, x, top + g / 2.0, g);
+            }
             for k in 0..(if ethernet { 0 } else { 4 }) {
                 let h = 3.0 + k as f32 * 2.0;
-                let c = if k < lit { cx.theme.accent } else { cx.theme.track };
+                let c = if k < lit { bar_c } else { cx.theme.track };
                 ui.quad(lucent_render::Quad::new(x - 7.5 + k as f32 * 4.5, top + g + bars - h, 3.0, h, c).radius(1.0));
             }
             let y = top + g + bars + 6.0;
@@ -956,13 +979,16 @@ impl DockWidget for Wifi {
         }
         let gx = if one { r[0] + r[2] / 2.0 } else { ui.at(r, 10.0, 18.0) + 9.0 };
         ui.glyph(if ethernet { glyph::ETHERNET } else { glyph::WIFI }, 17.0, gx, if one { cy - crate::widgets::ls(4.0) } else { cy }, color);
+        if offline {
+            offline_mark(ui, gx, if one { cy - crate::widgets::ls(4.0) } else { cy }, 17.0);
+        }
         // Four signal bars under the glyph (1x1) or after the text (wider).
         if !ethernet {
             let bx = if one { gx - 9.0 } else { ui.at(r, r[2] - 26.0, 18.0) };
             let by = if one { cy + crate::widgets::ls(12.0) } else { cy + crate::widgets::ls(6.0) };
             for k in 0..4 {
                 let h = 3.0 + k as f32 * 2.0;
-                let c = if k < lit { cx.theme.accent } else { cx.theme.track };
+                let c = if k < lit { bar_c } else { cx.theme.track };
                 ui.quad(lucent_render::Quad::new(bx + k as f32 * 4.5, by - h, 3.0, h, c).radius(1.0));
             }
         }
@@ -1033,14 +1059,15 @@ pub(super) fn radio_list(ui: &mut Ui, r: [f32; 4], start: f32, i: usize, on: Opt
                     let inner = [r[0] + 8.0, ry, r[2] - 16.0, 34.0];
                     let g = if i == 0 { glyph::WIFI } else { glyph::BLUETOOTH };
                     ui.glyph(g, 14.0, ui.at(inner, 0.0, 14.0) + 7.0, ry + 17.0, if connected { cx.theme.accent } else { muted });
-                    let sub = if connected { cx.t("sysmenu.connected") } else if i == 0 && flag(it, "secured") { cx.t("net.secured") } else { "" };
+                    let offline = i == 0 && connected && wifi_offline(cx);
+                    let sub = if offline { cx.t("net.noInternet") } else if connected { cx.t("sysmenu.connected") } else if i == 0 && flag(it, "secured") { cx.t("net.secured") } else { "" };
                     let tw = inner[2] - 24.0;
                     let tx = ui.at(inner, 24.0, tw);
                     if sub.is_empty() {
                         ui.label(name, T, 600, tx, tw, ry + 17.0, Align::Start, text_c);
                     } else {
                         ui.label(name, T, 600, tx, tw, ry + 11.0, Align::Start, text_c);
-                        ui.label(sub, TX, 400, tx, tw, ry + 25.0, Align::Start, faint);
+                        ui.label(sub, TX, 400, tx, tw, ry + 25.0, Align::Start, if offline { AMBER } else { faint });
                     }
                 }
             });
@@ -1058,4 +1085,41 @@ pub(super) fn radio_list(ui: &mut Ui, r: [f32; 4], start: f32, i: usize, on: Opt
         let label = if i == 0 { cx.tf("sysmenu.openSettings", &[("label", "Wi-Fi")]) } else { cx.t("bt.manage").to_string() };
         ui.label(&label, 12.0, 600, more[0] + 8.0, more[2] - 16.0, more[1] + 14.0, Align::Start, cx.theme.accent);
         y + 36.0
+}
+
+#[cfg(test)]
+mod wifi_tests {
+    use super::*;
+    use crate::widgets::column;
+    use serde_json::json;
+
+    /// No internet: the words on a wide tile, the amber mark on every tile, inside it; none with internet or on a cable.
+    #[test]
+    fn a_network_without_internet_is_marked() {
+        let (settings, theme) = (Default::default(), crate::ui::theme::theme("obsidian", ""));
+        for id in ["xs", "compact", "medium", "large"] {
+            let size = crate::ui::theme::size(id);
+            let parts = crate::widgets::CxParts { settings: &settings, theme: &theme, size: &size, lang: lucent_core::i18n::Lang::En, now: chrono::Local::now(), card_radius: 14.0, icons: &Default::default(), pictures: &Default::default() };
+            for (kind, internet, marked) in [("wifi", json!(false), true), ("disconnected", json!(false), true), ("wifi", json!(true), false), ("wifi", json!(null), false), ("ethernet", json!(false), false)] {
+                let mut data = crate::widgets::Data::default();
+                data.apply("telemetry:sample", json!({ "networkType": kind, "internet": internet, "radios": { "wifi": true } }));
+                data.apply("wifi", json!([{ "ssid": "Home", "signal": 80, "connected": true }]));
+                let cx = parts.cx(&data, "i");
+                let amber = lucent_render::Quad::new(0.0, 0.0, 1.0, 1.0, AMBER).fill;
+                for span in [Span::One, Span::Two] {
+                    let r = [50.0, 50.0, if span == Span::One { 46.0 } else { 150.0 }, crate::widgets::tile_height(&size)];
+                    let mut p = crate::ui::paint::Painter::new(1.0, (400.0, 300.0));
+                    let mut m = column::tests::Segoe;
+                    let (mut input, mut acts) = (Default::default(), Vec::new());
+                    let mut ui = Ui::new(&mut p, &mut m, &mut input, &mut acts, &cx, 1.0);
+                    Wifi::default().tile(&mut ui, r, span);
+                    let marks: Vec<_> = p.quads.iter().filter(|q| q.fill == amber).map(|q| q.rect).collect();
+                    assert_eq!(!marks.is_empty(), marked, "{id} {kind} {internet} {span:?}");
+                    assert!(marks.iter().all(|q| q[0] >= r[0] && q[1] >= r[1] && q[0] + q[2] <= r[0] + r[2] && q[1] + q[3] <= r[1] + r[3]), "{id} {span:?}: {marks:?} in {r:?}");
+                    let words = p.texts.iter().any(|t| t.text.contains("No internet"));
+                    assert_eq!(words, marked && span == Span::Two, "{id} {kind} {span:?}");
+                }
+            }
+        }
+    }
 }

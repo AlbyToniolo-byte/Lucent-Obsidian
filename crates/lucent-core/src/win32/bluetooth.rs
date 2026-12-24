@@ -6,6 +6,8 @@
 //! (`DEVPKEY_Bluetooth_Battery`, undocumented), read off any Bluetooth device node of the same address.
 
 use serde::Serialize;
+
+use super::hidpp::HidBattery;
 use windows::Devices::Enumeration::{DeviceInformation, DeviceInformationKind};
 use windows_collections::{IIterable, IMapView};
 use windows::Foundation::IReference;
@@ -25,6 +27,7 @@ const COD_MAJOR: &str = "System.Devices.Aep.Bluetooth.Cod.Major";
 const NODE_BATTERY: &str = "{104EA319-6EE2-4701-BD47-8DDBF425BBE5} 2";
 /// Every Bluetooth node, service children included (Classic hands-free, LE GATT): where the battery lives.
 const ALL_BT_AQS: &str = r#"System.Devices.DeviceInstanceId:~<"BTH""#;
+const CONTAINER: &str = "System.Devices.ContainerId";
 const LE_CATEGORY: &str = "System.Devices.Aep.Bluetooth.Le.Appearance.Category";
 
 #[derive(Debug, Clone, Serialize, PartialEq)]
@@ -40,6 +43,9 @@ pub struct BtDevice {
     /// Charge 0..100 when Windows knows it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub battery: Option<u8>,
+    /// The physical device its nodes belong to, as `hidpp::container_id` writes it.
+    #[serde(skip)]
+    pub container: Option<String>,
 }
 
 /// The Bluetooth address in a device instance id (`BTHLE\DEV_A0B1C2D3E4F5`, `…&0&A0B1C2D3E4F5_C00000000`): the last
@@ -52,6 +58,23 @@ pub fn address(id: &str) -> Option<String> {
         }
     }
     found
+}
+
+/// The device's own node (`BTHENUM\\DEV_…`, `BTHLE\\DEV_…`), not one of its services.
+fn is_device_node(id: &str) -> bool {
+    id.split('\\').nth(1).is_some_and(|s| s.get(..4).is_some_and(|p| p.eq_ignore_ascii_case("dev_")))
+}
+
+/// The charges read off HID reports (`(container, reading)`) next to the Bluetooth list. A Bluetooth mouse is in both, under
+/// names that may differ: Windows' charge stays, the raw report only fills a missing one. Returns the other devices.
+pub fn merge_hid(bt: &mut [BtDevice], hid: Vec<(String, HidBattery)>) -> Vec<HidBattery> {
+    hid.into_iter()
+        .filter_map(|(container, h)| {
+            let Some(d) = bt.iter_mut().find(|d| d.container.as_deref() == Some(container.as_str()) || d.name.eq_ignore_ascii_case(&h.name)) else { return Some(h) };
+            d.battery = d.battery.or(Some(h.battery));
+            None
+        })
+        .collect()
 }
 
 /// Bluetooth Classic major device class (Cod bits 8..12) + LE appearance category -> icon kind; the
@@ -110,7 +133,7 @@ pub(crate) fn with_com<T>(f: impl FnOnce() -> windows::core::Result<T>) -> Resul
 /// Paired devices, from their device nodes (milliseconds, radio on or off).
 pub fn devices() -> Result<Vec<BtDevice>, String> {
     with_com(|| {
-        let found = DeviceInformation::FindAllAsyncWithKindAqsFilterAndAdditionalProperties(&HSTRING::from(PAIRED_AQS), &keys(&[NODE_CONNECTED, NODE_COD]), DeviceInformationKind::Device)?.join()?;
+        let found = DeviceInformation::FindAllAsyncWithKindAqsFilterAndAdditionalProperties(&HSTRING::from(PAIRED_AQS), &keys(&[NODE_CONNECTED, NODE_COD, CONTAINER]), DeviceInformationKind::Device)?.join()?;
         let mut out = Vec::new();
         for info in found {
             let name = info.Name()?.to_string();
@@ -121,15 +144,21 @@ pub fn devices() -> Result<Vec<BtDevice>, String> {
             let connected = prop::<bool>(&map, NODE_CONNECTED).unwrap_or(false);
             // Class of device: major class in bits 8..12 (LE nodes carry none: the name decides).
             let major = prop::<u32>(&map, NODE_COD).map(|cod| ((cod >> 8) & 0x1f) as u16);
-            out.push(BtDevice { id: info.Id()?.to_string(), kind: kind_of(major, None, &name), name, connected, paired: true, battery: None });
+            let container = prop::<windows::core::GUID>(&map, CONTAINER).map(|g| format!("{{{g:?}}}").to_ascii_uppercase());
+            out.push(BtDevice { id: info.Id()?.to_string(), kind: kind_of(major, None, &name), name, connected, paired: true, battery: None, container });
         }
-        // Battery levels by address, from whichever node of the device carries one.
+        // Battery levels by address: the device's own node (what Windows' Bluetooth page shows), else a service's.
         if out.iter().any(|d| d.connected) {
             let nodes = DeviceInformation::FindAllAsyncWithKindAqsFilterAndAdditionalProperties(&HSTRING::from(ALL_BT_AQS), &keys(&[NODE_BATTERY]), DeviceInformationKind::Device)?.join()?;
             let mut levels = std::collections::HashMap::new();
             for info in nodes {
-                if let (Some(a), Some(b)) = (address(&info.Id()?.to_string()), prop::<u8>(&info.Properties()?, NODE_BATTERY)) {
-                    levels.insert(a, b.min(100));
+                let id = info.Id()?.to_string();
+                if let (Some(a), Some(b)) = (address(&id), prop::<u8>(&info.Properties()?, NODE_BATTERY)) {
+                    if is_device_node(&id) {
+                        levels.insert(a, b.min(100));
+                    } else {
+                        levels.entry(a).or_insert(b.min(100));
+                    }
                 }
             }
             for d in &mut out {
@@ -225,7 +254,7 @@ pub fn nearby() -> Result<Vec<BtDevice>, String> {
             if !name.is_empty() {
                 let map = info.Properties()?;
                 let kind = kind_of(prop::<u16>(&map, COD_MAJOR), prop::<u16>(&map, LE_CATEGORY), &name);
-                sink.lock().unwrap().push(BtDevice { id: info.Id()?.to_string(), name, kind, connected: false, paired: false, battery: None });
+                sink.lock().unwrap().push(BtDevice { id: info.Id()?.to_string(), name, kind, connected: false, paired: false, battery: None, container: None });
             }
             Ok(())
         }))?;
@@ -256,7 +285,24 @@ pub fn pair(id: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{address, kind_of};
+    use super::{BtDevice, HidBattery, address, is_device_node, kind_of, merge_hid};
+
+    #[test]
+    fn a_bluetooth_mouse_keeps_the_charge_windows_shows() {
+        let dev = |name: &str, battery, c: &str| BtDevice { id: String::new(), name: name.into(), kind: "mouse", connected: true, paired: true, battery, container: Some(c.into()) };
+        let hid = |name: &str, battery| HidBattery { name: name.into(), kind: "mouse", battery, charging: false };
+        let mut bt = [dev("BT5.0 Mouse", Some(80), "{A}"), dev("Old Mouse", None, "{B}")];
+        // The raw reports: the first mouse under another name, one Windows has no charge for, one on its own dongle.
+        let rest = merge_hid(&mut bt, vec![("{A}".into(), hid("Mouse", 100)), ("{B}".into(), hid("Mouse", 40)), ("{C}".into(), hid("Dongle", 60))]);
+        assert_eq!((bt[0].battery, bt[1].battery), (Some(80), Some(40)));
+        assert_eq!(rest, [hid("Dongle", 60)]);
+    }
+
+    #[test]
+    fn only_the_device_itself_is_a_device_node() {
+        assert!(is_device_node(r"BTHLE\Dev_c839a900c3f8\b&1ebf6de0&0&c839a900c3f8") && is_device_node(r"BTHENUM\DEV_501FC68D5306\x"));
+        assert!(!is_device_node(r"BTHLEDevice\{0000180f-0000-1000-8000-00805f9b34fb}_Dev_VID&02046d_c839a900c3f8\c&25&0&001b") && !is_device_node("BTH"));
+    }
 
     #[test]
     fn the_address_is_read_from_any_node_id() {
@@ -276,6 +322,27 @@ mod tests {
         for d in all {
             println!("{:<32} {:<10} connected={} battery={:?}  {}", d.name, d.kind, d.connected, d.battery, d.id);
         }
+    }
+
+    /// Live: every charge Windows itself holds, per physical device and per Bluetooth node.
+    #[test]
+    #[ignore]
+    fn live_windows_levels() {
+        use super::*;
+        with_com(|| {
+            let k = ["System.Devices.BatteryLife", "System.Devices.Connected"];
+            for i in DeviceInformation::FindAllAsyncWithKindAqsFilterAndAdditionalProperties(&HSTRING::new(), &keys(&k), DeviceInformationKind::DeviceContainer)?.join()? {
+                let m = i.Properties()?;
+                println!("container {} {} life={:?} connected={:?}", i.Id()?, i.Name()?, prop::<u8>(&m, k[0]), prop::<bool>(&m, k[1]));
+            }
+            let k = [NODE_BATTERY, NODE_CONNECTED, "System.Devices.ContainerId"];
+            for i in DeviceInformation::FindAllAsyncWithKindAqsFilterAndAdditionalProperties(&HSTRING::from(ALL_BT_AQS), &keys(&k), DeviceInformationKind::Device)?.join()? {
+                let m = i.Properties()?;
+                println!("node {} battery={:?} connected={:?} container={:?}", i.Id()?, prop::<u8>(&m, k[0]), prop::<bool>(&m, k[1]), prop::<windows::core::GUID>(&m, k[2]));
+            }
+            Ok(())
+        })
+        .unwrap();
     }
 
     #[test]

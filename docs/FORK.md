@@ -110,6 +110,8 @@ The UI follows the **WinGlass** fork's look. Upstream restyles of these areas ar
   only, right-click « Run as administrator » / « Open file location », localized Windows Settings pages.
 - The `/` file index holds the profile folders themselves too (Desktop, Documents…), not only their contents.
 - Alt+Space toggles Lucent search.
+- The keyboard helper forgets a held Windows key when the session is unlocked (`session_window`, win_key.rs): after Win+L
+  its release is never seen, and the next tap opened Windows' Start.
 
 ## Settings
 - The sidebar scrolls when the window is short; the hidden screen picker leaves no blank row; « Remove feeds »

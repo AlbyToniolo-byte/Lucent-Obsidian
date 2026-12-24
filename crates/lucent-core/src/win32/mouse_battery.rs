@@ -237,8 +237,8 @@ fn mouse_containers() -> HashSet<String> {
     out
 }
 
-/// One entry per mouse (container) that a Razer or standard-HID collection reports a charge for.
-pub fn batteries() -> Vec<HidBattery> {
+/// One entry per mouse, with its container, that a Razer or standard-HID collection reports a charge for.
+pub fn batteries() -> Vec<(String, HidBattery)> {
     let mice = mouse_containers();
     if mice.is_empty() {
         return Vec::new();
@@ -270,8 +270,8 @@ pub fn batteries() -> Vec<HidBattery> {
                 None => continue,
             },
         };
-        done.insert(c);
-        out.push(b);
+        done.insert(c.clone());
+        out.push((c, b));
     }
     // Receiver unplugged: forget its mouse.
     last.retain(|(p, _)| present.contains(p));

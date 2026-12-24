@@ -115,6 +115,7 @@ pub const NATIVE: &[(&str, &str, &str)] = &[
     ("widget.antigravity.desc", "Gemini and Claude/GPT 5-hour and weekly quota from the agy CLI", "Quotas 5 heures et hebdomadaires Gemini et Claude/GPT, lus par la CLI agy"),
     ("widget.wifi.desc", "The network in use, its signal, and the network list", "Le réseau utilisé, son signal et la liste des réseaux"),
     ("net.notConnected", "Not connected", "Non connecté"),
+    ("net.noInternet", "No internet", "Pas d'Internet"),
     ("net.connectedShort", "Connected", "Connecté"),
     ("menu.unpinStart", "Unpin from Start menu", "Détacher du menu Démarrer"),
     ("menu.pinBoth", "Pin to dock and Start menu", "Épingler au dock et au menu Démarrer"),

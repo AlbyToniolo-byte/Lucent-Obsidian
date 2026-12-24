@@ -2,6 +2,11 @@
 
 Ogni sezione `## <versione>` è mostrata nell'app (Impostazioni › Info) al primo avvio dopo l'aggiornamento a quella versione. Una voce per riga, con il trattino.
 
+## 3.0.44
+- Widget Wi-Fi: se la rete a cui sei collegato non ha accesso a Internet compaiono un «!» e le tacche ambra, con la scritta «Nessuna connessione a Internet» sul widget, al passaggio del mouse e nell’elenco delle reti.
+- Batterie dei dispositivi: un mouse Bluetooth mostra la carica indicata da Windows. Prima i modelli generici potevano comparire due volte, con un secondo valore letto direttamente dal mouse e diverso da quello di Windows.
+- Con una macchina virtuale in primo piano (VMware, VirtualBox, Hyper-V) il tasto Windows apre di nuovo il menu Lucent con la barra, non il menu Start di Windows. Anche Win+numero e Alt+Tab tornano a Lucent.
+
 ## 3.0.42
 - Passando a un altro monitor, la barra scivola via dal primo schermo e poi entra nel secondo, con l’animazione scelta per «Nascondi automaticamente». Prima compariva di colpo.
 - Quando la barra nascosta ricompare, l’animazione parte dall’inizio e il primo passo non è più uno scatto sugli schermi veloci.

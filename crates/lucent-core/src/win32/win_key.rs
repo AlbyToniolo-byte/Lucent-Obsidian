@@ -560,7 +560,7 @@ fn can_take_alt_tab() -> bool {
     let _ = unsafe { SystemParametersInfoW(SPI_GETSCREENREADER, 0, Some(&mut reader as *mut _ as *mut _), Default::default()) };
     let covers = |i: &ForegroundInfo| i.rect.left <= i.monitor.left && i.rect.top <= i.monitor.top && i.rect.right >= i.monitor.right && i.rect.bottom >= i.monitor.bottom;
     let game = foreground_info(fg).is_some_and(|i| i.game && covers(&i)) || unsafe { SHQueryUserNotificationState() }.is_ok_and(|s| s == QUNS_RUNNING_D3D_FULL_SCREEN);
-    !reader.as_bool() && !game && !vm_foreground()
+    !reader.as_bool() && !game
 }
 
 /// One key for the Alt+Tab machine. True: Windows must not see it.
@@ -696,11 +696,11 @@ fn let_dock_forward(front: bool) {
     }
 }
 
-/// Not while Windows' own Start is open (the press closes it) nor over a virtual machine (`is_vm_host`), and only when our replayed Win press can reach the
+/// Not while Windows' own Start is open (the press closes it), and only when our replayed Win press can reach the
 /// foreground window (UIPI drops input into an elevated one). Over a fullscreen app too: the dock comes forward
 /// over it (lucent-obsidian shows its hidden bar for the menu).
 fn can_take_over() -> bool {
-    !native_start_open() && !vm_foreground() && foreground_accepts_input()
+    !native_start_open() && foreground_accepts_input()
 }
 
 /// The processes that draw Windows' Start menu and its search box (Windows 11 shows an open Start as foreground
@@ -710,35 +710,16 @@ pub fn is_start_host(exe: &str) -> bool {
     matches!(name.as_str(), "startmenuexperiencehost.exe" | "searchhost.exe" | "searchapp.exe")
 }
 
-/// Virtual machine windows (VMware Workstation / Player, VirtualBox, Hyper-V): they capture the keyboard and send
-/// the Windows key, Win+digit and Alt+Tab to the guest. Their own low-level hook can sit before ours (VMware
-/// installs it again each time it grabs input) and still passes the key on, so ours must step aside, or the host's
-/// Lucent menu opened over the VM as well as the guest's Start (2026-12-21). `exe`: a path or a file name.
-pub fn is_vm_host(exe: &str) -> bool {
-    let name = exe.rsplit(['\\', '/']).next().unwrap_or(exe).to_ascii_lowercase();
-    matches!(name.as_str(), "vmware.exe" | "vmplayer.exe" | "vmware-vmx.exe" | "virtualboxvm.exe" | "virtualbox.exe" | "vmconnect.exe")
-}
-
-/// Image path of the process that owns the foreground window.
-fn foreground_exe() -> Option<String> {
+/// Windows' own Start menu (or its search box) is the foreground window.
+pub fn native_start_open() -> bool {
     use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
     let fg = unsafe { GetForegroundWindow() };
     if fg.0.is_null() {
-        return None;
+        return false;
     }
     let mut pid = 0u32;
     unsafe { GetWindowThreadProcessId(fg, Some(&mut pid)) };
-    super::apps_enum::process_image_path(pid)
-}
-
-/// Windows' own Start menu (or its search box) is the foreground window.
-pub fn native_start_open() -> bool {
-    foreground_exe().is_some_and(|p| is_start_host(&p))
-}
-
-/// A virtual machine window is the foreground window: its keys are the guest's.
-fn vm_foreground() -> bool {
-    foreground_exe().is_some_and(|p| is_vm_host(&p))
+    super::apps_enum::process_image_path(pid).is_some_and(|p| is_start_host(&p))
 }
 
 /// Open Windows' own Start: an injected Win tap (the hook lets injected keys through). The Lucent menu's second-press
@@ -979,13 +960,6 @@ mod tests {
         assert!(is_start_host(r"C:\Windows\SystemApps\Microsoft.Windows.StartMenuExperienceHost_cw5n1h2txyewy\StartMenuExperienceHost.exe"));
         assert!(is_start_host("SearchHost.exe") && is_start_host("searchapp.exe"));
         assert!(!is_start_host(r"C:\Windows\explorer.exe") && !is_start_host("lucent-obsidian.exe") && !is_start_host(""));
-    }
-
-    #[test]
-    fn only_virtual_machine_windows_count_as_vm_hosts() {
-        assert!(is_vm_host(r"C:\Program Files (x86)\VMware\VMware Workstation\vmware.exe"));
-        assert!(is_vm_host("VirtualBoxVM.exe") && is_vm_host("vmconnect.exe") && is_vm_host("vmplayer.exe"));
-        assert!(!is_vm_host("vmware-tray.exe") && !is_vm_host(r"C:\Windows\explorer.exe") && !is_vm_host(""));
     }
 
     #[test]

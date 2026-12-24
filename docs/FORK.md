@@ -63,9 +63,8 @@ The UI follows the **WinGlass** fork's look. Upstream restyles of these areas ar
 - Right-click on an app opens the dock's glass context menu (pin / unpin, pin to dock, run as administrator,
   open location, uninstall) instead of upstream's bar of pill buttons in the header. A pin's tile colour is
   « Tile colour » in that menu, which turns into the colour list (upstream: a swatch row in the header).
-- Over a virtual machine window (VMware, VirtualBox, Hyper-V: `is_vm_host` in `win_key.rs`) the key helper steps
-  aside: Win, Win+digit and Alt+Tab are the guest's. Before (2026-12-21), with the mouse on VMware's fullscreen toolbar
-  one Win press opened both the guest's Start and Lucent's menu with its bar over the VM.
+- Over a virtual machine window the Windows key opens the Lucent menu and its bar, as over any app (asked for by the user,
+  2026-12-24). 3.0.32–3.0.42 left the keys to the guest there, and Windows' own Start opened: do not bring that back.
 
 ## Dock and bar
 - One dock at a time, following the cursor (no « dock on every screen »), 75cec24. Upstream's multi-screen
@@ -98,6 +97,8 @@ The UI follows the **WinGlass** fork's look. Upstream restyles of these areas ar
 - Device batteries (mouse): glyph + percentage in the charge colour, tile only as wide as that; **1x1 shows the
   percentage alone** (PR #24). Razer / standard-HID mice read (fed31d2). Upstream's ring design (3.0.4) is not taken;
   its data is: Xbox pads, known charges first, « ~70% » for rough levels.
+- Device batteries: for a Bluetooth device Windows' own charge wins over the raw HID report, matched by container and not
+  by name (`merge_hid`). The Wi-Fi widget marks a network without internet (`internet` in the telemetry sample).
 - Fork-only widgets: Steam friends (with avatars), Tapo LED strip.
 - Upstream's « icons grow on hover », « dim minimized apps » and their opacity (3.0.11) sit in Widgets › Dock, not in the
   glass page; the size presets + pixel height dial replace the old « Dock height » presets under « Shape and colour ».

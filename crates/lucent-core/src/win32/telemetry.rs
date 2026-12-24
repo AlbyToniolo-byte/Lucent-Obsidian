@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 use serde::Serialize;
 use crate::events::Sink;
 use windows::Devices::Radios::{Radio, RadioAccessStatus, RadioKind, RadioState};
-use windows::Networking::Connectivity::NetworkInformation;
+use windows::Networking::Connectivity::{ConnectionProfile, NetworkConnectivityLevel, NetworkInformation};
 use windows::Networking::NetworkOperators::{
     NetworkOperatorTetheringManager, TetheringOperationStatus, TetheringOperationalState,
 };
@@ -70,6 +70,8 @@ pub struct TelemetrySample {
     pub network_type: &'static str,
     /// Friendly adapter name ("Ethernet", "Wi-Fi 2"…) when connected.
     pub network_adapter: Option<String>,
+    /// That connection reaches the internet, as Windows' own network icon tells it (None: Windows does not say).
+    pub internet: Option<bool>,
     /// Busiest GPU engine, like Task Manager's GPU column (None without GPU counters).
     pub gpu_percent: Option<f64>,
     pub vram_used_gb: Option<f64>,
@@ -153,6 +155,26 @@ pub fn network_connection() -> (&'static str, Option<String>) {
     let mut index = 0u32;
     let best = (unsafe { GetBestInterface(dest, &mut index) } == 0).then_some(index);
     classify(best, &adapters())
+}
+
+/// Pure decision for `internet_access`. `profiles`: (interface type, reaches the internet) of each connected network;
+/// `route`: the same for the one Windows uses for the internet. A VPN hides the internet of the network under it.
+fn online(kind: &str, profiles: &[(u32, bool)], route: Option<(u32, bool)>) -> Option<bool> {
+    if kind == "disconnected" {
+        return Some(false);
+    }
+    let mut own = profiles.iter().filter(|p| kind_of(p.0) == Some(kind)).map(|p| p.1).peekable();
+    own.peek()?;
+    Some(own.any(|yes| yes) || route.is_some_and(|(t, yes)| yes && kind_of(t).is_none()))
+}
+
+/// Whether the network in use (`network_connection`'s kind) reaches the internet. Windows already knows (its own
+/// connectivity test): Lucent sends nothing. A network waiting for a sign-in page counts as no internet.
+fn internet_access(kind: &str) -> Option<bool> {
+    let read = |p: &ConnectionProfile| Some((p.NetworkAdapter().ok()?.IanaInterfaceType().ok()?, p.GetNetworkConnectivityLevel().ok()?));
+    let yes = |(t, level): (u32, NetworkConnectivityLevel)| (t, level == NetworkConnectivityLevel::InternetAccess);
+    let profiles: Vec<_> = NetworkInformation::GetConnectionProfiles().ok()?.into_iter().filter_map(|p| read(&p)).filter(|p| p.1 != NetworkConnectivityLevel::None).map(yes).collect();
+    online(kind, &profiles, NetworkInformation::GetInternetConnectionProfile().ok().and_then(|p| read(&p)).map(yes))
 }
 
 fn ft_to_u64(ft: FILETIME) -> u64 {
@@ -523,6 +545,7 @@ pub fn start(sink: Sink) {
             let mut net = NetMeter { last: None };
             let mut radios = RadioStatus::default();
             let mut connection: (&'static str, Option<String>) = ("disconnected", None);
+            let mut internet = None;
             let mut disk_cache = (0.0, 0.0);
             let mut pdh: Option<Pdh> = None;
             let mut sensor_temp: Option<f64> = None;
@@ -546,7 +569,14 @@ pub fn start(sink: Sink) {
                     radios = RadioStatus { wifi, bluetooth, hotspot: hotspot_state() };
                 }
                 if tick % 2 == 0 {
-                    connection = network_connection();
+                    let was = std::mem::replace(&mut connection, network_connection());
+                    // About 35 ms a reading: with the radios' pace, and at once on another network.
+                    if was != connection {
+                        internet = internet_access(connection.0);
+                    }
+                }
+                if tick % 5 == 0 {
+                    internet = internet_access(connection.0);
                 }
                 if tick % 30 == 0 {
                     disk_cache = disk();
@@ -572,6 +602,7 @@ pub fn start(sink: Sink) {
                     radios: radios.clone(),
                     network_type: connection.0,
                     network_adapter: connection.1.clone(),
+                    internet,
                     gpu_percent,
                     vram_used_gb: vram_used.map(|b| b / GIB),
                     vram_total_gb: gpu.as_ref().map(|g| g.1 / GIB),
@@ -997,11 +1028,28 @@ mod network_tests {
         assert_eq!(classify(None, &[]), ("disconnected", None));
     }
 
+    #[test]
+    fn a_network_without_internet_is_told_apart() {
+        let (eth, wifi, vpn) = (IF_TYPE_ETHERNET_CSMACD, IF_TYPE_IEEE80211, 53);
+        assert_eq!(online("wifi", &[(wifi, true)], Some((wifi, true))), Some(true));
+        assert_eq!(online("wifi", &[(wifi, false)], None), Some(false));
+        // A virtual machine's network never reaches it; the real one does.
+        assert_eq!(online("ethernet", &[(eth, false), (eth, true)], Some((eth, true))), Some(true));
+        // Through a VPN; no address at all; Windows lists nothing.
+        assert_eq!(online("wifi", &[(wifi, false), (vpn, true)], Some((vpn, true))), Some(true));
+        assert_eq!(online("disconnected", &[], None), Some(false));
+        assert_eq!(online("wifi", &[], None), None);
+    }
+
     /// The real machine: always one of the three states, with a name when connected.
     #[test]
     fn real_connection_is_classified() {
         let (kind, name) = network_connection();
-        println!("network: {kind} {name:?}");
+        let t = std::time::Instant::now();
+        println!("network: {kind} {name:?}, internet {:?} in {:?}", internet_access(kind), t.elapsed());
+        let t = std::time::Instant::now();
+        internet_access(kind);
+        println!("again in {:?}", t.elapsed());
         assert!(matches!(kind, "ethernet" | "wifi" | "disconnected"));
         assert_eq!(kind == "disconnected", name.is_none());
     }

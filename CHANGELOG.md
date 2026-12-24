@@ -2,6 +2,9 @@
 
 Ogni sezione `## <versione>` è mostrata nell'app (Impostazioni › Info) al primo avvio dopo l'aggiornamento a quella versione. Una voce per riga, con il trattino.
 
+## 3.0.43
+- Il meteo viene chiesto a Open-Meteo solo quando un widget Meteo è sullo schermo; prima partiva anche senza, bastava un altro widget online. Quando il widget compare mostra subito l’ultimo meteo noto, poi lo aggiorna al massimo ogni 30 minuti.
+
 ## 3.0.42
 - Passando a un altro monitor, la barra scivola via dal primo schermo e poi entra nel secondo, con l’animazione scelta per «Nascondi automaticamente». Prima compariva di colpo.
 - Quando la barra nascosta ricompare, l’animazione parte dall’inizio e il primo passo non è più uno scatto sugli schermi veloci.

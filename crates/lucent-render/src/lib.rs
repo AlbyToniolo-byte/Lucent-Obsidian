@@ -122,6 +122,7 @@ struct CompU {
     fx: [f32; 4],
 }
 
+#[derive(Clone)]
 struct Target {
     tex: wgpu::Texture,
     view: wgpu::TextureView,
@@ -146,6 +147,7 @@ pub struct GlassRenderer {
     comp_group: Option<wgpu::BindGroup>,
     /// `comp_group` was made for clean glass (it reads the capture itself).
     comp_clean: bool,
+    comp_direct: bool,
     frame_seq: u64,
     /// Bytes handed to `write_texture` since the last submit. Each upload sits in a staging buffer until a submit: a
     /// bar that draws nothing (behind a fullscreen game) while its captures keep coming filled the GPU and froze the PC.
@@ -208,14 +210,23 @@ impl Chain {
         }
         let (sw, sh) = (source.w, source.h);
         let size = |level: u32| ((sw as f32 / 2f32.powi(level as i32)).round().max(1.0) as u32, (sh as f32 / 2f32.powi(level as i32)).round().max(1.0) as u32);
-        let mut sizes: Vec<(u32, u32)> = (1..=levels).map(size).collect();
-        sizes.extend((0..levels - 1).map(|i| size(levels - 1 - i)));
-        sizes.extend([size(1), size(1)]);
         let usage = wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::TEXTURE_BINDING;
-        self.targets = sizes.into_iter().map(|(w, h)| target(device, w, h, wgpu::TextureFormat::Rgba8Unorm, usage, "glass chain")).collect();
-        let inputs: Vec<&wgpu::TextureView> = std::iter::once(&source.view).chain(self.targets.iter().map(|t| &t.view)).take(self.targets.len()).collect();
-        self.groups = inputs
-            .into_iter()
+        let make = |level| {
+            let (w, h) = size(level);
+            target(device, w, h, wgpu::TextureFormat::Rgba8Unorm, usage, "glass chain")
+        };
+        // Clone wgpu handles, not pixels. Once read, each lower level is free for the ascent.
+        // Keep level 1 for the sharp rim and ping-pong the final two Gaussian passes.
+        let mut targets: Vec<_> = (1..=levels).map(make).collect();
+        for level in (2..levels).rev() {
+            targets.push(targets[level as usize - 1].clone());
+        }
+        let half = make(1);
+        targets.extend([half.clone(), make(1), half]);
+        self.targets = targets;
+        self.groups = std::iter::once(&source.view)
+            .chain(self.targets.iter().map(|t| &t.view))
+            .take(self.targets.len())
             .map(|view| {
                 device.create_bind_group(&wgpu::BindGroupDescriptor {
                     label: Some("blur pass"),
@@ -628,6 +639,7 @@ impl GlassRenderer {
             source: None,
             comp_group: None,
             comp_clean: false,
+            comp_direct: false,
             frame_seq: 0,
             staged: 0,
         })
@@ -651,6 +663,7 @@ impl GlassRenderer {
         }
         if self.source.as_ref().is_none_or(|s| (s.w, s.h) != (width, height)) {
             self.source = Some(target(&self.device, width, height, wgpu::TextureFormat::Bgra8Unorm, wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST, "source"));
+            self.comp_group = None;
             self.glass_chain.levels = 0;
             self.popup_chain.levels = 0;
         }
@@ -729,9 +742,14 @@ impl GlassRenderer {
         let view = frame.texture.create_view(&wgpu::TextureViewDescriptor::default());
         let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("glass") });
         let source = self.source.as_ref().expect("source texture");
-        if self.glass_chain.encode(&self.device, &self.queue, &mut encoder, &self.blur, source, self.frame_seq, &look.frost) || self.comp_group.is_none() || self.comp_clean != look.clean {
+        // A flat texture cannot change under blur. Hollow and opaque bodies never sample the desktop.
+        let direct = (source.w, source.h) == (1, 1) || look.hollow || look.frost.pure == 1.0;
+        let rebuilt = !direct && self.glass_chain.encode(&self.device, &self.queue, &mut encoder, &self.blur, source, self.frame_seq, &look.frost);
+        if rebuilt || self.comp_group.is_none() || self.comp_clean != look.clean || self.comp_direct != direct {
             self.comp_clean = look.clean;
-            let (blurred, sharp) = (self.glass_chain.out(), if look.clean { &source.view } else { &self.glass_chain.targets[0].view });
+            self.comp_direct = direct;
+            let blurred = if direct { &source.view } else { self.glass_chain.out() };
+            let sharp = if direct || look.clean { &source.view } else { &self.glass_chain.targets[0].view };
             self.comp_group = Some(self.device.create_bind_group(&wgpu::BindGroupDescriptor {
                 label: Some("composite"),
                 layout: &self.comp_layout,

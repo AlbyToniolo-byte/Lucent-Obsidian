@@ -70,7 +70,9 @@ fn fs_gauss(v: VsOut) -> @location(0) vec4f {
     var sum = tap(v.uv);
     var wsum = 1.0;
     let k = -0.5 / (bu.sigma * bu.sigma);
-    for (var i = 1; i <= 12; i++) {
+    // Past four sigma the remaining weights contribute less than one 8-bit colour step.
+    let radius = min(12, i32(ceil(4.0 * bu.sigma)));
+    for (var i = 1; i <= radius; i++) {
         let x = f32(i);
         let w = exp(k * x * x);
         sum += (tap(v.uv + bu.dir * x) + tap(v.uv - bu.dir * x)) * w;
@@ -189,6 +191,9 @@ fn wavePx(x: f32, hp: vec2f) -> f32 {
 
 // The capsule deformed by the droplet and the music wave. hp = resting half extents.
 fn sdPill(p: vec2f, hp: vec2f, r: f32) -> f32 {
+    if (u_hoverActive() == 0.0 && cu.p3.w <= 0.0) {
+        return sdRoundedBox(p, hp, r);
+    }
     let b = dropletPx(p.x) + wavePx(p.x, hp);
     let riding = smoothstep(0.1, 0.9, -u_hoverY());
     let bc = b * (1.0 - 0.25 * riding);
@@ -239,6 +244,29 @@ fn fs_composite(v: VsOut) -> @location(0) vec4f {
     let gradient = vec2f(dpdxFine(d), -dpdyFine(d));
     let n = normalize(gradient + vec2f(1e-6));
 
+    let top = smoothstep(0.0, 0.95, n.y);
+    let amb = cu.amb0.rgb;
+    let alpha = 1.0 - smoothstep(-1.0 * dpr, 1.0 * dpr, d);
+    let op = cu.fx.x;
+    if (cu.fx.y > 0.5) {
+        // « Transparent »: no fill, a 1 px white hairline (brighter on the top lip) and the droplet still bends it.
+        let line = smoothstep(-1.25 * dpr, -0.25 * dpr, d) * (1.0 - smoothstep(0.0, 0.75 * dpr, d));
+        let a = line * (0.18 + 0.12 * top) * op;
+        return vec4f(vec3f(a), a);
+    }
+    // Two-layer drop shadow from the same deformed capsule (light from above), premultiplied black.
+    // Project the two short shadow offsets onto the local distance gradient.
+    let ds = d + 2.0 * dpr * gradient.y;
+    let dsw = d + 5.0 * dpr * gradient.y;
+    let contact = 0.13 * (1.0 - smoothstep(-1.0 * dpr, 5.0 * dpr, ds));
+    let penumbra = 1.0 - smoothstep(-4.0 * dpr, 16.0 * dpr, dsw);
+    let shadow = contact + 0.1 * penumbra * penumbra - contact * 0.1 * penumbra * penumbra;
+    let glow = 0.55 * u_ambientMix() * (1.0 - smoothstep(-6.0 * dpr, 20.0 * dpr, d));
+    let outA = shadow + glow - shadow * glow;
+    if (alpha == 0.0 || cu.body.w == 1.0) {
+        return op * vec4f(cu.body.rgb * alpha + (1.0 - alpha) * glow * amb, alpha + (1.0 - alpha) * outA);
+    }
+
     let dxc = p.x - cursorX();
     let prox = u_hoverActive() * exp(-0.5 * dxc * dxc / (sigma() * sigma()));
     let puv = (p + hp) / pill_size;
@@ -268,10 +296,11 @@ fn fs_composite(v: VsOut) -> @location(0) vec4f {
     // Clean glass keeps some blur over bright desktops only: the widgets' text has to stay readable.
     let centreSharp = mix(0.55 * (1.0 - smoothstep(0.4, 0.8, u_lum())), 1.0 - 0.7 * smoothstep(0.5, 0.85, u_lum()), clean);
     let sharpMix = u_clarity() * mix(centreSharp, 1.0, pw(rimF, 0.8));
-    var col: vec3f;
-    col.r = mix(frost(uv + disp).r, clearTex(uv + disp).r, sharpMix);
-    col.g = mix(frost(uv).g, clearTex(uv).g, sharpMix);
-    col.b = mix(frost(uv - disp).b, clearTex(uv - disp).b, sharpMix);
+    var col = mix(frost(uv), clearTex(uv), sharpMix);
+    if (any(disp != vec2f(0.0))) {
+        col.r = mix(frost(uv + disp).r, clearTex(uv + disp).r, sharpMix);
+        col.b = mix(frost(uv - disp).b, clearTex(uv - disp).b, sharpMix);
+    }
 
     // Vibrancy: luminance-preserving saturation boost.
     let luma = dot(col, vec3f(0.2126, 0.7152, 0.0722));
@@ -290,11 +319,9 @@ fn fs_composite(v: VsOut) -> @location(0) vec4f {
     let innerSh = smoothstep(-16.0 * dpr, 0.0, d);
     col *= 1.0 - 0.07 * innerSh * innerSh * (0.55 + 0.45 * clamp(-n.y, 0.0, 1.0));
 
-    let amb = cu.amb0.rgb;
     let hl = mix(vec3f(1.0), amb, 0.62 * u_ambientMix());
     col += amb * pw(rimF, 2.0) * 0.14 * u_ambientMix();
 
-    let top = smoothstep(0.0, 0.95, n.y);
     let bottom = smoothstep(0.25, 0.9, -n.y);
     // Layer 1: crisp 1px Fresnel edge, brightest on top.
     let fresnel = smoothstep(-1.0 * dpr, 0.0, d) * (1.0 - smoothstep(0.0, 0.6 * dpr, d));
@@ -321,22 +348,5 @@ fn fs_composite(v: VsOut) -> @location(0) vec4f {
     col = mix(col, cu.amb0.rgb, ambLayer(puv, 0.10, 0.40) * u_ambientMix());
 
     col = mix(col, cu.body.rgb, cu.body.w);
-    let alpha = 1.0 - smoothstep(-1.0 * dpr, 1.0 * dpr, d);
-    let op = cu.fx.x;
-    if (cu.fx.y > 0.5) {
-        // « Transparent »: no fill, a 1 px white hairline (brighter on the top lip) and the droplet still bends it.
-        let line = smoothstep(-1.25 * dpr, -0.25 * dpr, d) * (1.0 - smoothstep(0.0, 0.75 * dpr, d));
-        let a = line * (0.18 + 0.12 * top) * op;
-        return vec4f(vec3f(a), a);
-    }
-    // Two-layer drop shadow from the same deformed capsule (light from above), premultiplied black.
-    // Project the two short shadow offsets onto the local distance gradient.
-    let ds = d + 2.0 * dpr * gradient.y;
-    let dsw = d + 5.0 * dpr * gradient.y;
-    let contact = 0.13 * (1.0 - smoothstep(-1.0 * dpr, 5.0 * dpr, ds));
-    let penumbra = 1.0 - smoothstep(-4.0 * dpr, 16.0 * dpr, dsw);
-    let shadow = contact + 0.1 * penumbra * penumbra - contact * 0.1 * penumbra * penumbra;
-    let glow = 0.55 * u_ambientMix() * (1.0 - smoothstep(-6.0 * dpr, 20.0 * dpr, d));
-    let outA = shadow + glow - shadow * glow;
     return op * vec4f(clamp(col, vec3f(0.0), vec3f(1.0)) * alpha + (1.0 - alpha) * glow * amb, alpha + (1.0 - alpha) * outA);
 }

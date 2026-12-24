@@ -30,6 +30,8 @@ Each new fork-specific choice gets a line here in the same PR (what, where, why)
   section before each release; a test fails without it.
 
 ## Look: WinGlass, not upstream's glass
+
+- `lucent-render` reuses blur targets and skips the bar blur for flat, opaque and hollow surfaces. Keep popup frost independent.
 The UI follows the **WinGlass** fork's look. Upstream restyles of these areas are to be skipped or redone in this style:
 - Settings: quiet selected tab (9 % ink fill + 2 px ink bar), Lucide line nav icons, rows on hairlines without
   cards, sidebar rgb(20,23,31) 82 % / canvas rgb(14,16,22) 96 %, type sizes of f7dca25.

@@ -29,7 +29,10 @@ use windows::Win32::UI::WindowsAndMessaging::{
     DEVICE_NOTIFY_WINDOW_HANDLE, PBT_POWERSETTINGCHANGE, WM_POWERBROADCAST, PostMessageW, SendMessageTimeoutW, SMTO_ABORTIFHUNG, WM_APP,
 };
 use windows::Win32::Foundation::HANDLE;
-use windows::Win32::System::Power::{POWERBROADCAST_SETTING, RegisterPowerSettingNotification, UnregisterPowerSettingNotification};
+use windows::Win32::System::Power::{
+    POWERBROADCAST_SETTING, RegisterPowerSettingNotification, RegisterSuspendResumeNotification, UnregisterPowerSettingNotification,
+    UnregisterSuspendResumeNotification,
+};
 
 use super::brightness;
 
@@ -355,6 +358,10 @@ pub fn start(callback: Callback) {
             super::appbar::sync();
             // Laptop panel brightness pushed by Windows (Fn keys): no polling. Desktops never send it.
             let brightness_note = RegisterPowerSettingNotification(HANDLE(hwnd.0), &brightness::VIDEO_CURRENT_BRIGHTNESS, DEVICE_NOTIFY_WINDOW_HANDLE).ok();
+            // Laptops with Modern Standby tell only the windows that ask about sleep and wake; the others tell every window.
+            let wake_note = RegisterSuspendResumeNotification(HANDLE(hwnd.0), DEVICE_NOTIFY_WINDOW_HANDLE)
+                .map_err(|err| super::exit_log(&format!("[lucent] wake messages not registered: {err}")))
+                .ok();
 
             let mut msg = MSG::default();
             while GetMessageW(&mut msg, None, 0, 0).as_bool() {
@@ -364,6 +371,9 @@ pub fn start(callback: Callback) {
             // `stop` (app exit): the hook, the hotkey and the window are released on this thread.
             if let Some(note) = brightness_note {
                 let _ = UnregisterPowerSettingNotification(note);
+            }
+            if let Some(note) = wake_note {
+                let _ = UnregisterSuspendResumeNotification(note);
             }
             if !hook.is_invalid() {
                 let _ = UnhookWinEvent(hook);

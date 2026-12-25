@@ -300,6 +300,16 @@ Decided 2026-12-24 for upstream dd79f28–d1520d4:
 - Not taken: the lyrics line centred in the small player (18c23c3), pinned limits and service colours on the AI usage tile
   (21b8171).
 
+Decided 2026-12-25 for upstream d1520d4–5f9bad1 (3.0.29):
+- Taken with `cherry-pick -x`, bugs the fork had too: the guardian could not read Lucent's exit code, so each crash was logged
+  as 0x0, and the wake from sleep is asked for on Modern Standby laptops (6290c21, keeping our single window hook); a pinned
+  Python app (`.pyw`) opens its script instead of the bare interpreter (889ed46, without upstream's clean-up of old pin
+  targets in `load_pins` and its `focus_existing`, which the fork does not have).
+- Left for the user to decide: the AI usage tile's columns that widen with its text on a big bar (part of c48d8d3, `tier_row`
+  in `widgets/ai.rs`), as the rest of that commit restyles the bar.
+- Not taken: larger, closer app icons (rest of c48d8d3), icons growing in a wave and bouncing while their app opens (7a0ca20,
+  5f9bad1).
+
 Decided 2026-12-19, battery tiles (ours, at the user's request):
 - The PC's battery and the device batteries are charge rings with the device drawn inside (`Ui::ring`, `Quad::arc` in
   `ui.wgsl`), on the bar, the side bar and in the flyouts; upstream keeps an icon and a bar. Same colours: blue charging,

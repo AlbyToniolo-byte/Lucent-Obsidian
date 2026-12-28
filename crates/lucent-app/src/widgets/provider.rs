@@ -36,6 +36,16 @@ impl View<'_> {
     }
 }
 
+/// Data and simulation flag, or draw the provider's status in place of its tile.
+pub fn brand_data<'a>(ui: &mut Ui<'a>, r: [f32; 4], span: Span, id: &str, name: &str) -> Option<(&'a Value, bool)> {
+    let v = view(ui.cx, id);
+    if let Some(data) = v.data {
+        return Some((data, v.sample()));
+    }
+    state_tile(ui, r, span, id, Mark::Brand(id), name, &v);
+    None
+}
+
 /// The unconfigured / error / loading tile. A click on an error tile refetches.
 // shortcut: « Set up » cannot open Settings yet (the Settings window is Step 3b); the click refetches instead.
 pub fn state_tile(ui: &mut Ui, r: [f32; 4], span: Span, id: &str, mark: Mark, name: &str, v: &View) {
@@ -77,20 +87,16 @@ pub fn state_tile(ui: &mut Ui, r: [f32; 4], span: Span, id: &str, mark: Mark, na
         return;
     }
     ui.label(name, cx.size.font, 600, ui.at(r, x, w), w, cy - crate::widgets::ls(7.0), Align::Start, text_c);
-    let (line, c) = if loading {
-        (cx.t("common.loading").to_string(), muted)
-    } else if v.status == "error" {
-        (v.error.unwrap_or(cx.t("common.error")).to_string(), AMBER)
-    } else {
-        (cx.t("common.setup").to_string(), muted)
+    let y = cy + crate::widgets::ls(8.0);
+    let (line, color, offset) = match v.status {
+        "loading" => (cx.t("common.loading"), muted, 0.0),
+        "error" => {
+            ui.glyph(glyph::FLAG, 9.0, ui.at(r, x, 10.0) + 5.0, y, AMBER);
+            (v.error.unwrap_or(cx.t("common.error")), AMBER, 14.0)
+        }
+        _ => (cx.t("common.setup"), muted, 0.0),
     };
-    let small = cx.size.small;
-    if v.status == "error" {
-        ui.glyph(glyph::FLAG, 9.0, ui.at(r, x, 10.0) + 5.0, cy + crate::widgets::ls(8.0), AMBER);
-        ui.label(&line, small, 400, ui.at(r, x + 14.0, w - 14.0), w - 14.0, cy + crate::widgets::ls(8.0), Align::Start, c);
-    } else {
-        ui.label(&line, small, 400, ui.at(r, x, w), w, cy + crate::widgets::ls(8.0), Align::Start, c);
-    }
+    ui.label(line, cx.size.small, 400, ui.at(r, x + offset, w - offset), w - offset, y, Align::Start, color);
 }
 
 /// One line of differently coloured parts from `x` (offset from the reading start of `r`) within `w`, centred on `cy`;

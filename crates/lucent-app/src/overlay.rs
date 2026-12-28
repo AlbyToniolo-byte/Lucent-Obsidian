@@ -348,64 +348,49 @@ pub fn clipboard_text() -> Option<String> {
 /// Windows' own Open dialog for a GIF / PNG / JPG / WebP, owned by `owner` (it stays above that topmost window).
 /// Blocks: call it on a thread of its own (it runs its own modal loop in a fresh STA). None when cancelled.
 pub fn pick_image(owner: isize, title: &str) -> Result<Option<std::path::PathBuf>, String> {
-    pick_file(owner, title, "GIF, PNG, JPG, WebP", "*.gif;*.png;*.jpg;*.jpeg;*.webp")
+    pick_file(owner, title, "GIF, PNG, JPG, WebP", "*.gif;*.png;*.jpg;*.jpeg;*.webp", None)
 }
 
 /// The same dialog for a program or a shortcut (the shortcut itself, not what it points to: it keeps its arguments).
 pub fn pick_program(owner: isize, title: &str) -> Result<Option<std::path::PathBuf>, String> {
-    pick_file(owner, title, "EXE, LNK, URL", "*.exe;*.lnk;*.url")
+    pick_file(owner, title, "EXE, LNK, URL", "*.exe;*.lnk;*.url", None)
 }
 
-fn pick_file(owner: isize, title: &str, kinds: &str, spec: &str) -> Result<Option<std::path::PathBuf>, String> {
+/// Save a JSON file in Downloads. Like the open dialogs, run on a dedicated STA thread.
+pub fn pick_save(owner: isize, title: &str, name: &str) -> Result<Option<std::path::PathBuf>, String> {
+    pick_file(owner, title, "JSON", "*.json", Some(name))
+}
+
+fn pick_file(owner: isize, title: &str, kinds: &str, spec: &str, save_as: Option<&str>) -> Result<Option<std::path::PathBuf>, String> {
     use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize};
     use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
-    use windows::Win32::UI::Shell::{FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_NODEREFERENCELINKS, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH};
-    use windows::core::{HSTRING, PCWSTR};
+    use windows::Win32::UI::Shell::{
+        FOLDERID_Downloads, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_NODEREFERENCELINKS, FOS_OVERWRITEPROMPT,
+        FileOpenDialog, FileSaveDialog, IFileDialog, IShellItem, KF_FLAG_DEFAULT, SHCreateItemFromParsingName, SHGetKnownFolderPath, SIGDN_FILESYSPATH,
+    };
+    use windows::core::{HSTRING, PCWSTR, w};
     let (kinds, spec) = (HSTRING::from(kinds), HSTRING::from(spec));
     unsafe {
         let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let picked = (|| -> windows::core::Result<Option<std::path::PathBuf>> {
-            let dialog: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+            let (class, flags) = if save_as.is_some() {
+                (FileSaveDialog, FOS_OVERWRITEPROMPT)
+            } else {
+                (FileOpenDialog, FOS_FILEMUSTEXIST | FOS_NODEREFERENCELINKS)
+            };
+            let dialog: IFileDialog = CoCreateInstance(&class, None, CLSCTX_INPROC_SERVER)?;
             dialog.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: PCWSTR(kinds.as_ptr()), pszSpec: PCWSTR(spec.as_ptr()) }])?;
-            dialog.SetOptions(dialog.GetOptions()? | FOS_FILEMUSTEXIST | FOS_FORCEFILESYSTEM | FOS_NODEREFERENCELINKS)?;
+            dialog.SetOptions(dialog.GetOptions()? | FOS_FORCEFILESYSTEM | flags)?;
             dialog.SetTitle(&HSTRING::from(title))?;
-            // Cancel answers ERROR_CANCELLED: not an error for the caller.
-            if dialog.Show(Some(HWND(owner as *mut core::ffi::c_void))).is_err() {
-                return Ok(None);
-            }
-            let name = dialog.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
-            let path = name.to_string().map(std::path::PathBuf::from).ok();
-            CoTaskMemFree(Some(name.0 as *const core::ffi::c_void));
-            Ok(path)
-        })();
-        if com.is_ok() {
-            CoUninitialize();
-        }
-        picked.map_err(|e| e.to_string())
-    }
-}
-
-/// Windows' Save dialog for a JSON file, owned by `owner`, starting at `name` in Downloads. Blocks like
-/// `pick_image` (own thread, own STA). None when cancelled.
-pub fn pick_save(owner: isize, title: &str, name: &str) -> Result<Option<std::path::PathBuf>, String> {
-    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, CoCreateInstance, CoInitializeEx, CoTaskMemFree, CoUninitialize};
-    use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
-    use windows::Win32::UI::Shell::{FOLDERID_Downloads, FOS_FORCEFILESYSTEM, FOS_OVERWRITEPROMPT, FileSaveDialog, IFileSaveDialog, IShellItem, KF_FLAG_DEFAULT, SHCreateItemFromParsingName, SHGetKnownFolderPath, SIGDN_FILESYSPATH};
-    use windows::core::{HSTRING, PCWSTR, w};
-    unsafe {
-        let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-        let picked = (|| -> windows::core::Result<Option<std::path::PathBuf>> {
-            let dialog: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER)?;
-            dialog.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("JSON"), pszSpec: w!("*.json") }])?;
-            dialog.SetDefaultExtension(w!("json"))?;
-            dialog.SetOptions(dialog.GetOptions()? | FOS_FORCEFILESYSTEM | FOS_OVERWRITEPROMPT)?;
-            dialog.SetTitle(&HSTRING::from(title))?;
-            dialog.SetFileName(&HSTRING::from(name))?;
-            if let Ok(dir) = SHGetKnownFolderPath(&FOLDERID_Downloads, KF_FLAG_DEFAULT, None) {
-                if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(PCWSTR(dir.0), None) {
-                    let _ = dialog.SetFolder(&item);
+            if let Some(name) = save_as {
+                dialog.SetDefaultExtension(w!("json"))?;
+                dialog.SetFileName(&HSTRING::from(name))?;
+                if let Ok(dir) = SHGetKnownFolderPath(&FOLDERID_Downloads, KF_FLAG_DEFAULT, None) {
+                    if let Ok(item) = SHCreateItemFromParsingName::<_, _, IShellItem>(PCWSTR(dir.0), None) {
+                        let _ = dialog.SetFolder(&item);
+                    }
+                    CoTaskMemFree(Some(dir.0 as *const core::ffi::c_void));
                 }
-                CoTaskMemFree(Some(dir.0 as *const core::ffi::c_void));
             }
             if dialog.Show(Some(HWND(owner as *mut core::ffi::c_void))).is_err() {
                 return Ok(None);

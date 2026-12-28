@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::data::{list, text};
-use super::provider::{self, Mark};
+use super::provider;
 use super::ui::{Ui, glyph};
 use super::{Act, Cx, DockWidget, Need, Span};
 use crate::ui::paint::Align;
@@ -121,11 +121,7 @@ impl DockWidget for Steam {
     fn tile(&mut self, ui: &mut Ui, r: [f32; 4], span: Span) {
         self.sync(ui);
         let cx = ui.cx;
-        let v = provider::view(cx, "steam");
-        let Some(d) = v.data else {
-            provider::state_tile(ui, r, span, "steam", Mark::Brand("steam"), "Steam", &v);
-            return;
-        };
+        let Some((d, _)) = provider::brand_data(ui, r, span, "steam", "Steam") else { return };
         if ui.card(r, true) {
             ui.toggle_flyout = true;
         }

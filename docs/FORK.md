@@ -305,7 +305,7 @@ Decided 2026-12-25 for upstream d1520d4–5f9bad1 (3.0.29):
   as 0x0, and the wake from sleep is asked for on Modern Standby laptops (6290c21, keeping our single window hook); a pinned
   Python app (`.pyw`) opens its script instead of the bare interpreter (889ed46, without upstream's clean-up of old pin
   targets in `load_pins` and its `focus_existing`, which the fork does not have).
-- Left for the user to decide: the AI usage tile's columns that widen with its text on a big bar (part of c48d8d3, `tier_row`
+- Not taken (the user's choice, 2026-12-28): the AI usage tile's columns that widen with its text on a big bar (part of c48d8d3, `tier_row`
   in `widgets/ai.rs`), as the rest of that commit restyles the bar.
 - Not taken: larger, closer app icons (rest of c48d8d3), icons growing in a wave and bouncing while their app opens (7a0ca20,
   5f9bad1).

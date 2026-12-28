@@ -924,6 +924,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_tile_redraws_fast_only_while_words_light_up() {
+        struct Fixed;
+        impl crate::dock::Measure for Fixed {
+            fn measure(&mut self, t: &str, _: lucent_render::TextStyle) -> [f32; 2] {
+                [t.chars().count() as f32 * 6.0, 16.0]
+            }
+            fn has_icons(&self) -> bool {
+                true
+            }
+        }
+        let settings = lucent_core::storage::settings::Settings { show_lyrics: true, ..Default::default() };
+        let (theme, size) = (crate::ui::theme::theme("dark", ""), crate::ui::theme::size("medium"));
+        let parts = crate::widgets::CxParts { settings: &settings, theme: &theme, size: &size, lang: lucent_core::i18n::Lang::En, now: chrono::Local::now(), card_radius: 14.0, icons: &Default::default(), pictures: &Default::default() };
+        let mut data = crate::widgets::Data::default();
+        data.apply("lyrics", json!({ "key": lyrics_key("Band", "Song"), "lines": [[1000, "one two", [[1000, 0], [1500, 3], [2000, 7]]], [60_000, "next"]] }));
+        let mut wake = |ms: i64| {
+            data.apply("media:state", json!({ "available": true, "title": "Song", "artist": "Band", "status": "Playing", "durationMs": 90_000, "positionMs": ms }));
+            let cx = parts.cx(&data, "media");
+            let (mut p, mut input) = (crate::ui::paint::Painter::new(1.0, (400.0, 200.0)), super::super::ui::Input::default());
+            let (mut acts, mut fixed) = (Vec::new(), Fixed);
+            let mut ui = Ui::new(&mut p, &mut fixed, &mut input, &mut acts, &cx, 1.0);
+            make("media").unwrap().tile(&mut ui, [0.0, 0.0, 260.0, 40.0], Span::Two);
+            ui.wake.unwrap()
+        };
+        assert_eq!(wake(1200), 1.0 / 60.0);
+        assert_eq!(wake(2000), 58.0, "sung: nothing until the next line");
+    }
+
+    #[test]
     fn only_web_links_are_downloaded() {
         assert_eq!(image_link(" https://a.b/c.gif ").as_deref(), Some("https://a.b/c.gif"));
         assert_eq!(image_link("HTTP://a.b/C.png").as_deref(), Some("HTTP://a.b/C.png"));

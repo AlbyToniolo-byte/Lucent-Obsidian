@@ -296,7 +296,8 @@ Decided 2026-12-23 for upstream 3.0.26–dd79f28 (after 3.0.28), asked for by th
 Decided 2026-12-24 for upstream dd79f28–d1520d4:
 - Taken with `cherry-pick -x`, a bug the fork had too: Open-Meteo was asked at each poll with no weather widget on screen
   (3838c8f).
-- Left for the user to decide: lyrics lit word by word (4ad70c8).
+- Taken on 2026-12-28, asked for by the user: lyrics lit word by word (4ad70c8), in the media tile, the notch and the floating
+  player. Not taken: its caption outside the bar, which the fork does not have.
 - Not taken: the lyrics line centred in the small player (18c23c3), pinned limits and service colours on the AI usage tile
   (21b8171).
 
@@ -307,7 +308,7 @@ Decided 2026-12-19, battery tiles (ours, at the user's request):
 
 Decided 2026-12-28 for upstream 3.0.30 (d78f438), asked for by the user: Lucent Stage and the lyrics services, by hand.
 - Taken: `stage.rs` with its page, `lyric_sources.rs`, `clip.rs`, `mood.rs`, `queue.rs`, shuffle / repeat of the media session, and
-  lyrics lit word by word (4ad70c8, left open on 2026-12-24), since most of the new services time the words. With them, two bugs
+  the words lit one by one (4ad70c8), which most of the new services time. With them, two bugs
   the fork had: a late answer hid the playing song's words, and « no lyrics » was kept until a restart.
 - Ours: a click on the music tile still opens its flyout (upstream: Stage); Stage opens from a button in the flyout and in the large
   floating player. The wallpaper switch is in Settings › Music (no Wallpaper tab). Everything that floats on Stage's screen steps

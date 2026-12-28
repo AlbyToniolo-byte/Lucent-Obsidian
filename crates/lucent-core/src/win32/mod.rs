@@ -16,6 +16,7 @@ pub mod clipboard;
 pub mod color_mode;
 pub mod desktop_icons;
 pub mod desktops;
+mod device;
 pub mod dock;
 pub mod dpapi;
 pub mod genie;

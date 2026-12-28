@@ -7,15 +7,15 @@ use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
-    DIGCF_DEVICEINTERFACE, DIGCF_PRESENT, HDEVINFO, SP_DEVICE_INTERFACE_DATA, SP_DEVICE_INTERFACE_DETAIL_DATA_W, SP_DEVINFO_DATA, SPDRP_BASE_CONTAINERID,
-    SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInterfaces, SetupDiGetClassDevsW, SetupDiGetDeviceInterfaceDetailW, SetupDiGetDeviceRegistryPropertyW,
+    DIGCF_DEVICEINTERFACE, DIGCF_PRESENT, HDEVINFO, SP_DEVICE_INTERFACE_DATA, SP_DEVINFO_DATA, SPDRP_BASE_CONTAINERID,
+    SetupDiEnumDeviceInterfaces, SetupDiGetClassDevsW, SetupDiGetDeviceRegistryPropertyW,
 };
 use windows::Win32::Devices::HumanInterfaceDevice::{HIDP_CAPS, HidD_FreePreparsedData, HidD_GetHidGuid, HidD_GetPreparsedData, HidP_GetCaps, PHIDP_PREPARSED_DATA};
-use windows::Win32::Foundation::{CloseHandle, GENERIC_READ, GENERIC_WRITE, HANDLE, WAIT_OBJECT_0};
+use windows::Win32::Foundation::{GENERIC_READ, GENERIC_WRITE, HANDLE, WAIT_OBJECT_0};
 use windows::Win32::Storage::FileSystem::{CreateFileW, FILE_FLAG_OVERLAPPED, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, ReadFile, WriteFile};
 use windows::Win32::System::IO::{CancelIo, GetOverlappedResult, OVERLAPPED};
 use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
-use windows::core::PCWSTR;
+use windows::core::{Owned, PCWSTR};
 
 const LONG: u8 = 0x11;
 const SW_ID: u8 = 0x0D;
@@ -62,29 +62,24 @@ pub fn kind_of_type(t: u8) -> &'static str {
     }
 }
 
-pub(super) struct Owned<T: Copy>(pub(super) T, pub(super) fn(T));
-impl<T: Copy> Drop for Owned<T> {
-    fn drop(&mut self) {
-        (self.1)(self.0)
-    }
-}
-
-/// One open HID++ long-report collection.
-struct Dev {
-    h: HANDLE,
-    event: HANDLE,
-}
-
-impl Drop for Dev {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = CloseHandle(self.event);
-            let _ = CloseHandle(self.h);
-        }
-    }
+/// One overlapped HID collection. Windows denies read access to mouse collections.
+pub(super) struct Dev {
+    pub(super) event: Owned<HANDLE>,
+    pub(super) h: Owned<HANDLE>,
 }
 
 impl Dev {
+    pub(super) fn open(path: &[u16], access: u32) -> Option<Self> {
+        if path.last() != Some(&0) {
+            return None;
+        }
+        unsafe {
+            let h = Owned::new(CreateFileW(PCWSTR(path.as_ptr()), access, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, None).ok()?);
+            let event = Owned::new(CreateEventW(None, true, false, PCWSTR::null()).ok()?);
+            Some(Self { event, h })
+        }
+    }
+
     /// Send `func` of feature index `feat` to device `idx` and wait for its answer: the 16 parameter bytes, None on an
     /// error answer or no answer in time.
     fn call(&self, idx: u8, feat: u8, func: u8, params: &[u8]) -> Option<[u8; 16]> {
@@ -92,9 +87,9 @@ impl Dev {
         out[..4].copy_from_slice(&[LONG, idx, feat, (func << 4) | SW_ID]);
         out[4..4 + params.len()].copy_from_slice(params);
         unsafe {
-            let mut ov = OVERLAPPED { hEvent: self.event, ..Default::default() };
-            if WriteFile(self.h, Some(&out), None, Some(&mut ov)).is_err() && WaitForSingleObject(self.event, 150) != WAIT_OBJECT_0 {
-                let _ = CancelIo(self.h);
+            let mut ov = OVERLAPPED { hEvent: *self.event, ..Default::default() };
+            if WriteFile(*self.h, Some(&out), None, Some(&mut ov)).is_err() && WaitForSingleObject(*self.event, 150) != WAIT_OBJECT_0 {
+                let _ = CancelIo(*self.h);
                 return None;
             }
         }
@@ -103,14 +98,14 @@ impl Dev {
             let mut buf = [0u8; 20];
             let mut got = 0u32;
             unsafe {
-                let mut ov = OVERLAPPED { hEvent: self.event, ..Default::default() };
-                let _ = ReadFile(self.h, Some(&mut buf), None, Some(&mut ov));
+                let mut ov = OVERLAPPED { hEvent: *self.event, ..Default::default() };
+                let _ = ReadFile(*self.h, Some(&mut buf), None, Some(&mut ov));
                 let left = end.saturating_duration_since(Instant::now()).as_millis() as u32;
-                if WaitForSingleObject(self.event, left.max(1)) != WAIT_OBJECT_0 {
-                    let _ = CancelIo(self.h);
+                if WaitForSingleObject(*self.event, left.max(1)) != WAIT_OBJECT_0 {
+                    let _ = CancelIo(*self.h);
                     return None;
                 }
-                if GetOverlappedResult(self.h, &ov, &mut got, false).is_err() || got < 20 {
+                if GetOverlappedResult(*self.h, &ov, &mut got, false).is_err() || got < 20 {
                     continue;
                 }
             }
@@ -185,29 +180,13 @@ pub fn collections() -> Vec<HidIface> {
     unsafe {
         let guid = HidD_GetHidGuid();
         let Ok(set) = SetupDiGetClassDevsW(Some(&guid), PCWSTR::null(), None, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE) else { return out };
-        let _set = Owned(set, |s: HDEVINFO| {
-            let _ = SetupDiDestroyDeviceInfoList(s);
-        });
+        let _set = Owned::new(set);
         for index in 0..512u32 {
             let mut iface = SP_DEVICE_INTERFACE_DATA { cbSize: size_of::<SP_DEVICE_INTERFACE_DATA>() as u32, ..Default::default() };
             if SetupDiEnumDeviceInterfaces(set, None, &guid, index, &mut iface).is_err() {
                 break;
             }
-            let mut required = 0u32;
-            let _ = SetupDiGetDeviceInterfaceDetailW(set, &iface, None, 0, Some(&mut required), None);
-            if required == 0 {
-                continue;
-            }
-            let mut storage = vec![0u32; (required as usize).div_ceil(4)];
-            let detail = storage.as_mut_ptr() as *mut SP_DEVICE_INTERFACE_DETAIL_DATA_W;
-            (*detail).cbSize = size_of::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>() as u32;
-            let mut info = SP_DEVINFO_DATA { cbSize: size_of::<SP_DEVINFO_DATA>() as u32, ..Default::default() };
-            if SetupDiGetDeviceInterfaceDetailW(set, &iface, Some(detail), required, None, Some(&mut info)).is_err() {
-                continue;
-            }
-            let p = std::ptr::addr_of!((*detail).DevicePath) as *const u16;
-            let len = (0..).take_while(|&i| *p.add(i) != 0).count();
-            let path: Vec<u16> = std::slice::from_raw_parts(p, len + 1).to_vec();
+            let Some((path, info)) = super::device::detail(set, &iface) else { continue };
             out.push(HidIface { path, container: container_id(set, &info) });
         }
     }
@@ -223,6 +202,25 @@ pub fn container_id(set: HDEVINFO, info: &SP_DEVINFO_DATA) -> Option<String> {
     (!id.is_empty() && id != "{00000000-0000-0000-FFFF-FFFFFFFFFFFF}").then_some(id)
 }
 
+pub(super) struct Preparsed(pub(super) PHIDP_PREPARSED_DATA);
+impl Drop for Preparsed {
+    fn drop(&mut self) {
+        unsafe {
+            let _ = HidD_FreePreparsedData(self.0);
+        }
+    }
+}
+
+pub(super) fn capabilities(h: HANDLE) -> Option<(Preparsed, HIDP_CAPS)> {
+    let mut pre = PHIDP_PREPARSED_DATA::default();
+    if !unsafe { HidD_GetPreparsedData(h, &mut pre) } {
+        return None;
+    }
+    let pre = Preparsed(pre);
+    let mut caps = HIDP_CAPS::default();
+    unsafe { HidP_GetCaps(pre.0, &mut caps) }.is_ok().then_some((pre, caps))
+}
+
 /// Paths of Logitech HID collections that take 20-byte output reports (HID++ long).
 fn long_collections() -> Vec<Vec<u16>> {
     let mut out = Vec::new();
@@ -233,14 +231,9 @@ fn long_collections() -> Vec<Vec<u16>> {
         unsafe {
             // Capabilities need no access rights: open with none first.
             let Ok(h) = CreateFileW(PCWSTR(path.as_ptr()), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, Default::default(), None) else { continue };
-            let mut pre = PHIDP_PREPARSED_DATA::default();
-            let mut caps = HIDP_CAPS::default();
-            let ok = HidD_GetPreparsedData(h, &mut pre) && HidP_GetCaps(pre, &mut caps).is_ok();
-            if ok {
-                let _ = HidD_FreePreparsedData(pre);
-            }
-            let _ = CloseHandle(h);
-            if ok && caps.UsagePage >= 0xFF00 && caps.OutputReportByteLength == 20 {
+            let h = Owned::new(h);
+            let Some((_pre, caps)) = capabilities(*h) else { continue };
+            if caps.UsagePage >= 0xFF00 && caps.OutputReportByteLength == 20 {
                 out.push(path);
             }
         }
@@ -253,14 +246,7 @@ fn long_collections() -> Vec<Vec<u16>> {
 pub fn batteries() -> Vec<HidBattery> {
     let mut out = Vec::new();
     for path in long_collections() {
-        let dev = unsafe {
-            let Ok(h) = CreateFileW(PCWSTR(path.as_ptr()), (GENERIC_READ | GENERIC_WRITE).0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, None) else { continue };
-            let Ok(event) = CreateEventW(None, true, false, PCWSTR::null()) else {
-                let _ = CloseHandle(h);
-                continue;
-            };
-            Dev { h, event }
-        };
+        let Some(dev) = Dev::open(&path, (GENERIC_READ | GENERIC_WRITE).0) else { continue };
         if let Some(b) = dev.battery(0xFF) {
             out.push(b);
             continue;
@@ -273,6 +259,16 @@ pub fn batteries() -> Vec<HidBattery> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn device_paths_must_be_nul_terminated() {
+        assert!(Dev::open(&[], 0).is_none());
+        assert!(Dev::open(&[65], 0).is_none());
+        for iface in collections() {
+            assert_eq!(iface.path.last(), Some(&0));
+            assert!(!iface.path[..iface.path.len() - 1].contains(&0));
+        }
+    }
 
     #[test]
     fn headset_voltage_reads_as_a_charge() {

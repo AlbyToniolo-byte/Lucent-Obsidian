@@ -8,12 +8,12 @@
 
 use serde::Serialize;
 use windows::Win32::Devices::DeviceAndDriverInstallation::{
-    CM_Get_Device_IDW, CM_Get_Parent, CM_Request_Device_EjectW, CR_SUCCESS, DIGCF_DEVICEINTERFACE, DIGCF_PRESENT, HDEVINFO,
-    PNP_VETO_TYPE, PNP_VetoTypeUnknown, SP_DEVICE_INTERFACE_DATA, SP_DEVICE_INTERFACE_DETAIL_DATA_W, SP_DEVINFO_DATA, SPDRP_FRIENDLYNAME,
-    SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInterfaces, SetupDiGetClassDevsW, SetupDiGetDeviceInterfaceDetailW,
+    CM_Get_Device_IDW, CM_Get_Parent, CM_Request_Device_EjectW, CR_SUCCESS, DIGCF_DEVICEINTERFACE, DIGCF_PRESENT,
+    PNP_VETO_TYPE, PNP_VetoTypeUnknown, SP_DEVICE_INTERFACE_DATA, SPDRP_FRIENDLYNAME,
+    SetupDiEnumDeviceInterfaces, SetupDiGetClassDevsW,
     SetupDiGetDeviceRegistryPropertyW,
 };
-use windows::Win32::Foundation::{CloseHandle, HANDLE};
+use windows::Win32::Foundation::HANDLE;
 use windows::Win32::Storage::FileSystem::{
     BusTypeUsb, CreateFileW, FILE_FLAGS_AND_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, GetDiskFreeSpaceExW, GetDriveTypeW, GetLogicalDrives,
     GetVolumeInformationW, OPEN_EXISTING,
@@ -23,7 +23,7 @@ use windows::Win32::System::Ioctl::{
     GUID_DEVINTERFACE_DISK, IOCTL_STORAGE_GET_DEVICE_NUMBER, IOCTL_STORAGE_QUERY_PROPERTY, PropertyStandardQuery, STORAGE_DEVICE_DESCRIPTOR,
     STORAGE_DEVICE_NUMBER, STORAGE_PROPERTY_QUERY, StorageDeviceProperty,
 };
-use windows::core::PCWSTR;
+use windows::core::{Owned, PCWSTR};
 
 use super::{from_wide, wide};
 
@@ -49,22 +49,13 @@ pub fn is_listed(drive_type: u32, usb_bus: bool, is_system: bool) -> bool {
     !is_system && (drive_type == DRIVE_REMOVABLE || (drive_type == DRIVE_FIXED && usb_bus))
 }
 
-struct Volume(HANDLE);
-impl Drop for Volume {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = CloseHandle(self.0);
-        }
-    }
-}
-
 /// `\\.\E:` with no access rights: enough for the storage IOCTLs, never locks the volume.
-fn open_volume(letter: char) -> Option<Volume> {
+fn open_volume(letter: char) -> Option<Owned<HANDLE>> {
     let path = wide(&format!(r"\\.\{letter}:"));
     unsafe {
         CreateFileW(PCWSTR(path.as_ptr()), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, FILE_FLAGS_AND_ATTRIBUTES(0), None)
             .ok()
-            .map(Volume)
+            .map(|h| Owned::new(h))
     }
 }
 
@@ -113,47 +104,25 @@ fn on_usb_bus(handle: HANDLE) -> bool {
     desc.BusType == BusTypeUsb
 }
 
-struct DevInfo(HDEVINFO);
-impl Drop for DevInfo {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = SetupDiDestroyDeviceInfoList(self.0);
-        }
-    }
-}
-
 /// Disk device node and friendly name for a disk number (`GUID_DEVINTERFACE_DISK`, present only).
 fn disk_node(disk_number: u32) -> Option<(u32, String)> {
     unsafe {
-        let set = DevInfo(SetupDiGetClassDevsW(Some(&GUID_DEVINTERFACE_DISK), PCWSTR::null(), None, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE).ok()?);
+        let set = Owned::new(SetupDiGetClassDevsW(Some(&GUID_DEVINTERFACE_DISK), PCWSTR::null(), None, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE).ok()?);
         for index in 0..256u32 {
             let mut iface = SP_DEVICE_INTERFACE_DATA { cbSize: size_of::<SP_DEVICE_INTERFACE_DATA>() as u32, ..Default::default() };
-            if SetupDiEnumDeviceInterfaces(set.0, None, &GUID_DEVINTERFACE_DISK, index, &mut iface).is_err() {
+            if SetupDiEnumDeviceInterfaces(*set, None, &GUID_DEVINTERFACE_DISK, index, &mut iface).is_err() {
                 break;
             }
-            // Detail data: a cbSize header then the NUL-terminated device path (u32-aligned buffer).
-            let mut required = 0u32;
-            let _ = SetupDiGetDeviceInterfaceDetailW(set.0, &iface, None, 0, Some(&mut required), None);
-            if required == 0 {
-                continue;
-            }
-            let mut storage = vec![0u32; (required as usize).div_ceil(4)];
-            let detail = storage.as_mut_ptr() as *mut SP_DEVICE_INTERFACE_DETAIL_DATA_W;
-            (*detail).cbSize = size_of::<SP_DEVICE_INTERFACE_DETAIL_DATA_W>() as u32;
-            let mut info = SP_DEVINFO_DATA { cbSize: size_of::<SP_DEVINFO_DATA>() as u32, ..Default::default() };
-            if SetupDiGetDeviceInterfaceDetailW(set.0, &iface, Some(detail), required, None, Some(&mut info)).is_err() {
-                continue;
-            }
-            let path = PCWSTR(std::ptr::addr_of!((*detail).DevicePath) as *const u16);
-            let Ok(handle) = CreateFileW(path, 0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, FILE_FLAGS_AND_ATTRIBUTES(0), None) else {
+            let Some((path, info)) = super::device::detail(*set, &iface) else { continue };
+            let Ok(handle) = CreateFileW(PCWSTR(path.as_ptr()), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, FILE_FLAGS_AND_ATTRIBUTES(0), None) else {
                 continue;
             };
-            let disk = Volume(handle);
-            if device_number(disk.0).map(|(_, n)| n) != Some(disk_number) {
+            let disk = Owned::new(handle);
+            if device_number(*disk).map(|(_, n)| n) != Some(disk_number) {
                 continue;
             }
             let mut name = [0u8; 512];
-            let friendly = if SetupDiGetDeviceRegistryPropertyW(set.0, &info, SPDRP_FRIENDLYNAME, None, Some(&mut name), None).is_ok() {
+            let friendly = if SetupDiGetDeviceRegistryPropertyW(*set, &info, SPDRP_FRIENDLYNAME, None, Some(&mut name), None).is_ok() {
                 let units: Vec<u16> = name.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
                 from_wide(&units)
             } else {
@@ -186,11 +155,11 @@ fn scan() -> Vec<(UsbDrive, u32)> {
             continue;
         }
         let Some(volume) = open_volume(letter) else { continue };
-        let usb = on_usb_bus(volume.0);
+        let usb = on_usb_bus(*volume);
         if !is_listed(drive_type, usb, system == format!("{letter}:")) {
             continue;
         }
-        let Some((_, disk_number)) = device_number(volume.0) else { continue };
+        let Some((_, disk_number)) = device_number(*volume) else { continue };
         drop(volume);
         let Some((disk, friendly)) = disk_node(disk_number) else { continue };
         let mut parent = 0u32;

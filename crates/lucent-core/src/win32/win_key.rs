@@ -759,12 +759,6 @@ pub fn native_start_open() -> bool {
     super::apps_enum::process_image_path(pid).is_some_and(|p| is_start_host(&p))
 }
 
-/// Open Windows' own Start: an injected Win tap (the hook lets injected keys through). The Lucent menu's second-press
-/// fallback.
-pub fn open_native_start() {
-    send(&[(VK_LWIN as u16, 0, false, true), (VK_LWIN as u16, 0, true, true)]);
-}
-
 unsafe fn elevated(process: windows::Win32::Foundation::HANDLE) -> Option<bool> {
     use windows::Win32::Foundation::{CloseHandle, HANDLE};
     use windows::Win32::Security::{GetTokenInformation, TOKEN_ELEVATION, TOKEN_QUERY, TokenElevation};

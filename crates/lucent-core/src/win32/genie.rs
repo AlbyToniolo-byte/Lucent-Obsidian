@@ -926,11 +926,6 @@ pub fn set_icon_rects(rects: impl IntoIterator<Item = (isize, RECT)>) {
     *ICONS.lock() = rects.into_iter().collect();
 }
 
-/// One of the dock's icons on screen (Settings preview target), if the dock reported any.
-pub fn any_icon() -> Option<RECT> {
-    ICONS.lock().values().min_by_key(|r| r.left).copied()
-}
-
 /// `WM_NCHITTEST` answers for a click on a window's own minimize, maximize and close buttons.
 const HTMINBUTTON: usize = 8;
 const HTMAXBUTTON: usize = 9;
@@ -957,11 +952,6 @@ const HOOK_STARTING: u32 = u32::MAX;
 /// abort-if-hung hit test, and only for presses near a listed window's top-right corner).
 /// It exists only while `macosWindowAnimation` is on (with it off nothing global is installed), and
 /// `false` (setting turned off, app exit) unhooks it on its own thread. Idempotent.
-/// Bug report: whether the title-bar minimize hook is installed.
-pub fn title_bar_hook_on() -> bool {
-    HOOK_THREAD.load(Ordering::SeqCst) != 0
-}
-
 pub fn set_title_bar_hook(enabled: bool) {
     use windows::Win32::UI::WindowsAndMessaging::{PostThreadMessageW, WM_QUIT};
     if !enabled {

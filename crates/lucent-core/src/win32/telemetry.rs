@@ -612,7 +612,7 @@ pub fn start(sink: Sink) {
                 }
                 tick += 1;
                 let hidden = DOCK_HIDDEN.load(std::sync::atomic::Ordering::SeqCst);
-                std::thread::park_timeout(if hidden { HIDDEN_EVERY } else if super::os::eco() { ECO_EVERY } else { VISIBLE_EVERY });
+                std::thread::park_timeout(if hidden { HIDDEN_EVERY } else if super::power::battery_saver() { ECO_EVERY } else { VISIBLE_EVERY });
                 // No tile shows telemetry: sleep until one does (`set_demand` unparks).
                 while DEMAND.lock().is_empty() {
                     std::thread::park();

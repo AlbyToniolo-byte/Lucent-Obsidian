@@ -65,7 +65,7 @@ pub fn run(pid: u32) {
 }
 
 // ---------------------------------------------------------------------------------------------
-// Single instance, crash-path restore hooks and the exit watchdog (moved from src-tauri's win32/mod.rs)
+// Single instance and crash-path restore hooks (moved from src-tauri's win32/mod.rs)
 // ---------------------------------------------------------------------------------------------
 
 use windows::Win32::Foundation::{ERROR_ALREADY_EXISTS, GetLastError, HANDLE};
@@ -134,26 +134,6 @@ pub fn install_crash_guards() {
             eprintln!("[lucent] SetConsoleCtrlHandler failed: {err}");
         }
     }
-}
-
-static EXIT_WATCHDOG: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-const EXIT_GRACE: std::time::Duration = std::time::Duration::from_secs(3);
-
-/// Called once the taskbar has been restored for exit: if WebView2 / COM / GPU teardown stalls, end the
-/// process after `EXIT_GRACE` instead of lingering (a lingering lucent holds the single-instance
-/// mutex and blocks the next launch). Safe because restoration already happened.
-pub fn arm_exit_watchdog() {
-    use std::sync::atomic::Ordering;
-    if EXIT_WATCHDOG.swap(true, Ordering::SeqCst) {
-        return;
-    }
-    let _ = std::thread::Builder::new().name("lucent-exit-watchdog".into()).spawn(|| {
-        std::thread::sleep(EXIT_GRACE);
-        taskbar::restore();
-        unsafe {
-            let _ = windows::Win32::System::Threading::TerminateProcess(windows::Win32::System::Threading::GetCurrentProcess(), 0);
-        }
-    });
 }
 
 #[cfg(test)]

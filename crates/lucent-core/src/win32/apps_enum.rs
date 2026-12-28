@@ -540,12 +540,6 @@ fn start_name(aumid: &str) -> Option<String> {
     name
 }
 
-/// A web app id (`own_app_id`) that Start lists: launchable as `shell:AppsFolder\<id>` although the launcher index
-/// lists its Start shortcut under the same name instead.
-pub fn web_app_in_start(aumid: &str) -> bool {
-    aumid.contains("_crx_") && start_name(aumid).is_some()
-}
-
 fn pinned_dir() -> Option<PathBuf> {
     std::env::var_os("APPDATA").map(|a| {
         PathBuf::from(a).join("Microsoft\\Internet Explorer\\Quick Launch\\User Pinned\\TaskBar")
@@ -1341,16 +1335,6 @@ fn disk_icon_path(key: &str) -> Option<PathBuf> {
     Some(dir.join(format!("{hash:016x}.png")))
 }
 
-/// Data URL for an icon key (file path, or `hwnd:<n>`), served from the bounded LRU cache.
-pub fn icon_data_url(key: &str) -> Option<String> {
-    if let Some(hit) = ICON_CACHE.lock().get(key) {
-        return Some(hit);
-    }
-    let url = icon_png(key).map(|bytes| format!("data:image/png;base64,{}", STANDARD.encode(bytes)))?;
-    ICON_CACHE.lock().insert(key.to_string(), url.clone());
-    Some(url)
-}
-
 /// Tray fallbacks use the bitmap Windows supplied and a separate cache from the app launcher.
 pub fn tray_icon_data_url(key: &str) -> Option<String> {
     let cache_key = format!("tray:{key}");
@@ -1446,23 +1430,6 @@ pub fn activation(hwnd: HWND) -> Result<Activation, String> {
             Activation::Focus
         })
     }
-}
-
-/// `activation` carried out with Windows' own minimize / restore (no genie).
-pub fn toggle_window(hwnd_raw: i64) -> Result<(), String> {
-    let hwnd = HWND(hwnd_raw as isize as *mut core::ffi::c_void);
-    match activation(hwnd)? {
-        Activation::Restore => {
-            unsafe {
-                let _ = AllowSetForegroundWindow(ASFW_ANY);
-            }
-            restore_window(hwnd);
-            focus(hwnd);
-        }
-        Activation::Minimize => minimize_window(hwnd),
-        Activation::Focus => focus(hwnd),
-    }
-    Ok(())
 }
 
 /// Minimize any window. `ShowWindow` is access-denied on an elevated window (Task Manager), but its

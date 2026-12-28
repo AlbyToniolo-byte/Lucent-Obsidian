@@ -205,12 +205,6 @@ fn apply_affinity() {
     }
 }
 
-/// Called from the 500 ms watcher: re-assert the wanted affinity if a style change dropped it.
-/// (Extra docks re-assert their own on every pass of their capture thread.)
-pub fn verify_affinity() {
-    apply_affinity();
-}
-
 fn shot_active() -> bool {
     SHOT_UNTIL.lock().is_some()
 }
@@ -515,7 +509,7 @@ fn extra_loop(label: String, slot: Arc<ExtraSlot>) {
         // Extra docks follow the desktop at 60 fps like the main one (frames identical to the last are still dropped,
         // so a still wallpaper costs nothing); eco mode keeps them at 15 (an animated wallpaper re-reads, sends and
         // re-blurs a frame every tick: ~40 % of one core at 30 fps in a debug build).
-        let budget = capture_interval(crate::win32::os::eco(), published);
+        let budget = capture_interval(crate::win32::power::battery_saver(), published);
         if let Some(rest) = budget.checked_sub(started.elapsed()) {
             std::thread::sleep(rest);
         }
@@ -1029,7 +1023,7 @@ pub fn start(sink: Sink) {
                 unsafe {
                     let _ = cap.duplication.ReleaseFrame();
                 }
-                let frame_budget = capture_interval(crate::win32::os::eco(), published);
+                let frame_budget = capture_interval(crate::win32::power::battery_saver(), published);
                 let spent = started.elapsed();
                 if spent < frame_budget {
                     std::thread::sleep(frame_budget - spent);

@@ -2,6 +2,12 @@
 
 Ogni sezione `## <versione>` è mostrata nell'app (Impostazioni › Info) al primo avvio dopo l'aggiornamento a quella versione. Una voce per riga, con il trattino.
 
+## 3.0.49
+- Lucent Stage: il brano a tutto schermo, con il video musicale (muto, l’audio resta quello del lettore), le parole mentre vengono cantate, l’orologio di vetro da spostare e allungare, i brani precedenti e successivi. Si apre con il pulsante a due frecce nel riquadro della musica e nel lettore staccato grande; Esc lo chiude. Barra, notch e finestre mobili gli lasciano lo schermo.
+- Impostazioni › Musica: Lucent Stage può stare dietro le icone del desktop mentre suona la musica. È spento finché non lo attivi.
+- Testi delle canzoni: oltre a lrclib.net vengono chiesti ad altri servizi gratuiti, quindi ci sono per più brani e spesso si illuminano parola per parola nella barra, nella notch e nel lettore staccato. A questi servizi vengono inviati artista, titolo, album e durata, solo se «Mostra il testo» è attivo o mentre Stage è aperto.
+- Un brano saltato non fa più sparire il testo di quello in corso, e un testo non trovato al primo tentativo viene chiesto di nuovo.
+
 ## 3.0.47
 - Dopo aver bloccato il PC con Win+L, il primo tocco del tasto Windows apre di nuovo il menu Lucent. Prima apriva Start di Windows, e fino ad allora anche Alt+Tab restava quello di Windows.
 - Se il file dei dati è danneggiato e non si può più leggere, Lucent lo mette da parte, riparte con uno nuovo e ti avvisa. Prima non si avviava più, senza alcun messaggio.

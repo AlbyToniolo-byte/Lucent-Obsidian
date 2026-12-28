@@ -192,6 +192,8 @@ pub enum Act {
     WeatherPlace(String, f64, f64),
     /// Bring Liner forward, or start it.
     OpenLiner,
+    /// The full-screen player, opened or closed (`stage`).
+    Stage,
     /// Read a note; answered as the topic `note:<id>` (a string).
     LoadNote(String),
     /// Every indexed app, A to Z (`apps:all`, the Start menu list).
@@ -459,8 +461,50 @@ fn slow(name: &str, f: impl FnOnce() + Send + 'static) {
     let _ = std::thread::Builder::new().name(format!("lucent-act-{name}")).spawn(f);
 }
 
-/// Lyrics already fetched this session, by `lyrics_key` (an empty list = LRCLIB has none).
-static LYRICS: std::sync::LazyLock<std::sync::Mutex<HashMap<String, Value>>> = std::sync::LazyLock::new(Default::default);
+/// Lyrics already fetched this session, by `lyrics_key` and length. Never an empty list: a new song can come with the old
+/// one's length for a moment, or the services be slow, and it would stay without words until Lucent restarts.
+static LYRICS: std::sync::LazyLock<std::sync::Mutex<HashMap<(String, i64), Value>>> = std::sync::LazyLock::new(Default::default);
+
+/// A track's timed lines as JSON, fetched once per session.
+pub(crate) async fn track_lyrics(source: &str, artist: &str, title: &str, album: &str, dur_ms: i64, early: lucent_core::providers::lyrics::Early<'_>) -> Result<Value, String> {
+    let key = (lyrics_key(artist, title), dur_ms / 1000);
+    if let Some(lines) = LYRICS.lock().ok().and_then(|c| c.get(&key).cloned()) {
+        return Ok(lines);
+    }
+    let ask = || lucent_core::providers::lyrics::fetch_for(source, artist, title, album, dur_ms, early);
+    let lines = match ask().await {
+        Ok(lines) => lines,
+        // The services are now and then too busy to answer: a song is worth asking twice.
+        Err(_) => {
+            tokio::time::sleep(std::time::Duration::from_secs(3)).await;
+            ask().await?
+        }
+    };
+    let cacheable = !lines.is_empty();
+    let lines = value(&lines);
+    if cacheable {
+        if let Ok(mut c) = LYRICS.lock() {
+            // A small cache: the same tracks come back, the rest is cheap to ask again.
+            if c.len() >= 64 {
+                c.clear();
+            }
+            c.insert(key, lines.clone());
+        }
+    }
+    Ok(lines)
+}
+
+/// Asks for the words of the track `m`, once: `asked` holds the track they were last asked for and its length then. Players
+/// may give a new song with the old one's length first: `none` (an answer came, without words) asks again once it is right.
+pub fn ask_lyrics(asked: &mut (String, i64), m: &Value, key: &str, none: bool) -> Option<Act> {
+    let dur_ms = super::data::num(m, "durationMs").unwrap_or(0.0).round() as i64;
+    if key == asked.0 && !(none && dur_ms / 1000 != asked.1 / 1000) {
+        return None;
+    }
+    *asked = (key.to_string(), dur_ms);
+    let of = |k: &str| super::data::text(m, k).to_string();
+    Some(Act::Lyrics(of("artist"), of("title"), of("album"), dur_ms, of("sourceApp")))
+}
 
 /// The track a `lyrics` answer belongs to.
 pub fn lyrics_key(artist: &str, title: &str) -> String {
@@ -501,7 +545,7 @@ fn boost(host: &HostRef) {
 static FAILURES: OnceLock<HostRef> = OnceLock::new();
 
 /// A failed act: stderr and `act:failed` (a warning toast).
-fn report(what: &str, r: Result<(), String>) {
+pub(crate) fn report(what: &str, r: Result<(), String>) {
     if let Err(e) = r {
         eprintln!("lucent-obsidian: {what} failed: {e}");
         lucent_core::diagnostics::note(what, "error", &e);
@@ -712,34 +756,26 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
         Act::ClipDelete(id) => emit("clipboard:changed", value(&clipboard::delete(id))),
         Act::ClipClear => emit("clipboard:changed", value(&clipboard::clear())),
         Act::Lyrics(artist, title, album, dur_ms, source) => {
+            // The bar, the notch and the floating player ask for the same song at once: one request, all hear its answer.
+            static ASKED: std::sync::Mutex<Vec<(String, i64)>> = std::sync::Mutex::new(Vec::new());
             let key = lyrics_key(&artist, &title);
-            if let Some(lines) = LYRICS.lock().ok().and_then(|c| c.get(&key).cloned()) {
-                emit("lyrics", serde_json::json!({ "key": key, "lines": lines }));
-                return;
+            let id = (key.clone(), dur_ms / 1000);
+            {
+                let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
+                if asked.contains(&id) {
+                    return;
+                }
+                asked.push(id.clone());
             }
             let host = host.clone();
             rt.spawn(async move {
-                let lines = match lucent_core::providers::lyrics::fetch_for(&source, &artist, &title, &album, dur_ms).await {
-                    Ok(l) => l,
-                    Err(e) => {
-                        // Offline or LRCLIB down: no line, retried on the next track.
-                        eprintln!("lucent-obsidian: lyrics: {e}");
-                        return;
-                    }
-                };
-                let is_spotifast = lucent_core::providers::spotifast::is_spotifast_aumid(&source);
-                let cacheable = !lines.is_empty() || !is_spotifast;
-                let lines = value(&lines);
-                if cacheable {
-                    if let Ok(mut c) = LYRICS.lock() {
-                        // A small cache: the same tracks come back, the rest is cheap to ask again.
-                        if c.len() >= 64 {
-                            c.clear();
-                        }
-                        c.insert(key.clone(), lines.clone());
-                    }
+                let lines = track_lyrics(&source, &artist, &title, &album, dur_ms, &|_| ()).await;
+                ASKED.lock().unwrap_or_else(|e| e.into_inner()).retain(|a| *a != id);
+                match lines {
+                    Ok(lines) => host.emit("lyrics", serde_json::json!({ "key": key, "lines": lines })),
+                    // Offline or the services down: no line, retried on the next track.
+                    Err(e) => eprintln!("lucent-obsidian: lyrics: {e}"),
                 }
-                host.emit("lyrics", serde_json::json!({ "key": key, "lines": lines }));
             });
         }
         Act::CopyText(t) => report("copy", clipboard::copy_text(&t)),
@@ -871,6 +907,7 @@ fn run(act: Act, host: &HostRef, rt: &tokio::runtime::Handle, poller: &Poller) {
             emit(&format!("note:{id}"), Value::String(text));
         }
         Act::LoadNote(id) => emit(&format!("note:{id}"), Value::String(host.db().get_note(&id))),
+        Act::Stage => crate::stage::toggle(host, rt),
         Act::OpenLiner => slow("liner", || report("liner", lucent_core::win32::liner::focus_or_launch().map(drop))),
         Act::Poke(n) => poller.now(n),
         Act::Refresh(id) => refresh(host, rt, &id),

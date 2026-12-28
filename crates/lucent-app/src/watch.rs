@@ -12,9 +12,12 @@ use lucent_core::win32::dock::{
     d3d_fullscreen, foreground_info, in_edge_gap, near_any, should_hide_for,
 };
 use parking_lot::Mutex;
-use windows::Win32::Foundation::{LPARAM, POINT, RECT};
+use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
+use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, HDC, HMONITOR};
-use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, IsIconic, IsWindowVisible};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GWL_EXSTYLE, GetForegroundWindow, GetWindowLongPtrW, IsIconic, IsWindowVisible, IsZoomed, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+};
 use windows::core::BOOL;
 use winit::event_loop::EventLoopProxy;
 
@@ -28,7 +31,7 @@ const MONITOR_POLL: Duration = Duration::from_millis(500);
 /// Cursor polls stay fast within this many physical px of a dock (as the Tauri watcher's `POLL_NEAR_PX`).
 const NEAR_PX: i32 = 240;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Event {
     /// Dock `index` is behind a fullscreen app on its monitor (true) or not any more.
     Fullscreen(usize, bool),
@@ -45,6 +48,8 @@ pub enum Event {
     Maximized(usize, bool),
     /// « Mode jeu »: a game is in front (every dock steps back, Lucent goes quiet) or not any more.
     Game(bool),
+    /// The screen Lucent Stage has for itself now (`stage_alone`): what floats there steps back.
+    Stage(Option<RECT>),
 }
 
 /// What the watcher knows of one dock (screen physical px), kept current by the event loop.
@@ -179,6 +184,142 @@ fn still_covers(hwnd: isize, monitor: RECT) -> bool {
     (unsafe { IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool() }) && should_hide_for(foreground_info(h).as_ref(), monitor, true)
 }
 
+/// Another program (the taskbar and Alt+Tab too) is in front on `monitor`, over Lucent Stage when it is open there.
+fn app_over(fg: Option<&ForegroundInfo>, monitor: RECT) -> bool {
+    fg.is_some_and(|f| !f.own_process && f.monitor == monitor)
+}
+
+/// Lucent Stage has `monitor` for itself: the bar leaves it. A menu of ours takes the focus as it opens: with Lucent in front
+/// (but Stage), or nothing, the last answer stands (`was`), else the menu hid its own bar and closed at once.
+fn stage_alone(was: bool, covers: bool, fg: Option<&ForegroundInfo>, monitor: RECT) -> bool {
+    covers && if fg.is_none_or(|f| f.own_process && f.class != crate::stage::CLASS) { was } else { !app_over(fg, monitor) }
+}
+
+/// A fullscreen app is in front on `monitor`.
+fn fullscreen_in_front(monitor: RECT) -> bool {
+    let fg = foreground_info(unsafe { GetForegroundWindow() });
+    should_hide_for(fg.as_ref(), monitor, fg.is_some() && d3d_fullscreen())
+}
+
+/// Nothing of the desktop shows on `monitor`: a fullscreen app, a maximized one, or snapped ones side by side.
+pub fn desktop_covered(monitor: RECT) -> bool {
+    fullscreen_in_front(monitor) || any_maximized_on(monitor) || any_snapped_on(monitor)
+}
+
+fn any_maximized_on(monitor: RECT) -> bool {
+    struct Ctx {
+        monitor: RECT,
+        found: bool,
+    }
+    unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let ctx = unsafe { &mut *(lparam.0 as *mut Ctx) };
+        unsafe {
+            if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() || !IsZoomed(hwnd).as_bool() {
+                return BOOL(1);
+            }
+            let mut cloaked = 0u32;
+            let _ = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &mut cloaked as *mut u32 as *mut _, std::mem::size_of::<u32>() as u32);
+            if cloaked != 0 {
+                return BOOL(1);
+            }
+        }
+        if let Some(info) = foreground_info(hwnd) {
+            if !desktop_in_front(Some(&info)) && !info.wallpaper && info.monitor == ctx.monitor {
+                ctx.found = true;
+                return BOOL(0);
+            }
+        }
+        BOOL(1)
+    }
+    let mut ctx = Ctx { monitor, found: false };
+    unsafe {
+        let _ = EnumWindows(Some(cb), LPARAM(&mut ctx as *mut Ctx as isize));
+    }
+    ctx.found
+}
+
+fn covers_split(rects: &[RECT], monitor: RECT) -> bool {
+    let mw = (monitor.right - monitor.left) as i64;
+    let mh = (monitor.bottom - monitor.top) as i64;
+    if mw <= 0 || mh <= 0 || rects.len() < 2 {
+        return false;
+    }
+    let min_h = (mh * 40) / 100;
+    let clipped: Vec<RECT> = rects
+        .iter()
+        .filter_map(|r| {
+            let l = r.left.max(monitor.left);
+            let t = r.top.max(monitor.top);
+            let right = r.right.min(monitor.right);
+            let b = r.bottom.min(monitor.bottom);
+            (right > l && (b - t) as i64 >= min_h).then_some(RECT { left: l, top: t, right, bottom: b })
+        })
+        .collect();
+    if clipped.len() < 2 {
+        return false;
+    }
+    let mut xs: Vec<i32> = clipped.iter().flat_map(|r| [r.left, r.right]).collect();
+    xs.sort_unstable();
+    xs.dedup();
+    let mut covered: i64 = 0;
+    for w in xs.windows(2) {
+        let (x0, x1) = (w[0], w[1]);
+        let mut ys: Vec<(i32, i32)> = clipped.iter().filter(|r| r.left <= x0 && r.right >= x1).map(|r| (r.top, r.bottom)).collect();
+        if ys.is_empty() {
+            continue;
+        }
+        ys.sort_unstable();
+        let (mut cur_t, mut cur_b) = ys[0];
+        let mut y_span: i64 = 0;
+        for (t, b) in ys.into_iter().skip(1) {
+            if t <= cur_b {
+                cur_b = cur_b.max(b);
+            } else {
+                y_span += (cur_b - cur_t) as i64;
+                (cur_t, cur_b) = (t, b);
+            }
+        }
+        y_span += (cur_b - cur_t) as i64;
+        covered += (x1 - x0) as i64 * y_span;
+    }
+    covered * 100 >= mw * mh * 85
+}
+
+fn any_snapped_on(monitor: RECT) -> bool {
+    struct Ctx {
+        monitor: RECT,
+        rects: Vec<RECT>,
+    }
+    unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let ctx = unsafe { &mut *(lparam.0 as *mut Ctx) };
+        unsafe {
+            if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
+                return BOOL(1);
+            }
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
+            if ex & (WS_EX_TOOLWINDOW.0 | WS_EX_TRANSPARENT.0) != 0 {
+                return BOOL(1);
+            }
+            let mut cloaked = 0u32;
+            let _ = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &mut cloaked as *mut u32 as *mut _, std::mem::size_of::<u32>() as u32);
+            if cloaked != 0 {
+                return BOOL(1);
+            }
+        }
+        if let Some(info) = foreground_info(hwnd) {
+            if !desktop_in_front(Some(&info)) && !info.wallpaper && info.monitor == ctx.monitor {
+                ctx.rects.push(info.rect);
+            }
+        }
+        BOOL(1)
+    }
+    let mut ctx = Ctx { monitor, rects: Vec::new() };
+    unsafe {
+        let _ = EnumWindows(Some(cb), LPARAM(&mut ctx as *mut Ctx as isize));
+    }
+    covers_split(&ctx.rects, monitor)
+}
+
 fn run<E: From<Event> + std::fmt::Debug>(state: Arc<Mutex<State>>, poke: Receiver<()>, proxy: EventLoopProxy<E>) {
     let send = |e: Event| proxy.send_event(e.into()).is_ok();
     let (mut generation, mut per): (u64, Vec<PerDock>) = (u64::MAX, Vec::new());
@@ -186,6 +327,7 @@ fn run<E: From<Event> + std::fmt::Debug>(state: Arc<Mutex<State>>, poke: Receive
     let mut last_tick = Instant::now();
     let mut was_gaming = false;
     let mut followed: Option<RECT> = None;
+    let mut staged: Option<RECT> = None;
     loop {
         let (docks, auto_hide, hide_full, edge, desktop_only, reveal, game_mode, visible_on_desktop, keep_others) = {
             let mut s = state.lock();
@@ -236,6 +378,15 @@ fn run<E: From<Event> + std::fmt::Debug>(state: Arc<Mutex<State>>, poke: Receive
                 return;
             }
         }
+        // Lucent Stage over one of the screens, the bar's or not.
+        let stage = monitors.iter().map(|&(left, top, right, bottom)| RECT { left, top, right, bottom }).find(|m| crate::stage::covers(*m));
+        let stage = stage.filter(|m| stage_alone(staged == Some(*m), true, fg.as_ref(), *m));
+        if stage != staged {
+            staged = stage;
+            if !send(Event::Stage(stage)) {
+                return;
+            }
+        }
         for (i, (d, st)) in docks.iter().zip(per.iter_mut()).enumerate() {
             let mut full = hide_full && should_hide_for(fg.as_ref(), d.monitor, d3d);
             full |= gaming && (!keep_others || fg.as_ref().is_some_and(|f| f.monitor == d.monitor));
@@ -267,6 +418,9 @@ fn run<E: From<Event> + std::fmt::Debug>(state: Arc<Mutex<State>>, poke: Receive
             } else {
                 st.peek = false;
                 st.dwell.reset();
+            }
+            if stage == Some(d.monitor) {
+                (full, st.peek) = (true, false);
             }
             // Never behind a fullscreen app: only a dock on screen is put back over the taskbar.
             if !full && d.hwnd != 0 && crate::overlay::keep_above_taskbar(windows::Win32::Foundation::HWND(d.hwnd as *mut _), d.window) {
@@ -346,6 +500,25 @@ mod tests {
     fn fg(class: &str, rect: RECT, zoomed: bool) -> ForegroundInfo {
         let monitor = RECT { left: 0, top: 0, right: 1920, bottom: 1080 };
         ForegroundInfo { class: class.into(), own_process: false, zoomed, has_caption: true, has_thick_frame: true, rect, monitor, game: false, wallpaper: false }
+    }
+
+    #[test]
+    fn stage_keeps_its_screen_until_an_app_comes_over_it() {
+        let (here, there) = (RECT { left: 0, top: 0, right: 1920, bottom: 1080 }, RECT { left: 1920, top: 0, right: 3840, bottom: 1080 });
+        let app = |monitor, own_process| ForegroundInfo { monitor, own_process, ..fg("App", here, false) };
+        let stage = ForegroundInfo { class: crate::stage::CLASS.into(), ..app(here, true) };
+        let mut alone = false;
+        let mut step = |covers, fg: Option<&ForegroundInfo>| {
+            alone = stage_alone(alone, covers, fg, here);
+            alone
+        };
+        assert!(step(true, Some(&stage)));
+        assert!(step(true, Some(&app(there, false))), "working on the other screen");
+        assert!(step(true, Some(&app(here, true))), "the menu over Stage alone: the bar shows for it only");
+        assert!(!step(true, Some(&app(here, false))));
+        assert!(!step(true, None) && !step(true, Some(&app(here, true))), "the menu opened over that app takes the focus: its bar stays");
+        assert!(step(true, Some(&stage)));
+        assert!(!step(false, Some(&stage)), "closed");
     }
 
     #[test]

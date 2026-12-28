@@ -154,6 +154,8 @@ enum Label {
     Native(Text),
     /// Proper names (accounts, brands).
     Raw(&'static str),
+    /// French, English (`i18n::bi`).
+    Bi(&'static str, &'static str),
     /// « Clock {n} ».
     Clock(usize),
     /// The control takes the whole row.
@@ -166,6 +168,7 @@ impl Label {
             Label::Key(k) => tr(lang, k).to_string(),
             Label::Native(t) => native(lang, t).to_string(),
             Label::Raw(s) => s.to_string(),
+            Label::Bi(fr, en) => lucent_core::i18n::bi(lang, fr, en).to_string(),
             Label::Clock(n) => ui_fill(lang, "settings.clockN", &[("n", &(n + 1).to_string())]),
             Label::None => String::new(),
         }
@@ -1192,6 +1195,7 @@ fn build() -> Table {
     b.row(K("sysmenu.ambiance"), Some("settings.ambianceHintUi"), toggle!(music_ambiance));
     b.row(K("settings.showLyrics"), Some("settings.showLyricsHint"), toggle!(show_lyrics));
     b.row(K("settings.accentControls"), None, toggle!(accent_controls));
+    b.row(Label::Bi("Lucent Stage en fond d'écran quand une musique joue", "Lucent Stage as the wallpaper while music plays"), None, toggle!(stage_wallpaper));
     b.row(K("settings.volumeStep"), None, Ctl::Slider { get: |s| s.volume_step, set: |s, v| s.volume_step = v, min: 1.0, max: 20.0, step: 1.0, fmt: |_, v| format!("{} %", v.round()) });
 
     // ------------------------------------------------ Gaming

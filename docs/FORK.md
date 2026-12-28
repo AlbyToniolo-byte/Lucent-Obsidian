@@ -82,7 +82,8 @@ The UI follows the **WinGlass** fork's look. Upstream restyles of these areas ar
 - Going to another screen of the same graphics card, the bar's window moves there (`move_bar`, `Bar::move_to` / `arrive`
   in main.rs) on the first picture of its new background, instead of being made again. It first slides away where it is
   (`Bar::leave`, `App::depart`) while that background is captured, then slides in. Before (2026-12-23), a bar that was
-  hidden left the capture paused: its glass came only after the 1.5 s fallback.
+  hidden left the capture paused: its glass came only after the 1.5 s fallback. It presents an empty picture before the jump
+  (`GlassRenderer::blank`): the last one showed for a moment on the new screen, halfway up at a larger scale (2026-12-28).
 - The bar's visibility rules (auto-hide, fullscreen, game mode, desktop, which screen) are the fork's: `watch.rs` is
   kept as ours on upstream merges. Upstream 3.0.13–3.0.16 changes there are not taken (see « Not taken »). Taken,
   since they live in core and fix Windows-side bugs: a live wallpaper (Wallpaper Engine, Lively) is never a fullscreen

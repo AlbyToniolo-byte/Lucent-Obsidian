@@ -812,6 +812,10 @@ impl Bar {
         if std::mem::take(&mut self.arriving) {
             self.landed = true;
             let r = self.window_rect;
+            // The bar's last picture on the monitor it leaves would show for a moment on this one, halfway up when this
+            // one has a larger scale.
+            self.renderer.blank();
+            let _ = unsafe { windows::Win32::Graphics::Dwm::DwmFlush() };
             overlay::place(self.hwnd, r);
             self.renderer.resize((r.right - r.left) as u32, (r.bottom - r.top) as u32);
             lucent_core::perf::log(&format!("dock on its new monitor after {:.1}ms", self.made.elapsed().as_secs_f32() * 1e3));

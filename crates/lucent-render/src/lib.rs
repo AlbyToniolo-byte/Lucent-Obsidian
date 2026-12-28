@@ -742,6 +742,28 @@ impl GlassRenderer {
         self.staged(pixels.len());
     }
 
+    /// Present an empty picture, and wait until the card has drawn it. A window's last picture stays on screen, at its top
+    /// left, when the window is moved and made larger, until the next one: before a jump it must be gone.
+    pub fn blank(&mut self) {
+        self.previous = None;
+        let (wgpu::CurrentSurfaceTexture::Success(frame) | wgpu::CurrentSurfaceTexture::Suboptimal(frame)) = self.surface.get_current_texture() else { return };
+        let view = frame.texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut encoder = self.device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: Some("blank") });
+        drop(encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("blank"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations { load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT), store: wgpu::StoreOp::Store },
+            })],
+            ..Default::default()
+        }));
+        self.queue.submit([encoder.finish()]);
+        self.queue.present(frame);
+        let _ = self.device.poll(wgpu::PollType::wait_indefinitely());
+    }
+
     /// A deferred animation needs a retry only if it would change what is on screen.
     pub fn changed(&self, scene: &Scene) -> bool {
         self.previous.as_ref() != Some(scene)

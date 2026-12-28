@@ -285,7 +285,7 @@ const NATIVE_TABLE: &str = include_str!("../../i18n/native.txt");
 
 /// The webview string `key` in `lang`; English when it is missing there, the key itself when nowhere.
 pub fn ui(lang: Lang, key: &'static str) -> &'static str {
-    dictionary(lang).get(key).or_else(|| dictionary(Lang::En).get(key)).copied().unwrap_or(key)
+    ui_dyn(lang, key).unwrap_or(key)
 }
 
 /// A key built at run time (`td` in the WebView: `tier.${key}`): None when no dictionary has it.

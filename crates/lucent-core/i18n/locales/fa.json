@@ -1,6 +1,4 @@
-import type { Dictionary } from "../translations";
-
-export const fa: Dictionary = {
+{
   "widget.day-timeline.name": "خط زمانی روز",
   "widget.day-timeline.desc": "رویدادهای امروز روی یک خط، با نشانگر زمان حال",
   "widget.mic.name": "میکروفون",
@@ -1094,5 +1092,5 @@ export const fa: Dictionary = {
   "palette.noneHung": "همه برنامه‌ها پاسخ می‌دهند",
   "palette.paste": "چسباندن",
   "island.usbAdded": "{name} متصل شد",
-  "island.usbRemoved": "درایو USB جدا شد",
-};
+  "island.usbRemoved": "درایو USB جدا شد"
+}

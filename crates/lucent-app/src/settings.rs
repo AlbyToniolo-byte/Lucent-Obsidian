@@ -370,29 +370,6 @@ fn pct(lang: Lang, v: f64) -> String {
 
 const LANG_CODES: [&str; 16] = ["fr", "en", "es", "de", "tr", "ar", "ja", "pt", "it", "ru", "uk", "ko", "zh", "nl", "fa", "pl"];
 
-/// Each language in its own name (`LANGUAGES` in translations.ts).
-fn lang_name(code: &str) -> &'static str {
-    match code {
-        "fr" => "Français",
-        "en" => "English",
-        "es" => "Español",
-        "de" => "Deutsch",
-        "tr" => "Türkçe",
-        "ar" => "العربية",
-        "ja" => "日本語",
-        "pt" => "Português",
-        "it" => "Italiano",
-        "ru" => "Русский",
-        "uk" => "Українська",
-        "ko" => "한국어",
-        "zh" => "简体中文",
-        "nl" => "Nederlands",
-        "fa" => "فارسی",
-        "pl" => "Polski",
-        _ => "",
-    }
-}
-
 /// The solid colours (« Colore pieno »): the stones, then the brighter ones from before them (Lucent 2.x, « 2.x »).
 const THEMES: [&str; 18] = [
     "beige", "obsidian", "cobalt", "purple", "teal", "frost", "rose", "orange", "cerulean",
@@ -1078,7 +1055,7 @@ fn build() -> Table {
     );
 
     b.sec(K("settings.group.general"), None);
-    b.row(K("settings.language"), Some("settings.languageHint"), seg(&LANG_CODES, |s| Lang::parse(&s.language).code().into(), |s, v| s.language = v.into(), |_, v| lang_name(v).into()));
+    b.row(K("settings.language"), Some("settings.languageHint"), seg(&LANG_CODES, |s| Lang::parse(&s.language).code().into(), |s, v| s.language = v.into(), |_, v| Lang::parse(v).native_name().into()));
     b.row(K("settings.font"), None, seg(&lucent_render::FONTS, |s| s.font.clone(), |s, v| s.font = v.into(), |_, v| v.into()));
     b.row(
         K("settings.dateFormat"),

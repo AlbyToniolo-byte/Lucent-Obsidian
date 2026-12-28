@@ -1,6 +1,4 @@
-import type { Dictionary } from "../translations";
-
-export const nl: Dictionary = {
+{
   "widget.day-timeline.name": "Dagtijdlijn",
   "widget.day-timeline.desc": "De afspraken van vandaag op een lijn, met een markering voor nu",
   "widget.mic.name": "Microfoon",
@@ -558,8 +556,6 @@ export const nl: Dictionary = {
   "folders.recent": "Recente bestanden",
   "folders.recentShort": "Recent",
   "folders.recycle": "Prullenbak",
-
-  // ------------------------------------------------------------ automation toasts
   "toast.meeting.title": "{title} over {minutes} min",
   "toast.meeting.subtitle": "Om {time}",
   "toast.meeting.action": "Agenda",
@@ -584,8 +580,6 @@ export const nl: Dictionary = {
   "toast.test.renewal": "Verlengingsmelding getoond",
   "toast.test.sampleMeeting": "Ontwerpreview",
   "toast.test.sampleRenewal": "Figma-abonnement",
-
-  // ------------------------------------------------------------ settings
   "settings.title": "Instellingen",
   "settings.tab.general": "Dock en taakbalk",
   "settings.tab.accounts": "Accounts en sleutels",
@@ -593,7 +587,6 @@ export const nl: Dictionary = {
   "settings.tab.integrations": "Integraties",
   "settings.tab.automations": "Automatiseringen",
   "settings.tab.advanced": "Geavanceerd",
-
   "settings.language": "Taal / Language",
   "settings.languageHint": "Wordt direct toegepast op het dock, de menu's en de meldingen",
   "settings.surface": "Oppervlak",
@@ -624,7 +617,6 @@ export const nl: Dictionary = {
   "settings.taskbar.hintHidden": "Verborgen op elk scherm",
   "settings.taskbar.hintAutoHide": "Schuift buiten beeld tot je de rand aanwijst",
   "settings.taskbar.hintKeep": "Blijft ongewijzigd",
-
   "settings.keysNotice": "Sleutels worden versleuteld met Windows DPAPI voor jouw gebruikersaccount en verlaten deze pc nooit, behalve naar de dienst die je instelt.",
   "settings.aiLimits": "Gebruikslimieten van AI",
   "settings.localCli": "Lokale CLI-aanmeldgegevens gebruiken",
@@ -637,7 +629,6 @@ export const nl: Dictionary = {
   "settings.status.simulated": "Gesimuleerd",
   "settings.status.unconfigured": "Niet ingesteld",
   "settings.refreshNow": "Nu vernieuwen",
-
   "account.claude.session": "sessionKey-cookie van claude.ai",
   "account.claude.oauth": "of OAuth-token van Claude Code",
   "account.claude.note": "Gebruikslimieten komen van Claudes eigen gebruiks-endpoint (geen officiële openbare API).",
@@ -688,7 +679,6 @@ export const nl: Dictionary = {
   "steam.hideOffline": "Offline vrienden verbergen",
   "account.steam.key": "Steam Web API-sleutel (steamcommunity.com/dev/apikey)",
   "account.steam.id": "Je SteamID64 (vriendenlijst moet openbaar zijn)",
-
   "settings.ics": "Privé ICS- / iCal-feeds",
   "settings.icsDesc": "Google Agenda: Instellingen › je agenda › Geheim adres in iCal-indeling. Outlook: Agenda publiceren › ICS. iCloud: Delen › Openbare agenda (webcal:// mag ook). Eén URL per regel.",
   "settings.icsStored": "Feeds worden versleuteld opgeslagen. Plak nieuwe URL's om ze te vervangen.",
@@ -696,7 +686,6 @@ export const nl: Dictionary = {
   "settings.removeFeeds": "Feeds verwijderen",
   "settings.upcomingEvents": "{count} komende afspraken",
   "settings.simulationMode": "Simulatiemodus",
-
   "settings.handles": "Accounts en gebruikersnamen",
   "settings.leetcodeUser": "LeetCode-gebruikersnaam",
   "settings.githubUser": "GitHub-gebruikersnaam",
@@ -732,7 +721,6 @@ export const nl: Dictionary = {
   "settings.clockN": "Klok {n}",
   "settings.pomodoro": "Pomodoro",
   "settings.pomodoroMinutes": "Minuten focus / pauze",
-
   "settings.rule1": "Muziek automatisch pauzeren voor een vergadering",
   "settings.rule1Desc": "Pauzeert wat er speelt (ook Liner) en toont de vergadering als een afspraak bijna begint.",
   "settings.minutesBefore": "Minuten voor de start",
@@ -751,7 +739,6 @@ export const nl: Dictionary = {
   "settings.keywords": "Trefwoorden",
   "settings.resetHistory": "Geschiedenis van automatiseringen wissen",
   "settings.resetHistoryHint": "Laat al afgegane herinneringen en mijlpalen opnieuw afgaan",
-
   "settings.testing": "Testen",
   "settings.simulation": "Simulatiemodus",
   "settings.simulationHint": "Elke externe widget gebruikt realistische lokale gegevens, zonder netwerk of sleutels. Waarden verschuiven zodat automatiseringen afgaan.",
@@ -759,11 +746,9 @@ export const nl: Dictionary = {
   "settings.dndHint": "Dempt de meldingen van Lucent (systeemmeldingen blijven zichtbaar)",
   "settings.clearHint": "Verwijdert de achtergrond van de balk; elke widget houdt zijn eigen capsule",
   "settings.ambianceHint": "Kleurt een zachte gloed achter de balk op basis van de hoes van het nummer dat speelt",
-
   "preview.label": "Vensters van {name}",
   "preview.close": "{title} sluiten",
   "preview.minimized": "Geminimaliseerd",
-
   "sysmenu.button": "Start en systeem",
   "sysmenu.title": "Systeem",
   "sysmenu.searchPlaceholder": "Apps zoeken",
@@ -1107,5 +1092,5 @@ export const nl: Dictionary = {
   "palette.noneHung": "Alle apps reageren",
   "palette.paste": "Plakken",
   "island.usbAdded": "{name} aangesloten",
-  "island.usbRemoved": "USB-station verwijderd",
-};
+  "island.usbRemoved": "USB-station verwijderd"
+}

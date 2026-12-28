@@ -1,6 +1,4 @@
-import type { Dictionary } from "../translations";
-
-export const uk: Dictionary = {
+{
   "widget.day-timeline.name": "Стрічка дня",
   "widget.day-timeline.desc": "Сьогоднішні події на одній лінії з позначкою поточного моменту",
   "widget.mic.name": "Мікрофон",
@@ -1094,5 +1092,5 @@ export const uk: Dictionary = {
   "setup.dock.title": "Розмір дока та ігри",
   "setup.dock.subtitle": "Виберіть розмір панелі та її поведінку в повноекранному режимі.",
   "setup.fullscreen.label": "Приховувати панель, коли застосунок або гра в повноекранному режимі",
-  "setup.fullscreen.hint": "Приховує Lucent у повноекранних застосунках та іграх у вікні без рамки, як-от Valorant: різкий рух миші вниз ніколи не викличе панель.",
-};
+  "setup.fullscreen.hint": "Приховує Lucent у повноекранних застосунках та іграх у вікні без рамки, як-от Valorant: різкий рух миші вниз ніколи не викличе панель."
+}

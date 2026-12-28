@@ -1,6 +1,4 @@
-import type { Dictionary } from "../translations";
-
-export const pt: Dictionary = {
+{
   "widget.day-timeline.name": "Linha do dia",
   "widget.day-timeline.desc": "Os eventos de hoje em uma linha, com um marcador do agora",
   "widget.mic.name": "Microfone",
@@ -1094,5 +1092,5 @@ export const pt: Dictionary = {
   "palette.noneHung": "Todos os apps estão respondendo",
   "palette.paste": "Colar",
   "island.usbAdded": "{name} conectado",
-  "island.usbRemoved": "Unidade USB removida",
-};
+  "island.usbRemoved": "Unidade USB removida"
+}

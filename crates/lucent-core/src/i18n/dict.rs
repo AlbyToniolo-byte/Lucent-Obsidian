@@ -1,100 +1,34 @@
-//! The webview dictionaries (`src/i18n`) at run time: the native widgets look strings up by the same keys, so a
-//! wording change in the TS dictionaries reaches both docks. Each language is parsed once, when first asked for.
+//! Bundled UI dictionaries, decoded once per language on first use.
 
 use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use super::Lang;
 
-/// `"key": "value"` pairs of one TS object literal starting at `start` and ending at the first
-/// line that is just `}` / `};` (values keep their TS escapes; see `unescape`).
-pub(crate) fn pairs(src: &str, start: &str) -> Vec<(String, String)> {
-    let from = src.find(start).unwrap_or_else(|| panic!("{start} not found")) + start.len();
-    let body = &src[from..from + src[from..].find("\n}").expect("object end")];
-    let mut strings = Vec::new(); // (literal, followed by ':')
-    let mut chars = body.char_indices().peekable();
-    while let Some((i, c)) = chars.next() {
-        if c != '"' {
-            continue;
-        }
-        let mut end = i + 1;
-        while let Some((j, c)) = chars.next() {
-            end = j;
-            if c == '\\' {
-                chars.next();
-            } else if c == '"' {
-                break;
-            }
-        }
-        let colon = body[end + 1..].trim_start().starts_with(':');
-        strings.push((body[i + 1..end].to_string(), colon));
-    }
-    let mut out = Vec::new();
-    let mut it = strings.into_iter();
-    while let Some((s, colon)) = it.next() {
-        if colon {
-            out.push((s, it.next().expect("value").0));
-        }
-    }
-    out
-}
-
-/// The escapes of a TS string literal: `\"`, `\\`, `\n`, `\t`, `\uXXXX`, `\u{…}`.
-pub(crate) fn unescape(s: &str) -> String {
-    let mut out = String::with_capacity(s.len());
-    let mut it = s.chars().peekable();
-    while let Some(c) = it.next() {
-        if c != '\\' {
-            out.push(c);
-            continue;
-        }
-        match it.next() {
-            Some('n') => out.push('\n'),
-            Some('t') => out.push('\t'),
-            Some('u') => {
-                let hex: String = if it.peek() == Some(&'{') {
-                    it.next();
-                    it.by_ref().take_while(|&c| c != '}').collect()
-                } else {
-                    it.by_ref().take(4).collect()
-                };
-                if let Some(ch) = u32::from_str_radix(&hex, 16).ok().and_then(char::from_u32) {
-                    out.push(ch);
-                }
-            }
-            Some(other) => out.push(other),
-            None => {}
-        }
-    }
-    out
-}
-
-fn source(lang: Lang) -> (&'static str, &'static str) {
-    const BASE: &str = include_str!("../../i18n/translations.ts");
+pub(super) fn source(lang: Lang) -> &'static str {
     match lang {
-        Lang::Fr => (BASE, "const fr: Dictionary = {"),
-        Lang::En => (BASE, "const en = {"),
-        Lang::Es => (include_str!("../../i18n/locales/es.ts"), "= {"),
-        Lang::De => (include_str!("../../i18n/locales/de.ts"), "= {"),
-        Lang::Tr => (include_str!("../../i18n/locales/tr.ts"), "= {"),
-        Lang::Ar => (include_str!("../../i18n/locales/ar.ts"), "= {"),
-        Lang::Ja => (include_str!("../../i18n/locales/ja.ts"), "= {"),
-        Lang::Pt => (include_str!("../../i18n/locales/pt.ts"), "= {"),
-        Lang::It => (include_str!("../../i18n/locales/it.ts"), "= {"),
-        Lang::Ru => (include_str!("../../i18n/locales/ru.ts"), "= {"),
-        Lang::Ko => (include_str!("../../i18n/locales/ko.ts"), "= {"),
-        Lang::Zh => (include_str!("../../i18n/locales/zh.ts"), "= {"),
-        Lang::Nl => (include_str!("../../i18n/locales/nl.ts"), "= {"),
-        Lang::Fa => (include_str!("../../i18n/locales/fa.ts"), "= {"),
-        Lang::Uk => (include_str!("../../i18n/locales/uk.ts"), "= {"),
-        Lang::Pl => (include_str!("../../i18n/locales/pl.ts"), "= {"),
+        Lang::Fr => include_str!("../../i18n/locales/fr.json"),
+        Lang::En => include_str!("../../i18n/locales/en.json"),
+        Lang::Es => include_str!("../../i18n/locales/es.json"),
+        Lang::De => include_str!("../../i18n/locales/de.json"),
+        Lang::Tr => include_str!("../../i18n/locales/tr.json"),
+        Lang::Ar => include_str!("../../i18n/locales/ar.json"),
+        Lang::Ja => include_str!("../../i18n/locales/ja.json"),
+        Lang::Pt => include_str!("../../i18n/locales/pt.json"),
+        Lang::It => include_str!("../../i18n/locales/it.json"),
+        Lang::Ru => include_str!("../../i18n/locales/ru.json"),
+        Lang::Ko => include_str!("../../i18n/locales/ko.json"),
+        Lang::Zh => include_str!("../../i18n/locales/zh.json"),
+        Lang::Nl => include_str!("../../i18n/locales/nl.json"),
+        Lang::Fa => include_str!("../../i18n/locales/fa.json"),
+        Lang::Uk => include_str!("../../i18n/locales/uk.json"),
+        Lang::Pl => include_str!("../../i18n/locales/pl.json"),
     }
 }
 
-type Dict = HashMap<&'static str, &'static str>;
+pub(super) type Dict = HashMap<&'static str, String>;
 
-/// Strings only the native dock has (no WebView page shows them yet): `(key, English, French)`. A webview dictionary
-/// that has the key wins; the other languages are in `i18n/native.txt`.
+/// Extra native labels. The bundled dictionary takes precedence.
 pub const NATIVE: &[(&str, &str, &str)] = &[
     ("menu.pinStart", "Pin to Start menu", "Épingler au menu Démarrer"),
     ("settings.cleanGlass", "Clean glass", "Verre épuré"),
@@ -254,18 +188,12 @@ pub const NATIVE: &[(&str, &str, &str)] = &[
     ("settings.minimizedOpacity", "Visibility of minimized apps", "Visibilité des applications réduites"),
 ];
 
-/// Values are leaked: a dictionary lives for the whole process (one per language used, about 100 KB).
 fn dictionary(lang: Lang) -> &'static Dict {
     static DICTS: [OnceLock<Dict>; 16] = [const { OnceLock::new() }; 16];
     DICTS[lang as usize].get_or_init(|| {
-        let (src, start) = source(lang);
-        let mut d: Dict = pairs(src, start).into_iter().map(|(k, v)| (&*Box::leak(k.into_boxed_str()), &*Box::leak(unescape(&v).into_boxed_str()))).collect();
+        let mut d: Dict = serde_json::from_str(source(lang)).expect("invalid bundled translations");
         for &(k, en, fr) in NATIVE {
-            match lang {
-                Lang::Fr => d.entry(k).or_insert(fr),
-                Lang::En => d.entry(k).or_insert(en),
-                _ => d.entry(k).or_insert_with(|| bi(lang, fr, en)),
-            };
+            d.entry(k).or_insert_with(|| bi(lang, fr, en).to_owned());
         }
         d
     })
@@ -283,14 +211,14 @@ pub fn bi(lang: Lang, fr: &'static str, en: &'static str) -> &'static str {
 
 const NATIVE_TABLE: &str = include_str!("../../i18n/native.txt");
 
-/// The webview string `key` in `lang`; English when it is missing there, the key itself when nowhere.
+/// The UI string `key` in `lang`; English when it is missing there, the key itself when nowhere.
 pub fn ui(lang: Lang, key: &'static str) -> &'static str {
     ui_dyn(lang, key).unwrap_or(key)
 }
 
 /// A key built at run time (`td` in the WebView: `tier.${key}`): None when no dictionary has it.
 pub fn ui_dyn(lang: Lang, key: &str) -> Option<&'static str> {
-    dictionary(lang).get(key).or_else(|| dictionary(Lang::En).get(key)).copied()
+    dictionary(lang).get(key).or_else(|| dictionary(Lang::En).get(key)).map(String::as_str)
 }
 
 /// `ui` with its `{name}` placeholders filled.
@@ -322,12 +250,11 @@ mod tests {
     }
 
     #[test]
-    fn runtime_lookup_reads_the_webview_dictionaries() {
+    fn runtime_lookup_reads_bundled_dictionaries() {
         assert_eq!(ui(Lang::En, "volume.title"), "Volume");
         assert_eq!(ui(Lang::Fr, "volume.mute"), "Couper le son");
         assert!(!ui(Lang::Ar, "volume.output").is_ascii());
         assert_eq!(ui(Lang::En, "no.such.key"), "no.such.key");
-        assert_eq!(unescape(r#"a\"b\\cé\u{1F600}\n"#), "a\"b\\cé😀\n");
         let filled = ui_fill(Lang::En, "storage.freeOf", &[("free", "12 GB"), ("total", "1 TB")]);
         assert!(filled.contains("12 GB") && filled.contains("1 TB") && !filled.contains('{'), "{filled}");
     }

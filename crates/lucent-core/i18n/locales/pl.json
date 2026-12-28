@@ -1,6 +1,4 @@
-import type { Dictionary } from "../translations";
-
-export const pl: Dictionary = {
+{
   "widget.day-timeline.name": "Oś dnia",
   "widget.day-timeline.desc": "Dzisiejsze wydarzenia na osi czasu ze znacznikiem obecnej chwili",
   "widget.mic.name": "Mikrofon",
@@ -1094,5 +1092,5 @@ export const pl: Dictionary = {
   "setup.dock.title": "Rozmiar paska i gry",
   "setup.dock.subtitle": "Wybierz rozmiar paska i zachowanie na pełnym ekranie.",
   "setup.fullscreen.label": "Ukrywaj pasek w aplikacjach i grach pełnoekranowych",
-  "setup.fullscreen.hint": "Ukrywa Lucent w aplikacjach pełnoekranowych i grach bez ramki (np. Valorant), aby szybkie ruchy myszą nie wywoływały paska.",
-};
+  "setup.fullscreen.hint": "Ukrywa Lucent w aplikacjach pełnoekranowych i grach bez ramki (np. Valorant), aby szybkie ruchy myszą nie wywoływały paska."
+}

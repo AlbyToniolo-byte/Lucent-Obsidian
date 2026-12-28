@@ -1,6 +1,4 @@
-import type { Dictionary } from "../translations";
-
-export const ko: Dictionary = {
+{
   "widget.day-timeline.name": "하루 타임라인",
   "widget.day-timeline.desc": "오늘 일정을 한 줄에, 지금 시각 표시와 함께",
   "widget.mic.name": "마이크",
@@ -1094,5 +1092,5 @@ export const ko: Dictionary = {
   "palette.noneHung": "모든 앱이 응답합니다",
   "palette.paste": "붙여넣기",
   "island.usbAdded": "{name} 연결됨",
-  "island.usbRemoved": "USB 드라이브 제거됨",
-};
+  "island.usbRemoved": "USB 드라이브 제거됨"
+}

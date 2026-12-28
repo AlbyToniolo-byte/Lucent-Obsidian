@@ -1,6 +1,4 @@
-import type { Dictionary } from "../translations";
-
-export const zh: Dictionary = {
+{
   "widget.day-timeline.name": "今日时间线",
   "widget.day-timeline.desc": "今天的日程排成一条线，并标出当前时刻",
   "widget.mic.name": "麦克风",
@@ -1094,5 +1092,5 @@ export const zh: Dictionary = {
   "palette.noneHung": "所有应用都在响应",
   "palette.paste": "粘贴",
   "island.usbAdded": "{name} 已连接",
-  "island.usbRemoved": "USB 驱动器已移除",
-};
+  "island.usbRemoved": "USB 驱动器已移除"
+}

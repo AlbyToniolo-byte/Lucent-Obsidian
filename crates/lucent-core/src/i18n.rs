@@ -605,7 +605,7 @@ pub enum Dock {
     Minimized,
 }
 
-/// The src/i18n/translations.ts key of each Dock string.
+/// The dictionary key of each Dock string.
 pub const DOCK_KEYS: [&str; 12] = ["apps.open", "apps.newWindow", "apps.pin", "apps.unpin", "apps.closeWindow", "apps.closeWindows", "apps.none", "menu.settings", "menu.quit", "dock.showDesktop", "sysmenu.button", "preview.minimized"];
 
 pub fn dock(lang: Lang, text: Dock) -> &'static str {
@@ -613,6 +613,28 @@ pub fn dock(lang: Lang, text: Dock) -> &'static str {
 }
 
 impl Lang {
+    /// Language name in its own language.
+    pub fn native_name(self) -> &'static str {
+        match self {
+            Lang::Fr => "Français",
+            Lang::En => "English",
+            Lang::Es => "Español",
+            Lang::De => "Deutsch",
+            Lang::Tr => "Türkçe",
+            Lang::Ar => "العربية",
+            Lang::Ja => "日本語",
+            Lang::Pt => "Português",
+            Lang::It => "Italiano",
+            Lang::Ru => "Русский",
+            Lang::Uk => "Українська",
+            Lang::Ko => "한국어",
+            Lang::Zh => "简体中文",
+            Lang::Nl => "Nederlands",
+            Lang::Fa => "فارسی",
+            Lang::Pl => "Polski",
+        }
+    }
+
     /// Right-to-left UI (Arabic, Persian): the dock flow and the menus are mirrored.
     pub fn is_rtl(self) -> bool {
         matches!(self, Lang::Ar | Lang::Fa)
@@ -629,7 +651,6 @@ pub use dict::{bi, ui, ui_dyn, ui_fill};
 #[cfg(test)]
 mod tests {
     use super::*;
-    use super::dict::pairs;
 
     const TEXTS: [Text; 29] = [
         Text::UpdatesTitle,
@@ -701,60 +722,40 @@ mod tests {
         out
     }
 
-    type Dictionary = (&'static str, Vec<(String, String)>);
-
-    fn dictionaries() -> [Dictionary; CODES.len()] {
-        let base = include_str!("../i18n/translations.ts");
-        [
-            ("fr", pairs(base, "const fr: Dictionary = {")),
-            ("en", pairs(base, "const en = {")),
-            ("es", pairs(include_str!("../i18n/locales/es.ts"), "= {")),
-            ("de", pairs(include_str!("../i18n/locales/de.ts"), "= {")),
-            ("tr", pairs(include_str!("../i18n/locales/tr.ts"), "= {")),
-            ("ar", pairs(include_str!("../i18n/locales/ar.ts"), "= {")),
-            ("ja", pairs(include_str!("../i18n/locales/ja.ts"), "= {")),
-            ("pt", pairs(include_str!("../i18n/locales/pt.ts"), "= {")),
-            ("it", pairs(include_str!("../i18n/locales/it.ts"), "= {")),
-            ("ru", pairs(include_str!("../i18n/locales/ru.ts"), "= {")),
-            ("ko", pairs(include_str!("../i18n/locales/ko.ts"), "= {")),
-            ("zh", pairs(include_str!("../i18n/locales/zh.ts"), "= {")),
-            ("nl", pairs(include_str!("../i18n/locales/nl.ts"), "= {")),
-            ("fa", pairs(include_str!("../i18n/locales/fa.ts"), "= {")),
-            ("uk", pairs(include_str!("../i18n/locales/uk.ts"), "= {")),
-            ("pl", pairs(include_str!("../i18n/locales/pl.ts"), "= {")),
-        ]
+    fn translations(lang: Lang) -> dict::Dict {
+        let src = dict::source(lang);
+        let entries: dict::Dict = serde_json::from_str(src).unwrap();
+        // One entry per line. A duplicate key would silently overwrite the previous value.
+        let rows = src.lines().filter(|line| line.trim_start().starts_with('"')).count();
+        assert_eq!(entries.len(), rows, "{lang:?}: duplicate or misformatted key");
+        entries
     }
 
     #[test]
     fn every_ui_language_has_every_key_with_the_same_placeholders() {
-        let locales = dictionaries();
-        let en = &locales.iter().find(|(code, _)| *code == "en").unwrap().1;
+        let en = translations(Lang::En);
         assert!(en.len() > 800, "only {} English keys parsed", en.len());
-        let en_map: std::collections::HashMap<_, _> = en.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-        for (lang, dict) in &locales {
-            if *lang == "en" { continue; }
-            let mut seen = std::collections::HashSet::new();
-            for (k, v) in dict {
-                assert!(seen.insert(k.as_str()), "{lang}: duplicate key {k}");
-                let en_v = en_map.get(k.as_str()).unwrap_or_else(|| panic!("{lang}: unknown key {k}"));
-                assert!(!v.trim().is_empty(), "{lang}: {k} is empty");
-                assert_eq!(placeholders(v), placeholders(en_v), "{lang}: {k} placeholders differ");
+        for lang in LANGS {
+            let entries = translations(lang);
+            assert_eq!(entries.len(), en.len(), "{lang:?}: wrong key count");
+            for (key, value) in entries {
+                let base = en.get(key).unwrap_or_else(|| panic!("{lang:?}: unknown key {key}"));
+                assert!(!value.trim().is_empty(), "{lang:?}: {key} is empty");
+                assert_eq!(placeholders(&value), placeholders(base), "{lang:?}: {key} placeholders differ");
             }
-            let missing: Vec<_> = en.iter().map(|(k, _)| k.as_str()).filter(|k| !seen.contains(k)).collect();
-            assert!(missing.is_empty(), "{lang}: missing {missing:?}");
         }
         assert_eq!(placeholders("Hi {name}, {n} × {w}"), ["n", "name", "w"]);
     }
 
     #[test]
-    fn dock_strings_match_the_webview_dictionaries() {
+    fn dock_strings_match_the_bundled_dictionaries() {
         let texts = [Dock::Open, Dock::NewWindow, Dock::Pin, Dock::Unpin, Dock::CloseWindow, Dock::CloseWindows, Dock::NoApps, Dock::Settings, Dock::RestoreQuit, Dock::ShowDesktop, Dock::StartButton, Dock::Minimized];
-        for (code, dict) in &dictionaries() {
-            let lang = Lang::parse(code);
-            assert_eq!(lang.code(), *code);
+        for lang in LANGS {
+            let code = lang.code();
+            let dict = translations(lang);
             for text in texts {
                 let key = DOCK_KEYS[text as usize];
-                let ts = &dict.iter().find(|(k, _)| k == key).unwrap_or_else(|| panic!("{code}: no {key}")).1;
+                let ts = dict.get(key).unwrap_or_else(|| panic!("{code}: no {key}"));
                 assert_eq!(dock(lang, text), ts, "{code} {key}");
             }
         }

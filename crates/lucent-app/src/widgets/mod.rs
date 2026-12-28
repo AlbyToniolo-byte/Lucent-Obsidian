@@ -565,9 +565,7 @@ impl Widgets {
     }
 
     fn toggle(&mut self, i: usize, has_flyout: bool, acts: &mut Vec<Act>) {
-        if self.open_index() == Some(i) {
-            self.close();
-        } else if !has_flyout {
+        if self.open_index() == Some(i) || !has_flyout {
             self.close();
         } else {
             self.inst[i].opened(acts);

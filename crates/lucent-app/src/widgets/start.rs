@@ -15,6 +15,7 @@ use serde_json::Value;
 
 use super::data::{flag, list, text};
 use super::search::{self, Search};
+use super::system::{RADIOS, radio_state};
 use super::caret::Caret;
 use super::ui::{KeyIn, RED, Ui, glyph, inside};
 use super::{Act, Cx, DockWidget, Need, Span};
@@ -49,7 +50,6 @@ const POWER: [(PowerAction, &str, char); 4] = [
     (PowerAction::Restart, "sysmenu.restart", glyph::REFRESH),
     (PowerAction::Shutdown, "sysmenu.shutdown", glyph::POWER),
 ];
-const RADIOS: [&str; 2] = ["wifi", "bluetooth"];
 
 /// A launchable app: its name, launch target and icon key (the target for search hits).
 #[derive(Clone, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -426,15 +426,7 @@ impl StartMenu {
     }
 
     fn radio(&mut self, cx: &Cx, i: usize) -> Option<bool> {
-        let real = cx.data.sample().and_then(|s| s.get("radios")).and_then(|r| r.get(RADIOS[i])).and_then(Value::as_bool);
-        if let Some((on, at)) = self.held[i] {
-            if real == Some(on) || at.elapsed().as_secs() >= 15 {
-                self.held[i] = None;
-            } else {
-                return Some(on);
-            }
-        }
-        real
+        radio_state(cx, RADIOS[i], &mut self.held[i])
     }
 
     fn dark(&mut self) -> bool {

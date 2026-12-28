@@ -434,6 +434,68 @@ mod tests {
     }
 
     /// Live: draws two small windows for 4 s. Windows 11 22H2+ (the backdrop it forces).
+    /// A window's old picture on the screen it jumps to, larger: `cargo test -p lucent-app live_old_picture -- --ignored
+    /// --nocapture`. Shows a small magenta block for a moment near `LUCENT_AT` (left, top; default 100, 100).
+    #[test]
+    #[ignore = "shows a window"]
+    fn live_old_picture_does_not_jump_with_the_window() {
+        use lucent_render::{Gpu, GlassDraw, GlassRenderer, Hover, Look, Quad, Scene};
+        use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+        use windows::Win32::Graphics::Gdi::{GetDC, GetPixel, ReleaseDC};
+        use winit::platform::windows::{EventLoopBuilderExtWindows, WindowAttributesExtWindows};
+        static SEEN: std::sync::Mutex<Vec<(bool, bool)>> = std::sync::Mutex::new(Vec::new());
+        struct App;
+        impl winit::application::ApplicationHandler for App {
+            fn window_event(&mut self, _: &winit::event_loop::ActiveEventLoop, _: winit::window::WindowId, _: winit::event::WindowEvent) {}
+            fn resumed(&mut self, event_loop: &winit::event_loop::ActiveEventLoop) {
+                let at: Vec<i32> = std::env::var("LUCENT_AT").unwrap_or("100,100".into()).split(',').map(|n| n.trim().parse().unwrap()).collect();
+                let mut seen = Vec::new();
+                for blank in [false, true] {
+                    let attrs = winit::window::Window::default_attributes().with_transparent(true).with_decorations(false).with_visible(false).with_active(false);
+                    let window = std::sync::Arc::new(event_loop.create_window(attrs.with_no_redirection_bitmap(true).with_skip_taskbar(true)).unwrap());
+                    let RawWindowHandle::Win32(h) = window.window_handle().unwrap().as_raw() else { unreachable!() };
+                    let hwnd = HWND(h.hwnd.get() as *mut core::ffi::c_void);
+                    prepare(hwnd, false);
+                    let instance = lucent_render::instance();
+                    let surface = instance.create_surface(window.clone()).unwrap();
+                    let gpu = Gpu::new(&instance, &surface, None).unwrap();
+                    let mut r = GlassRenderer::new(&gpu, surface, 200, 100, "en").unwrap();
+                    place(hwnd, RECT { left: 100, top: 100, right: 300, bottom: 200 });
+                    show_no_activate(hwnd);
+                    r.upload(1, 1, &[0, 0, 0, 255]);
+                    let look = Look { frost: lucent_render::frost_preset("obsidian", 0.2), clean: false, radius: 0.0, pad: 0.0, dpr: 1.0, lum: 0.0, body: [0.0; 3], bulge: 0.0, edge_dir: 1.0, ambient: [[1.0; 3]; 3], ambient_mix: 0.0, tint_fill: 0.0, opacity: 1.0, hollow: false, blob: [0.0; 4], blob_ext: 0.0, reach: 0.0 };
+                    let block = Quad::new(0.0, 0.0, 200.0, 100.0, [1.0, 0.0, 1.0, 1.0]);
+                    assert!(r.render(Scene { glass: GlassDraw { look, hover: Hover::default(), viewport: [0.0, 0.0, 200.0, 100.0], inner: [0.0, 0.0, 1.0, 1.0], frost: None }, quads: vec![block], texts: Vec::new(), over: (1, 0) }, true, || ()));
+                    let look_at = |x: i32, y: i32| {
+                        std::thread::sleep(std::time::Duration::from_millis(80));
+                        unsafe {
+                            let dc = GetDC(None);
+                            let px = GetPixel(dc, x, y).0;
+                            ReleaseDC(None, dc);
+                            px == 0xFF00FF
+                        }
+                    };
+                    let before = look_at(150, 150);
+                    if blank {
+                        r.blank();
+                        let _ = unsafe { windows::Win32::Graphics::Dwm::DwmFlush() };
+                    }
+                    place(hwnd, RECT { left: at[0], top: at[1], right: at[0] + 400, bottom: at[1] + 200 });
+                    let placed = look_at(at[0] + 100, at[1] + 50);
+                    r.resize(400, 200);
+                    let resized = look_at(at[0] + 100, at[1] + 50);
+                    println!("blank {blank}: before {before}, moved {placed}, resized {resized}");
+                    seen.push((before, placed));
+                    hide(hwnd);
+                }
+                *SEEN.lock().unwrap() = seen;
+                event_loop.exit();
+            }
+        }
+        winit::event_loop::EventLoop::builder().with_any_thread(true).build().unwrap().run_app(&mut App).unwrap();
+        assert_eq!(*SEEN.lock().unwrap(), [(true, true), (true, false)]);
+    }
+
     #[test]
     #[ignore]
     fn live_foreign_blur_is_cleared() {

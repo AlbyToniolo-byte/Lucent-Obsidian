@@ -2,6 +2,11 @@
 
 Ogni sezione `## <versione>` è mostrata nell'app (Impostazioni › Info) al primo avvio dopo l'aggiornamento a quella versione. Una voce per riga, con il trattino.
 
+## 3.0.51
+- Quando cambia solo lo sfondo, barra e pannelli riutilizzano testi e forme già pronti sulla scheda grafica.
+- I menu si ridisegnano anche se cambia solo l’ordine dei livelli. I pannelli riprovano dopo un fotogramma saltato.
+- Passando a un altro monitor non compare più, per un istante, un pezzo della barra a metà schermo. Succedeva andando verso un monitor con una scala maggiore.
+
 ## 3.0.50
 - Lucent Stage: il brano a tutto schermo, con il video musicale (muto, l’audio resta quello del lettore), le parole mentre vengono cantate, l’orologio di vetro da spostare e allungare, i brani precedenti e successivi. Si apre con il pulsante a due frecce nel riquadro della musica e nel lettore staccato grande; Esc lo chiude. Barra, notch e finestre mobili gli lasciano lo schermo.
 - Impostazioni › Musica: Lucent Stage può stare dietro le icone del desktop mentre suona la musica. È spento finché non lo attivi.

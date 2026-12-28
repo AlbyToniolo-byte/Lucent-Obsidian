@@ -663,8 +663,6 @@ struct Bar {
     accepts_files: bool,
     /// The GPU side changed (capture, icon, picture, size): present even if the scene is the same.
     dirty: bool,
-    /// Hash of the last presented scene.
-    last_scene: u64,
     /// Theme whose stone is in the Start picture's texture (None: the user's picture, or none).
     stone: Option<String>,
 }
@@ -814,6 +812,10 @@ impl Bar {
         if std::mem::take(&mut self.arriving) {
             self.landed = true;
             let r = self.window_rect;
+            // The bar's last picture on the monitor it leaves would show for a moment on this one, halfway up when this
+            // one has a larger scale.
+            self.renderer.blank();
+            let _ = unsafe { windows::Win32::Graphics::Dwm::DwmFlush() };
             overlay::place(self.hwnd, r);
             self.renderer.resize((r.right - r.left) as u32, (r.bottom - r.top) as u32);
             lucent_core::perf::log(&format!("dock on its new monitor after {:.1}ms", self.made.elapsed().as_secs_f32() * 1e3));
@@ -1066,17 +1068,15 @@ impl Bar {
             inner,
             frost: self.live().then(|| [(self.window_rect.left - self.origin[0]) as f32, (self.window_rect.top - self.origin[1]) as f32]),
         };
-        // A widget redrawn by an event that changed nothing visible (the same CPU %) presents nothing.
-        let scene = scene_hash(&glass, &frame.quads, &frame.texts);
         // Defer widget-only changes during a minimize animation, never a new desktop image.
         let genie = !self.backdrop_pending && lucent_core::win32::genie::holds_dock();
-        let changed = self.dirty || scene != self.last_scene;
-        if changed && !genie {
-            self.dirty = false;
-            self.last_scene = scene;
-            self.window.pre_present_notify();
+        let scene = lucent_render::Scene { glass, quads: frame.quads, texts: frame.texts, over: frame.over };
+        if genie {
+            self.dirty |= self.renderer.changed(&scene);
+        } else {
             let started = Instant::now();
-            if self.renderer.render(&glass, &frame.quads, &frame.texts, frame.over) {
+            if self.renderer.render(scene, self.dirty, || self.window.pre_present_notify()) {
+                self.dirty = false;
                 self.backdrop_pending = false;
             } else {
                 if cfg!(debug_assertions) {
@@ -1090,6 +1090,7 @@ impl Bar {
                 lucent_core::perf::log(&format!("dock {} render {took:.1}ms genie={}", self.label, lucent_core::win32::genie::busy()));
             }
         }
+        let retry_present = self.dirty;
         acts.extend(frame.acts);
         load_icons.extend(frame.load_icons);
         load_pictures.extend(frame.load_pictures);
@@ -1126,7 +1127,7 @@ impl Bar {
             let next = self.cover_at + COVER_STEP;
             self.wake_at = Some(self.wake_at.map_or(next, |w| w.min(next)));
         }
-        if changed && (genie || self.dirty) {
+        if retry_present {
             // A deferred or lost presentation still needs a retry on a static desktop.
             self.dirty = true;
             let retry = now + Duration::from_millis(if self.backdrop_pending { 12 } else { 120 });
@@ -1700,7 +1701,6 @@ impl App {
             focused: false,
             accepts_files: false,
             dirty: true,
-            last_scene: 0,
             stone: None,
         };
         bar.dock.set_layout(self.layout.clone());
@@ -4622,36 +4622,6 @@ fn key_in(event: &winit::event::KeyEvent, mods: ModifiersState) -> Option<KeyIn>
     }
 }
 
-/// Hash of everything a present shows: the glass inputs, every quad and every string.
-fn scene_hash(glass: &GlassDraw, quads: &[lucent_render::Quad], texts: &[lucent_render::TextDraw]) -> u64 {
-    use std::hash::{Hash, Hasher};
-    let mut h = std::collections::hash_map::DefaultHasher::new();
-    let mut f = |v: &[f32]| v.iter().for_each(|x| x.to_bits().hash(&mut h));
-    f(&glass.viewport);
-    f(&glass.inner);
-    f(&glass.frost.unwrap_or([f32::NAN; 2]));
-    let mut h2 = std::collections::hash_map::DefaultHasher::new();
-    // Look and Hover are small plain structs: their Debug text covers every field.
-    format!("{:?}{:?}", glass.look, glass.hover).hash(&mut h2);
-    for q in quads {
-        f(&q.rect);
-        f(&q.shape);
-        f(&q.stops);
-        q.fill.iter().chain(&q.edge).for_each(|c| f(c));
-        f(&q.tex);
-        f(&q.uv);
-        f(&q.clip);
-    }
-    for t in texts {
-        f(&[t.style.size, t.x, t.y]);
-        f(&t.color);
-        f(&t.clip);
-        t.text.hash(&mut h2);
-        (t.style.weight, t.style.icons).hash(&mut h2);
-    }
-    h.finish() ^ h2.finish().rotate_left(1)
-}
-
 /// Ends the processes owning these windows (never Lucent itself or Explorer, which is the shell).
 fn kill_windows(hwnds: &[i64]) -> Result<(), String> {
     use windows::Win32::Foundation::{CloseHandle, HWND};
@@ -4808,9 +4778,8 @@ fn main() {
     let options = Options { setup_wizard: options.setup_wizard || !settings.has_completed_setup, open_settings, ..options };
     settings.language = lang.code().into();
     lucent_render::set_font(&settings.font);
-    let probe = Dock::new(settings.clone(), lang);
     // Live glass needs Windows 10 2004+ (WDA_EXCLUDEFROMCAPTURE); older builds keep the frosted fallback.
-    let body = if options.test_pill { Body::Pure } else { probe.body(dxgi_capture::live_supported()) };
+    let body = if options.test_pill { Body::Pure } else { dock::body_of(&settings, dxgi_capture::live_supported()) };
     genie::set_style(&settings.window_animation_style, &settings.window_animation_speed);
     genie::set_title_bar_hook(settings.macos_window_animation);
 

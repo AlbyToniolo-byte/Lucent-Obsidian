@@ -80,7 +80,7 @@ pub struct TextStyle {
 pub const DISPLAY: char = '';
 
 /// One string to draw this frame. `x` / `y`: top-left of its line box, px in the target.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct TextDraw {
     pub text: String,
     pub style: TextStyle,
@@ -92,19 +92,13 @@ pub struct TextDraw {
     pub clip: [f32; 4],
 }
 
-#[derive(Clone, PartialEq, Eq, Hash)]
-struct Key {
-    text: String,
-    size: u32,
-    weight: u16,
-    icons: bool,
-}
-
-impl Key {
-    fn of(text: &str, style: TextStyle) -> Key {
-        Key { text: text.to_string(), size: style.size.to_bits(), weight: style.weight, icons: style.icons }
+impl TextStyle {
+    fn key(self) -> (u32, u16, bool) {
+        (self.size.to_bits(), self.weight, self.icons)
     }
 }
+
+type Strings = HashMap<String, (Buffer, [f32; 2])>;
 
 pub struct Text {
     fonts: FontSystem,
@@ -113,8 +107,9 @@ pub struct Text {
     /// One per layer (`GlassRenderer::render`): the strings under the menu, then its own.
     renderers: [TextRenderer; 2],
     viewport: Viewport,
-    /// Shaped buffers by string + style, with their measured `[width, line height]`.
-    buffers: HashMap<Key, (Buffer, [f32; 2])>,
+    /// Group by style so a hit borrows the string, even while measuring a moving widget.
+    buffers: HashMap<(u32, u16, bool), Strings>,
+    cached: usize,
     /// A frame's strings are being shaped: the cache must not be cleared under them.
     preparing: bool,
     icon_family: Option<String>,
@@ -168,26 +163,25 @@ fn load_font_db() -> (fontdb::Database, Option<String>, String) {
     let has = |name: &str| db.faces().any(|f| f.families.iter().any(|(n, _)| n == name));
     let icons = ["Segoe Fluent Icons", "Segoe MDL2 Assets"].into_iter().find(|n| has(n)).map(str::to_string);
     // SegUIVar.ttf names its family « Segoe UI Variable » or after a named instance (« … Text / Small / Display »).
-    let segoe = db.faces().flat_map(|f| f.families.iter().map(|(n, _)| n.clone())).filter(|n| n.starts_with("Segoe UI Variable")).min_by_key(|n| (n != "Segoe UI Variable Text", n.len()));
-    let ui = segoe.unwrap_or_else(|| INTER.to_string());
+    let segoe = db.faces().flat_map(|f| &f.families).map(|(n, _)| n.as_str()).filter(|n| n.starts_with("Segoe UI Variable")).min_by_key(|n| (*n != "Segoe UI Variable Text", n.len()));
+    let ui = segoe.unwrap_or(INTER).to_owned();
     db.set_sans_serif_family(ui.clone());
     (db, icons, ui)
 }
 
 impl Text {
     /// `locale`: BCP 47 tag of the UI language ("ja", "ko", "zh-CN", ...): picks the CJK fallback for Han text.
-    pub fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat, locale: &str) -> Text {
+    pub(crate) fn new(device: &wgpu::Device, queue: &wgpu::Queue, format: wgpu::TextureFormat, locale: &str, cache: &Cache) -> Text {
         let (mut db, icon_family, ui_family) = FONT_DB.get_or_init(load_font_db).clone();
         // The first of `FONTS` is this fork's default: Segoe UI Variable when installed, else Inter.
         let pick = *FONT.lock().unwrap_or_else(|e| e.into_inner());
         let family = if pick == FONTS[0] { ui_family } else { load_family(&mut db, pick).to_string() };
         let fonts = FontSystem::new_with_locale_and_db(locale.to_string(), db);
-        let cache = Cache::new(device);
         // Web: blend in gamma space like the WebView did (the swapchain is a non-sRGB UNORM format).
-        let mut atlas = TextAtlas::with_color_mode(device, queue, &cache, format, ColorMode::Web);
+        let mut atlas = TextAtlas::with_color_mode(device, queue, cache, format, ColorMode::Web);
         let renderers = std::array::from_fn(|_| TextRenderer::new(&mut atlas, device, wgpu::MultisampleState::default(), None));
-        let viewport = Viewport::new(device, &cache);
-        Text { fonts, swash: SwashCache::new(), atlas, renderers, viewport, buffers: HashMap::new(), preparing: false, icon_family, family, han: han_family(locale), prepared: [false; 2] }
+        let viewport = Viewport::new(device, cache);
+        Text { fonts, swash: SwashCache::new(), atlas, renderers, viewport, buffers: HashMap::new(), cached: 0, preparing: false, icon_family, family, han: han_family(locale), prepared: [false; 2] }
     }
 
     /// Whether menu glyphs can be drawn (an icon font is installed).
@@ -195,67 +189,70 @@ impl Text {
         self.icon_family.is_some()
     }
 
-    fn shaped(&mut self, text: &str, style: TextStyle) -> &(Buffer, [f32; 2]) {
-        let key = Key::of(text, style);
-        if !self.buffers.contains_key(&key) {
-            // Bounded: the dock shows a handful of strings; a language or DPI change starts over. Never while a
-            // frame is being prepared: its strings shaped a moment ago would be gone (that panicked the app).
-            if self.buffers.len() > 256 && !self.preparing {
-                self.buffers.clear();
-            }
-            let line = (style.size * 1.3).ceil();
-            let mut buffer = Buffer::new(&mut self.fonts, Metrics::new(style.size, line));
-            let (text, display) = match text.strip_prefix(DISPLAY) {
-                Some(t) => (t, true),
-                None => (text, false),
-            };
-            let family = match (&self.icon_family, style.icons) {
-                (Some(name), true) => Family::Name(name),
-                _ if display => Family::Name(&self.family),
-                _ if has_han(text) => Family::Name(self.han),
-                _ => Family::Name(&self.family),
-            };
-            // Small text is hinted (crisp stems, like WinGlass's DirectWrite text); larger text keeps its outlines
-            // unsnapped, the smooth look hinting would make jagged there.
-            let flags = if style.size <= HINT_MAX_PX { CacheKeyFlags::empty() } else { CacheKeyFlags::DISABLE_HINTING };
-            // Tabular digits (WinGlass: `font-feature-settings: "tnum"`): counters and clocks never jitter.
-            let mut features = FontFeatures::new();
-            features.enable(FeatureTag::new(b"tnum"));
-            let weight = if family == Family::Name(&self.family) { family_weight(&self.family, style.weight) } else { Weight(style.weight) };
-            let attrs = Attrs::new().family(family).weight(weight).cache_key_flags(flags).font_features(features);
-            buffer.set_size(None, None);
-            buffer.set_text(text, &attrs, Shaping::Advanced, None);
-            buffer.shape_until_scroll(&mut self.fonts, false);
-            let width = buffer.layout_runs().map(|r| r.line_w).fold(0.0f32, f32::max).ceil();
-            // Sized to the text: a right-to-left line is aligned to the buffer's right edge.
-            buffer.set_size(Some(width + 1.0), Some(line));
-            buffer.shape_until_scroll(&mut self.fonts, false);
-            self.buffers.insert(key.clone(), (buffer, [width, line]));
-        }
-        &self.buffers[&key]
-    }
-
     /// `[width, line height]` of `text`, px.
-    pub fn measure(&mut self, text: &str, style: TextStyle) -> [f32; 2] {
-        self.shaped(text, style).1
+    pub fn measure(&mut self, original: &str, style: TextStyle) -> [f32; 2] {
+        let key = style.key();
+        if let Some((_, metrics)) = self.buffers.get(&key).and_then(|strings| strings.get(original)) {
+            return *metrics;
+        }
+        // Never evict strings that the current frame still needs.
+        if self.cached >= 256 && !self.preparing {
+            self.buffers.clear();
+            self.cached = 0;
+        }
+        let line = (style.size * 1.3).ceil();
+        let mut buffer = Buffer::new(&mut self.fonts, Metrics::new(style.size, line));
+        let (text, display) = match original.strip_prefix(DISPLAY) {
+            Some(t) => (t, true),
+            None => (original, false),
+        };
+        let family = match (&self.icon_family, style.icons) {
+            (Some(name), true) => Family::Name(name),
+            _ if display => Family::Name(&self.family),
+            _ if has_han(text) => Family::Name(self.han),
+            _ => Family::Name(&self.family),
+        };
+        // Small text is hinted (crisp stems, like WinGlass's DirectWrite text); larger text keeps its outlines
+        // unsnapped, the smooth look hinting would make jagged there.
+        let flags = if style.size <= HINT_MAX_PX { CacheKeyFlags::empty() } else { CacheKeyFlags::DISABLE_HINTING };
+        // Tabular digits (WinGlass: `font-feature-settings: "tnum"`): counters and clocks never jitter.
+        let mut features = FontFeatures::new();
+        features.enable(FeatureTag::new(b"tnum"));
+        let weight = if family == Family::Name(&self.family) { family_weight(&self.family, style.weight) } else { Weight(style.weight) };
+        let attrs = Attrs::new().family(family).weight(weight).cache_key_flags(flags).font_features(features);
+        buffer.set_size(None, None);
+        buffer.set_text(text, &attrs, Shaping::Advanced, None);
+        buffer.shape_until_scroll(&mut self.fonts, false);
+        let width = buffer.layout_runs().map(|r| r.line_w).fold(0.0f32, f32::max).ceil();
+        // Sized to the text: a right-to-left line is aligned to the buffer's right edge.
+        buffer.set_size(Some(width + 1.0), Some(line));
+        buffer.shape_until_scroll(&mut self.fonts, false);
+        self.buffers.entry(key).or_default().insert(original.to_owned(), (buffer, [width, line]));
+        self.cached += 1;
+        [width, line]
     }
 
     /// Shape and upload this frame's strings; those from `over` on are the top layer.
-    pub(crate) fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, size: [u32; 2], draws: &[TextDraw], over: usize) {
-        // Room for this frame first, so nothing it shapes is dropped before it is drawn.
-        if self.buffers.len() + draws.len() > 256 {
+    pub(crate) fn prepare(&mut self, device: &wgpu::Device, queue: &wgpu::Queue, size: [u32; 2], draws: &[TextDraw], over: usize) -> bool {
+        if self.cached >= 256 {
             self.buffers.clear();
+            self.cached = 0;
         }
         self.preparing = true;
         for d in draws {
-            self.shaped(&d.text, d.style);
+            self.measure(&d.text, d.style);
         }
         self.preparing = false;
         self.viewport.update(queue, Resolution { width: size[0], height: size[1] });
         let (under, top) = draws.split_at(over);
+        let mut ready = true;
         for (n, layer) in [under, top].into_iter().enumerate() {
+            if layer.is_empty() {
+                self.prepared[n] = false;
+                continue;
+            }
             let areas = layer.iter().filter_map(|d| {
-                let (buffer, _) = self.buffers.get(&Key::of(&d.text, d.style))?;
+                let (buffer, _) = self.buffers.get(&d.style.key())?.get(d.text.as_str())?;
                 let c = d.color.map(|v| (v.clamp(0.0, 1.0) * 255.0).round() as u8);
                 Some(TextArea {
                     buffer,
@@ -267,8 +264,10 @@ impl Text {
                     custom_glyphs: &[],
                 })
             });
-            self.prepared[n] = self.renderers[n].prepare(device, queue, &mut self.fonts, &mut self.atlas, &self.viewport, areas, &mut self.swash).is_ok() && !layer.is_empty();
+            self.prepared[n] = self.renderers[n].prepare(device, queue, &mut self.fonts, &mut self.atlas, &self.viewport, areas, &mut self.swash).is_ok();
+            ready &= self.prepared[n];
         }
+        ready
     }
 
     pub(crate) fn draw(&self, pass: &mut wgpu::RenderPass<'_>, layer: usize) {

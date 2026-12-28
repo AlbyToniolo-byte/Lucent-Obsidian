@@ -299,11 +299,36 @@ Decided 2026-12-23 for upstream 3.0.26–dd79f28 (after 3.0.28), asked for by th
 Decided 2026-12-24 for upstream dd79f28–d1520d4:
 - Taken with `cherry-pick -x`, a bug the fork had too: Open-Meteo was asked at each poll with no weather widget on screen
   (3838c8f).
-- Left for the user to decide: lyrics lit word by word (4ad70c8).
+- Taken on 2026-12-28, asked for by the user: lyrics lit word by word (4ad70c8), in the media tile, the notch and the floating
+  player. Not taken: its caption outside the bar, which the fork does not have.
 - Not taken: the lyrics line centred in the small player (18c23c3), pinned limits and service colours on the AI usage tile
   (21b8171).
+
+Decided 2026-12-25 for upstream d1520d4–5f9bad1 (3.0.29):
+- Taken with `cherry-pick -x`, bugs the fork had too: the guardian could not read Lucent's exit code, so each crash was logged
+  as 0x0, and the wake from sleep is asked for on Modern Standby laptops (6290c21, keeping our single window hook); a pinned
+  Python app (`.pyw`) opens its script instead of the bare interpreter (889ed46, without upstream's clean-up of old pin
+  targets in `load_pins` and its `focus_existing`, which the fork does not have).
+- Not taken (the user's choice, 2026-12-28): the AI usage tile's columns that widen with its text on a big bar (part of c48d8d3, `tier_row`
+  in `widgets/ai.rs`), as the rest of that commit restyles the bar.
+- Not taken: larger, closer app icons (rest of c48d8d3), icons growing in a wave and bouncing while their app opens (7a0ca20,
+  5f9bad1).
 
 Decided 2026-12-19, battery tiles (ours, at the user's request):
 - The PC's battery and the device batteries are charge rings with the device drawn inside (`Ui::ring`, `Quad::arc` in
   `ui.wgsl`), on the bar, the side bar and in the flyouts; upstream keeps an icon and a bar. Same colours: blue charging,
   green over 50 %, yellow over 20 %, else red, now on the PC's battery too.
+
+Decided 2026-12-28 for upstream 3.0.30 (d78f438), asked for by the user: Lucent Stage and the lyrics services, by hand.
+- Taken: `stage.rs` with its page, `lyric_sources.rs`, `clip.rs`, `mood.rs`, `queue.rs`, shuffle / repeat of the media session, and
+  the words lit one by one (4ad70c8), which most of the new services time. With them, two bugs
+  the fork had: a late answer hid the playing song's words, and « no lyrics » was kept until a restart.
+- Ours: a click on the music tile still opens its flyout (upstream: Stage); Stage opens from a button in the flyout and in the large
+  floating player. The wallpaper switch is in Settings › Music (no Wallpaper tab). Everything that floats on Stage's screen steps
+  back, on any screen (`watch::Event::Stage`, `sync_stage`), as the fork's floating windows stay over fullscreen apps. The bar, the
+  notch and the floating player share one lyrics request (`ask_lyrics`, `Act::Lyrics`).
+- WebView2 is used by Stage only, on its own thread, and gone when it closes: the bar stays native.
+- Left for the user to decide: saved AI chats, dictation, long toasts on several lines, a title or cover lost on pause
+  (`media_smtc.rs`), one read of the microphone sessions instead of two.
+- Not taken: bar colours from the wallpaper or the lights, icon packs, the Wallpaper tab, Trending, the launch click, the notch's
+  clock and eye, menus that grow out of the bar.

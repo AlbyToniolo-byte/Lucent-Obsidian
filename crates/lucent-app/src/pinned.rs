@@ -12,6 +12,7 @@
 use std::time::{Duration, Instant};
 
 use lucent_core::i18n::Lang;
+use lucent_core::providers::lyrics::{Line, current, progress, sung};
 use lucent_render::Gpu;
 use serde_json::{Value, json};
 use windows::Win32::Foundation::{POINT, RECT};
@@ -235,7 +236,7 @@ pub struct Pinned {
     /// The closed pill's track buttons (window CSS px): the cursor there keeps it closed, so they can be clicked.
     keys: [f32; 4],
     /// The track lyrics were last asked for (`lyrics_key`), and whether the closed pill shows a line (wider).
-    lyrics_asked: String,
+    lyrics_asked: (String, i64),
     sings: bool,
     /// The line on screen, the one before it and when it changed: the new one comes down from the top.
     lyric_on: String,
@@ -342,7 +343,7 @@ impl Pinned {
         }
         let pages = saved.pages.iter().filter_map(|it| Some((it.clone(), widgets::make(&it.widget)?))).collect();
         let pc_battery = lucent_core::win32::power::has_battery();
-        let mut p = Pinned { panel, item: saved.item.clone(), widget, press: None, save_at: None, wake: None, cover: None, big: false, notch: false, desk: saved.desk, hover: false, grow: 0.0, step_at: Instant::now(), rest: (0.0, 0.0), pages, pc_battery, tab: 0, shelf: widgets::make("shelf").expect("the shelf widget exists"), slots: Vec::new(), tile: (0.0, 0.0), slot_ws: Vec::new(), slot_h: SLOT_H, drag_page: None, carry: None, keys_page: None, typing: false, keys: [0.0; 4], lyrics_asked: String::new(), sings: false, lyric_on: String::new(), lyric_prev: String::new(), lyric_at: None, vol: Default::default(), quiet: false, levels: Default::default(), call: None, call_key: [0.0; 4] };
+        let mut p = Pinned { panel, item: saved.item.clone(), widget, press: None, save_at: None, wake: None, cover: None, big: false, notch: false, desk: saved.desk, hover: false, grow: 0.0, step_at: Instant::now(), rest: (0.0, 0.0), pages, pc_battery, tab: 0, shelf: widgets::make("shelf").expect("the shelf widget exists"), slots: Vec::new(), tile: (0.0, 0.0), slot_ws: Vec::new(), slot_h: SLOT_H, drag_page: None, carry: None, keys_page: None, typing: false, keys: [0.0; 4], lyrics_asked: Default::default(), sings: false, lyric_on: String::new(), lyric_prev: String::new(), lyric_at: None, vol: Default::default(), quiet: false, levels: Default::default(), call: None, call_key: [0.0; 4] };
         if saved.desk {
             p.save_at = Some(Instant::now() + Duration::from_millis(80));
         }
@@ -706,34 +707,26 @@ impl Pinned {
             self.grow = target;
         }
         let easing = self.grow != target;
-        // Lyrics (same LRCLIB lines as the floating player and the wide media tile): the sung line in the closed pill.
+        // Lyrics (same lines as the floating player and the wide media tile): the sung line in the closed pill.
         let m = data.get("media:state");
         let mut ask = None;
-        let mut line: Option<(String, f32, f32, Option<i64>)> = None;
+        let mut line: Option<(Line, i64, f32, Option<i64>)> = None;
         if style.settings.show_lyrics && !text(m, "title").is_empty() {
             let key = crate::widgets::act::lyrics_key(text(m, "artist"), text(m, "title"));
-            if key != self.lyrics_asked {
-                self.lyrics_asked = key.clone();
-                let dur_ms = crate::widgets::data::num(m, "durationMs").unwrap_or(0.0).round() as i64;
-                ask = Some(Act::Lyrics(text(m, "artist").into(), text(m, "title").into(), text(m, "album").into(), dur_ms, text(m, "sourceApp").into()));
-            }
-            let ly = data.get("lyrics");
-            if ly.get("key").and_then(Value::as_str) == Some(key.as_str()) {
-                let lines: Vec<(i64, String)> = ly.get("lines").and_then(|l| serde_json::from_value(l.clone()).ok()).unwrap_or_default();
-                if !lines.is_empty() {
-                    use lucent_core::providers::lyrics::{current, progress, sung};
-                    let pos = crate::widgets::media::live_position(m, crate::widgets::media::now_ms());
-                    let i = current(&lines, pos);
-                    let next = lines.get(i.map_or(0, |i| i + 1)).map(|n| n.0 - pos);
-                    line = Some(match i.map(|i| (lines[i].1.clone(), sung(&lines, i, pos), progress(&lines, i, pos))) {
-                        Some((l, t, p)) if !l.is_empty() => (l, t, p, next),
-                        _ => ("♪".into(), 1.0, 1.0, next),
-                    });
-                }
+            let lines = data.lyrics(&key);
+            ask = crate::widgets::act::ask_lyrics(&mut self.lyrics_asked, m, &key, lines.is_some_and(<[_]>::is_empty));
+            if let Some(lines) = lines.filter(|l| !l.is_empty()) {
+                let pos = crate::widgets::media::live_position(m, crate::widgets::media::now_ms());
+                let i = current(lines, pos);
+                let next = lines.get(i.map_or(0, |i| i + 1)).map(|n| n.0 - pos);
+                line = Some(match i.map(|i| (lines[i].clone(), progress(lines, i, pos))) {
+                    Some((l, p)) if !l.1.is_empty() => (l, pos, p, next),
+                    _ => (Line(0, "♪".into(), Vec::new()), pos, 1.0, next),
+                });
             }
         }
         self.sings = line.is_some();
-        let cur = line.as_ref().map(|l| l.0.clone()).unwrap_or_default();
+        let cur = line.as_ref().map(|l| l.0.1.clone()).unwrap_or_default();
         if cur != self.lyric_on {
             self.lyric_prev = std::mem::replace(&mut self.lyric_on, cur);
             self.lyric_at = Some(now);
@@ -855,16 +848,17 @@ impl Pinned {
                     let x = MEDIA_END;
                     let w = (lyric_end - x).max(60.0);
                     level(ui, v, ui.at(r, x, w), w, cy);
-                } else if let Some((l, t, p, next)) = line.as_ref() {
+                } else if let Some((l, pos, p, next)) = line.as_ref() {
                     // The sung line, lit as it is sung; too long, it slides across its time (the media tile's way).
                     let x = MEDIA_END;
                     let w = (lyric_end - x).max(20.0);
                     let x0 = ui.at(r, x, w);
                     let size = 12.0;
-                    let full_w = ui.measure(l, size, 700);
+                    let full_w = ui.measure(&l.1, size, 700);
+                    let t = sung(l, *pos, |s| ui.measure(s, size, 700));
                     let lx = if full_w > w {
                         let off = (full_w - w) * ((p - 0.15) / 0.7).clamp(0.0, 1.0);
-                        if cx.rtl { x0 + w - full_w + off } else { x0 - off }
+                        if widgets::caret::is_rtl(&l.1) { x0 + w - full_w + off } else { x0 - off }
                     } else {
                         // A short line in the middle of its room: the pill keeps one width from line to line.
                         x0 + (w - full_w) / 2.0
@@ -876,13 +870,13 @@ impl Pinned {
                             let ox = x0 + (w - ui.measure(old, size, 700).min(w)) / 2.0;
                             ui.label_ltr(old, size, 700, ox, w, cy + drop * slide, Align::Start, tint(1.0 - slide));
                         }
-                        ui.karaoke(l, size, 700, lx, cy - drop * (1.0 - slide), tint(slide), *t);
+                        ui.karaoke(&l.1, size, 700, lx, cy - drop * (1.0 - slide), tint(slide), t);
                     });
                     if slide < 1.0 {
                         ui.wake_in(1.0 / 60.0);
                     }
                     if playing {
-                        if *t < 1.0 || full_w > w {
+                        if t < 1.0 || full_w > w {
                             ui.wake_in(1.0 / 30.0);
                         } else if let Some(n) = next {
                             ui.wake_in(((*n).max(30) as f32) / 1000.0);

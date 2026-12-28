@@ -14,6 +14,7 @@ Press **Ctrl + Alt + Shift + R** at any time to restore the Windows taskbar.
 ## What it does
 
 - **Music on the bar.** The bar takes the colours of the cover and moves with the sound. Pull the player off the bar to place it anywhere, stretch it, and show the synced lyrics.
+- **Lucent Stage.** The song that plays over the whole screen: its music video, the words as they are sung, a glass clock you can move and stretch, and what comes next. It can also sit behind the desktop icons while music plays.
 - **Volume by scrolling.** Turn the wheel over an app's icon or over the music to change that app's volume only.
 - **Pin by dragging.** Drag shortcuts (`.lnk` or `.url`), programs (`.exe`) or folders from the desktop or Explorer onto the bar. Release at the insertion marker to pin them. Keep the originals in place so the pins can open them.
 - **File Shelf.** Drop files directly on the shelf to keep them one click away.
@@ -34,7 +35,8 @@ On first launch, Lucent Obsidian copies your settings, pinned apps, widgets and 
 - Windows 10 or 11, 64-bit. Live glass needs Windows 10 version 2004 or later; older builds keep a frosted surface.
 - Updates: the app checks this repository's releases and installs one only when you ask for it. Each update is checked against a SHA-256 hash and a signature before it runs.
 - No telemetry. Your data stays in `%APPDATA%\lucent-obsidian`.
-- Lyrics are off by default: turning them on sends the title of the song that plays to [lrclib.net](https://lrclib.net).
+- Lyrics are off by default: turning them on sends the artist, title, album and length of the song that plays to free lyrics services: [LRCLIB](https://lrclib.net), LyricsPlus and Unison, then Binimum, lrcmux, Kugou and NetEase when none of those has its words timed.
+- Lucent Stage goes online only while it is open (its wallpaper mode is off by default). It sends the artist and the title to YouTube to find the video, which YouTube's own player shows, to the lyrics services above and to Deezer's public catalogue, and it loads fonts from Google Fonts. [SponsorBlock](https://sponsor.ajay.app) says which parts of a video are not the song: it gets the start of a hash, never the video. To show the next songs, Lucent reads the queue that Deezer, Kernl or Liner keeps on this PC, or asks Spotify or YouTube Music for the playlist that plays.
 - 14 languages, Arabic and Persian right to left.
 
 ## Verify the download

@@ -111,6 +111,9 @@ pub struct MediaState {
     pub position_ms: i64,
     pub position_at: i64,
     pub can_seek: bool,
+    /// Shuffle on / off and repeat (0 off, 1 the track, 2 the list); None = the player has no such switch.
+    pub shuffle: Option<bool>,
+    pub repeat: Option<i32>,
 }
 
 struct Request {
@@ -490,6 +493,12 @@ impl Poller {
                 state.can_next = controls.IsNextEnabled().unwrap_or(false);
                 state.can_previous = controls.IsPreviousEnabled().unwrap_or(false);
                 state.can_seek = controls.IsPlaybackPositionEnabled().unwrap_or(false);
+                if controls.IsShuffleEnabled().unwrap_or(false) {
+                    state.shuffle = info.IsShuffleActive().and_then(|v| v.Value()).ok();
+                }
+                if controls.IsRepeatEnabled().unwrap_or(false) {
+                    state.repeat = info.AutoRepeatMode().and_then(|v| v.Value()).ok().map(|m| m.0);
+                }
             }
         }
         if let Ok(timeline) = session.GetTimelineProperties() {
@@ -552,6 +561,29 @@ pub fn seek(position_ms: i64) -> Result<(), String> {
         .and_then(|op| op.join())
         .map_err(|e| e.to_string())?;
     if accepted { Ok(()) } else { Err("the media app does not support seeking".into()) }
+}
+
+/// Turn the presented session's shuffle on / off, or step its repeat (off, the list, the track).
+pub fn switch(shuffle: bool) -> Result<(), String> {
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+    }
+    let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().and_then(|op| op.join()).map_err(|e| e.to_string())?;
+    let (session, _) = choose_session(&manager).ok_or("nothing is playing")?;
+    let now = latest();
+    let accepted = if shuffle {
+        session.TryChangeShuffleActiveAsync(!now.shuffle.unwrap_or(false))
+    } else {
+        let next = match now.repeat.unwrap_or(0) {
+            0 => 2,
+            2 => 1,
+            _ => 0,
+        };
+        session.TryChangeAutoRepeatModeAsync(windows::Media::MediaPlaybackAutoRepeatMode(next))
+    }
+    .and_then(|op| op.join())
+    .map_err(|e| e.to_string())?;
+    if accepted { Ok(()) } else { Err("the media app rejected the command".into()) }
 }
 
 fn execute(manager: &GlobalSystemMediaTransportControlsSessionManager, command: MediaCommand) -> Result<(), String> {

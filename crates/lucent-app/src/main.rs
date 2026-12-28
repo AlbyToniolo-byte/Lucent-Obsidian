@@ -102,7 +102,7 @@ use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::{Window, WindowId, WindowLevel};
 
 use dock::{Button, Command, Dock, PAD};
-use ui::icons::Media;
+use ui::icons::{DecodedPicture, Media, Mipmaps};
 use ui::theme::Body;
 use widgets::act::{Poller, Runner};
 use widgets::ui::KeyIn;
@@ -139,11 +139,11 @@ enum UserEvent {
     Dismiss(usize),
     Apps(Vec<AppEntry>),
     /// An icon decoded (None: no icon for that key).
-    Icon(String, Option<Vec<Vec<u8>>>),
+    Icon(String, Option<Mipmaps>),
     /// A widget picture decoded: mips and the box its image covers.
-    Picture(String, Option<(Vec<Vec<u8>>, [f32; 4])>),
+    Picture(String, Option<DecodedPicture>),
     /// Every frame of an animated widget picture (GIF), with its display time.
-    PictureFrames(String, Vec<(Vec<Vec<u8>>, Duration)>),
+    PictureFrames(String, Vec<(Mipmaps, Duration)>),
     /// The playing cover's colors (`ambient:<hash>` key), for « Ambiance Musique ».
     Ambient(String, Option<ambiance::Cover>),
     Shell(shell::Event),
@@ -1166,6 +1166,54 @@ impl Bar {
     }
 }
 
+/// The docks and panels share decoded images and at most one pending request per key.
+struct Images {
+    icon_cache: HashMap<String, Mipmaps>,
+    picture_cache: HashMap<String, DecodedPicture>,
+    requested: HashSet<String>,
+    icons: Sender<String>,
+    pictures: Sender<(String, String)>,
+}
+
+impl Images {
+    fn new(icons: Sender<String>, pictures: Sender<(String, String)>) -> Self {
+        Self { icons, pictures, icon_cache: HashMap::new(), picture_cache: HashMap::new(), requested: HashSet::new() }
+    }
+
+    fn icon(&mut self, key: String) -> Option<(String, &[Vec<u8>])> {
+        if let Some(mips) = self.icon_cache.get(&key) {
+            return Some((key, mips));
+        }
+        if self.requested.insert(key.clone()) {
+            let _ = self.icons.send(key);
+        }
+        None
+    }
+
+    fn picture(&mut self, key: String, src: String) -> Option<(String, &DecodedPicture)> {
+        if let Some(picture) = self.picture_cache.get(&key) {
+            return Some((key, picture));
+        }
+        if self.requested.insert(key.clone()) {
+            let _ = self.pictures.send((key, src));
+        }
+        None
+    }
+
+    fn fill_panel(&mut self, panel: &mut panel::Panel, icons: Vec<String>, pictures: Vec<(String, String)>) {
+        for key in icons {
+            if let Some((key, mips)) = self.icon(key) {
+                panel.set_icon(&key, mips);
+            }
+        }
+        for (key, src) in pictures {
+            if let Some((key, (mips, uv))) = self.picture(key, src) {
+                panel.set_picture(&key, mips, *uv);
+            }
+        }
+    }
+}
+
 struct App {
     options: Options,
     /// The screen the cursor last took the dock to (by monitor name).
@@ -1178,14 +1226,7 @@ struct App {
     bars: Vec<Bar>,
     gpus: Vec<Gpu>,
     apps: Vec<AppEntry>,
-    /// Decoded icons, uploaded to every dock (one decode per icon whatever the number of monitors).
-    // shortcut: never evicted (a few tens of KB per app seen this session); bound it if sessions run for weeks.
-    icon_cache: HashMap<String, Vec<Vec<u8>>>,
-    requested: HashSet<String>,
-    icons: Sender<String>,
-    /// Decoded widget pictures (the latest few), uploaded to every dock.
-    picture_cache: HashMap<String, (Vec<Vec<u8>>, [f32; 4])>,
-    pictures: Sender<(String, String)>,
+    images: Images,
     wake: Sender<()>,
     watch: watch::Watch,
     taskbar: Option<shell::TaskbarGuard>,
@@ -1195,7 +1236,7 @@ struct App {
     icon_rects: Vec<(isize, RECT)>,
     media_due: Option<Instant>,
     /// Animated widget pictures: frames, the one shown, when the next is due.
-    anims: HashMap<String, (Vec<(Vec<Vec<u8>>, Duration)>, usize, Instant)>,
+    anims: HashMap<String, (Vec<(Mipmaps, Duration)>, usize, Instant)>,
     error: Option<String>,
     /// The stored widget layout.
     layout: Vec<widgets::Item>,
@@ -1500,34 +1541,20 @@ impl App {
 
     /// An icon a widget of dock `i` shows: from the decoded cache, else from the loader (it reaches every dock).
     fn want_icon(&mut self, i: usize, key: String) {
-        match self.icon_cache.get(&key) {
-            Some(mips) => {
-                let bar = &mut self.bars[i];
-                let layer = bar.dock.icons.assign(&key);
-                bar.renderer.set_icon(layer, mips);
-                bar.force();
-            }
-            None => {
-                if self.requested.insert(key.clone()) {
-                    let _ = self.icons.send(key);
-                }
-            }
+        if let Some((key, mips)) = self.images.icon(key) {
+            let bar = &mut self.bars[i];
+            let layer = bar.dock.icons.assign(&key);
+            bar.renderer.set_icon(layer, mips);
+            bar.force();
         }
     }
 
     fn want_picture(&mut self, i: usize, key: String, src: String) {
-        match self.picture_cache.get(&key) {
-            Some((mips, uv)) => {
-                let bar = &mut self.bars[i];
-                let layer = bar.dock.pictures.assign(&key, *uv);
-                bar.renderer.set_picture(layer, mips);
-                bar.force();
-            }
-            None => {
-                if self.requested.insert(key.clone()) {
-                    let _ = self.pictures.send((key, src));
-                }
-            }
+        if let Some((key, (mips, uv))) = self.images.picture(key, src) {
+            let bar = &mut self.bars[i];
+            let layer = bar.dock.pictures.assign(&key, *uv);
+            bar.renderer.set_picture(layer, mips);
+            bar.force();
         }
     }
 
@@ -1709,11 +1736,11 @@ impl App {
         }
         // Icons already decoded for the other docks.
         bar.dock.set_apps(self.apps.clone());
-        for (key, mips) in &self.icon_cache {
+        for (key, mips) in &self.images.icon_cache {
             let layer = bar.dock.icons.assign(key);
             bar.renderer.set_icon(layer, mips);
         }
-        for (key, (mips, uv)) in &self.picture_cache {
+        for (key, (mips, uv)) in &self.images.picture_cache {
             let layer = bar.dock.pictures.assign(key, *uv);
             bar.renderer.set_picture(layer, mips);
         }
@@ -1883,16 +1910,9 @@ impl App {
         let (Some(s), Some(bar)) = (self.switcher.as_mut(), self.bars.first()) else { return };
         let style = panel::Style { settings: &self.settings, theme: &bar.dock.theme, size: &bar.dock.size, lang: self.lang };
         for key in s.draw(&style, &bar.dock.widgets.data) {
-            match self.icon_cache.get(&key) {
-                Some(mips) => {
-                    s.panel.set_icon(&key, mips);
-                    s.panel.redraw();
-                }
-                None => {
-                    if self.requested.insert(key.clone()) {
-                        let _ = self.icons.send(key);
-                    }
-                }
+            if let Some((key, mips)) = self.images.icon(key) {
+                s.panel.set_icon(&key, mips);
+                s.panel.redraw();
             }
         }
     }
@@ -2565,16 +2585,7 @@ impl App {
         for a in frame.acts {
             self.runner.send(a);
         }
-        for (key, src) in frame.pictures {
-            match self.picture_cache.get(&key) {
-                Some((mips, uv)) => is.panel.set_picture(&key, mips, *uv),
-                None => {
-                    if self.requested.insert(key.clone()) {
-                        let _ = self.pictures.send((key, src));
-                    }
-                }
-            }
-        }
+        self.images.fill_panel(&mut is.panel, Vec::new(), frame.pictures);
         if frame.moving {
             is.panel.redraw();
         }
@@ -2629,7 +2640,7 @@ impl App {
             let key = format!("ambient:{:x}", h.finish());
             if key != self.ambient_key {
                 self.ambient_key = key.clone();
-                let _ = self.pictures.send((key, thumb.to_string()));
+                let _ = self.images.pictures.send((key, thumb.to_string()));
             }
         }
         if (dock_wanted && self.ambiance.current.is_some()) != bar.dock.ambient.is_some() {
@@ -2889,26 +2900,7 @@ impl App {
         for a in frame.acts {
             self.runner.send(a);
         }
-        for key in frame.icons {
-            match self.icon_cache.get(&key) {
-                Some(mips) => p.panel.set_icon(&key, mips),
-                None => {
-                    if self.requested.insert(key.clone()) {
-                        let _ = self.icons.send(key);
-                    }
-                }
-            }
-        }
-        for (key, src) in frame.pictures {
-            match self.picture_cache.get(&key) {
-                Some((mips, uv)) => p.panel.set_picture(&key, mips, *uv),
-                None => {
-                    if self.requested.insert(key.clone()) {
-                        let _ = self.pictures.send((key, src));
-                    }
-                }
-            }
-        }
+        self.images.fill_panel(&mut p.panel, frame.icons, frame.pictures);
         if frame.moving {
             p.panel.redraw();
         }
@@ -2949,24 +2941,7 @@ impl App {
     }
 
     fn picker_event(&mut self, event: WindowEvent) {
-        let Some(p) = self.picker.as_mut() else { return };
-        match &event {
-            WindowEvent::CloseRequested => {
-                self.picker = None;
-                return;
-            }
-            WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
-            WindowEvent::RedrawRequested => {}
-            WindowEvent::KeyboardInput { event: k, .. } => {
-                let key = (k.state == ElementState::Pressed).then(|| key_in(k, self.mods)).flatten();
-                p.window_event(&event, key);
-                return;
-            }
-            _ => {
-                p.window_event(&event, None);
-                return;
-            }
-        }
+        let Some(p) = panel_for_draw(&mut self.picker, &event, &mut self.mods, picker::Picker::window_event) else { return };
         let Some(bar) = self.bars.first() else { return };
         let style = panel::Style { settings: &self.settings, theme: &bar.dock.theme, size: &bar.dock.size, lang: self.lang };
         let out = p.draw(&style, &bar.dock.widgets.data, &self.settings.disabled_modules);
@@ -2976,27 +2951,7 @@ impl App {
         for a in out.frame.acts {
             self.runner.send(a);
         }
-        // The previews' app icons and covers: from the caches the docks fill, else decoded for both.
-        for key in out.frame.icons {
-            match self.icon_cache.get(&key) {
-                Some(mips) => p.panel.set_icon(&key, mips),
-                None => {
-                    if self.requested.insert(key.clone()) {
-                        let _ = self.icons.send(key);
-                    }
-                }
-            }
-        }
-        for (key, src) in out.frame.pictures {
-            match self.picture_cache.get(&key) {
-                Some((mips, uv)) => p.panel.set_picture(&key, mips, *uv),
-                None => {
-                    if self.requested.insert(key.clone()) {
-                        let _ = self.pictures.send((key, src));
-                    }
-                }
-            }
-        }
+        self.images.fill_panel(&mut p.panel, out.frame.icons, out.frame.pictures);
         if let Some(items) = out.layout {
             self.apply_layout(&items);
         }
@@ -3023,38 +2978,11 @@ impl App {
     }
 
     fn settings_event(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) {
-        let Some(p) = self.settings_panel.as_mut() else { return };
-        match &event {
-            WindowEvent::CloseRequested => {
-                self.settings_panel = None;
-                return;
-            }
-            WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
-            WindowEvent::RedrawRequested => {}
-            WindowEvent::KeyboardInput { event: k, .. } => {
-                let key = (k.state == ElementState::Pressed).then(|| key_in(k, self.mods)).flatten();
-                p.window_event(&event, key);
-                return;
-            }
-            _ => {
-                p.window_event(&event, None);
-                return;
-            }
-        }
+        let Some(p) = panel_for_draw(&mut self.settings_panel, &event, &mut self.mods, settings::SettingsPanel::window_event) else { return };
         let Some(bar) = self.bars.first() else { return };
         let style = panel::Style { settings: &self.settings, theme: &bar.dock.theme, size: &bar.dock.size, lang: self.lang };
         let out = p.draw(&style, &bar.dock.widgets.data);
-        // Its Lucide icons: rasterized once by the icon thread, shared through the cache.
-        for key in &out.frame.icons {
-            match self.icon_cache.get(key) {
-                Some(mips) => p.panel.set_icon(key, mips),
-                None => {
-                    if self.requested.insert(key.clone()) {
-                        let _ = self.icons.send(key.clone());
-                    }
-                }
-            }
-        }
+        self.images.fill_panel(&mut p.panel, out.frame.icons, Vec::new());
         for a in out.frame.acts {
             self.runner.send(a);
         }
@@ -3335,24 +3263,7 @@ impl App {
     }
 
     fn wizard_event(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) {
-        let Some(w) = self.wizard.as_mut() else { return };
-        match &event {
-            WindowEvent::CloseRequested => {
-                self.wizard = None;
-                return;
-            }
-            WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
-            WindowEvent::RedrawRequested => {}
-            WindowEvent::KeyboardInput { event: k, .. } => {
-                let key = (k.state == ElementState::Pressed).then(|| key_in(k, self.mods)).flatten();
-                w.window_event(&event, key);
-                return;
-            }
-            _ => {
-                w.window_event(&event, None);
-                return;
-            }
-        }
+        let Some(w) = panel_for_draw(&mut self.wizard, &event, &mut self.mods, wizard::Wizard::window_event) else { return };
         let Some(bar) = self.bars.first() else { return };
         let style = panel::Style { settings: &self.settings, theme: &bar.dock.theme, size: &bar.dock.size, lang: self.lang };
         let out = w.draw(&style, &bar.dock.widgets.data);
@@ -3742,16 +3653,9 @@ impl ApplicationHandler<UserEvent> for App {
                 self.apps = list;
                 for bar in &mut self.bars {
                     for key in bar.dock.set_apps(self.apps.clone()) {
-                        match self.icon_cache.get(&key) {
-                            Some(mips) => {
-                                let layer = bar.dock.icons.assign(&key);
-                                bar.renderer.set_icon(layer, mips);
-                            }
-                            None => {
-                                if self.requested.insert(key.clone()) {
-                                    let _ = self.icons.send(key);
-                                }
-                            }
+                        if let Some((key, mips)) = self.images.icon(key) {
+                            let layer = bar.dock.icons.assign(&key);
+                            bar.renderer.set_icon(layer, mips);
                         }
                     }
                     // The first list sizes the pill: a live dock still waiting for its first frame needs that rect.
@@ -3760,7 +3664,7 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             UserEvent::Icon(key, mips) => {
-                self.requested.remove(&key);
+                self.images.requested.remove(&key);
                 if let Some(mips) = mips {
                     for bar in &mut self.bars {
                         let layer = bar.dock.icons.assign(&key);
@@ -3784,14 +3688,14 @@ impl ApplicationHandler<UserEvent> for App {
                         p.panel.redraw();
                     }
                     // Tray icons that change (a counter, an animation) are a new picture each time.
-                    if self.icon_cache.len() >= 512 {
-                        self.icon_cache.clear();
+                    if self.images.icon_cache.len() >= 512 {
+                        self.images.icon_cache.clear();
                     }
-                    self.icon_cache.insert(key, mips);
+                    self.images.icon_cache.insert(key, mips);
                 }
             }
             UserEvent::Picture(key, pic) => {
-                self.requested.remove(&key);
+                self.images.requested.remove(&key);
                 if let Some((mips, uv)) = pic {
                     if key.starts_with("island-") {
                         if let Some(is) = &mut self.island {
@@ -3819,10 +3723,10 @@ impl ApplicationHandler<UserEvent> for App {
                         p.panel.redraw();
                     }
                     // The renderer holds 4 layers: older decodes are dropped (a new cover decodes again).
-                    if self.picture_cache.len() >= lucent_render::PICTURE_LAYERS as usize {
-                        self.picture_cache.clear();
+                    if self.images.picture_cache.len() >= lucent_render::PICTURE_LAYERS as usize {
+                        self.images.picture_cache.clear();
                     }
-                    self.picture_cache.insert(key, (mips, uv));
+                    self.images.picture_cache.insert(key, (mips, uv));
                 }
             }
             UserEvent::PictureFrames(key, frames) => {
@@ -4561,6 +4465,29 @@ fn same<T: serde::Serialize>(a: &T, b: &T) -> bool {
     serde_json::to_value(a).ok() == serde_json::to_value(b).ok()
 }
 
+/// Route input to a dialog. Changing modifiers also refreshes the displayed shortcuts.
+fn panel_for_draw<'a, T>(
+    panel: &'a mut Option<T>,
+    event: &WindowEvent,
+    mods: &mut ModifiersState,
+    input: fn(&mut T, &WindowEvent, Option<KeyIn>),
+) -> Option<&'a mut T> {
+    match event {
+        WindowEvent::CloseRequested => *panel = None,
+        WindowEvent::ModifiersChanged(m) => *mods = m.state(),
+        WindowEvent::RedrawRequested => {}
+        _ => {
+            let key = match event {
+                WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => key_in(event, *mods),
+                _ => None,
+            };
+            input(panel.as_mut()?, event, key);
+            return None;
+        }
+    }
+    panel.as_mut()
+}
+
 /// AltGr reports itself as Ctrl+Alt: a character it types (AltGr+V on Polish, Czech or German) must reach the
 /// field, not be taken for a Ctrl shortcut.
 fn ctrl_combo(mods: ModifiersState) -> bool {
@@ -4859,12 +4786,8 @@ fn main() {
         bars: Vec::new(),
         gpus: Vec::new(),
         apps: Vec::new(),
-        icon_cache: HashMap::new(),
-        picture_cache: HashMap::new(),
+        images: Images::new(icons, pictures),
         anims: HashMap::new(),
-        pictures,
-        requested: HashSet::new(),
-        icons,
         wake,
         watch,
         taskbar,
@@ -4953,6 +4876,42 @@ fn card_came_back(at_start: &[(i32, u32)], now: &[(i32, u32)]) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn panel_input_is_forwarded_only_for_non_drawing_events() {
+        let mut panel = Some(0);
+        let mut mods = ModifiersState::empty();
+        let input = |count: &mut u32, _: &WindowEvent, key: Option<KeyIn>| {
+            assert!(key.is_none());
+            *count += 1;
+        };
+        assert!(panel_for_draw(&mut panel, &WindowEvent::Focused(true), &mut mods, input).is_none());
+        assert_eq!(panel_for_draw(&mut panel, &WindowEvent::RedrawRequested, &mut mods, input).copied(), Some(1));
+        assert!(panel_for_draw(&mut panel, &WindowEvent::CloseRequested, &mut mods, input).is_none());
+        assert!(panel.is_none());
+    }
+
+    #[test]
+    fn images_queue_once_and_reuse_decoded_pixels() {
+        let (icons, icon_rx) = mpsc::channel();
+        let (pictures, picture_rx) = mpsc::channel();
+        let mut images = Images::new(icons, pictures);
+        for _ in 0..2 {
+            assert!(images.icon("app".into()).is_none());
+            assert!(images.picture("cover".into(), "url".into()).is_none());
+        }
+        assert_eq!(icon_rx.try_recv().unwrap(), "app");
+        assert_eq!(picture_rx.try_recv().unwrap(), ("cover".into(), "url".into()));
+
+        images.requested.clear();
+        images.icon_cache.insert("app".into(), vec![vec![1]]);
+        images.picture_cache.insert("cover".into(), (vec![vec![2]], [0.5; 4]));
+        assert_eq!(images.icon("app".into()).unwrap().1, [vec![1]]);
+        let (_, (pixels, uv)) = images.picture("cover".into(), "url".into()).unwrap();
+        assert_eq!(pixels, &[vec![2]]);
+        assert_eq!(*uv, [0.5; 4]);
+        assert!(icon_rx.try_recv().is_err() && picture_rx.try_recv().is_err());
+    }
 
     #[test]
     fn only_a_new_graphics_card_restarts_lucent() {

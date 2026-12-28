@@ -12,6 +12,9 @@ use image::imageops::FilterType;
 use image::{AnimationDecoder, RgbaImage};
 use lucent_render::{ICON_LAYERS, ICON_MIPS, ICON_SIZE, PICTURE_LAYERS, PICTURE_MIPS, PICTURE_SIZE};
 
+pub type Mipmaps = Vec<Vec<u8>>;
+pub type DecodedPicture = (Mipmaps, [f32; 4]);
+
 /// Straight -> premultiplied alpha, in place.
 pub fn premultiply(img: &mut RgbaImage) {
     for p in img.pixels_mut() {
@@ -64,7 +67,7 @@ pub fn lucide_key(name: &str) -> String {
 
 /// A Lucide icon as one icon layer, every mip level rasterized on its own (white strokes, 2 units wide like the
 /// webview's lucide-react default) so it stays crisp at 13 px as at 200 %. The colour comes from the quad (`mask`).
-pub fn lucide_mips(name: &str) -> Option<Vec<Vec<u8>>> {
+pub fn lucide_mips(name: &str) -> Option<Mipmaps> {
     use resvg::{tiny_skia, usvg};
     // « zap-fill »: the same icon, solid (a line icon's hollow closes up at a few px).
     let (name, fill) = name.strip_suffix("-fill").map_or((name, "none"), |n| (n, "white"));
@@ -83,7 +86,7 @@ pub fn lucide_mips(name: &str) -> Option<Vec<Vec<u8>>> {
         .collect()
 }
 
-pub fn icon_mips(bytes: &[u8]) -> Option<Vec<Vec<u8>>> {
+pub fn icon_mips(bytes: &[u8]) -> Option<Mipmaps> {
     let mut img = image::load_from_memory(bytes).ok()?.to_rgba8();
     if img.width() == 0 || img.height() == 0 {
         return None;
@@ -223,13 +226,13 @@ pub fn picture_bytes(src: &str) -> Option<Vec<u8>> {
 /// Encoded image (first frame) -> one picture layer: fitted inside `PICTURE_SIZE` square, aspect kept, centred;
 /// returns the mips and the box it covers.
 // Animated GIFs also decode every frame (`picture_frames`); animated WebP shows its first frame only.
-pub fn picture_mips(bytes: &[u8]) -> Option<(Vec<Vec<u8>>, [f32; 4])> {
+pub fn picture_mips(bytes: &[u8]) -> Option<DecodedPicture> {
     picture_mips_img(image::load_from_memory(bytes).ok()?.to_rgba8())
 }
 
 /// Frames of a widget picture GIF (each as picture mips) with its display time; None for a still or a 1-frame GIF.
 // shortcut: at most PICTURE_FRAMES frames (about 350 KB each, so ~34 MB); a longer GIF loops at that frame.
-pub fn picture_frames(bytes: &[u8]) -> Option<Vec<(Vec<Vec<u8>>, Duration)>> {
+pub fn picture_frames(bytes: &[u8]) -> Option<Vec<(Mipmaps, Duration)>> {
     if !bytes.starts_with(b"GIF8") {
         return None;
     }
@@ -249,7 +252,7 @@ pub fn picture_frames(bytes: &[u8]) -> Option<Vec<(Vec<Vec<u8>>, Duration)>> {
 
 const PICTURE_FRAMES: usize = 96;
 
-pub fn picture_mips_img(mut img: RgbaImage) -> Option<(Vec<Vec<u8>>, [f32; 4])> {
+pub fn picture_mips_img(mut img: RgbaImage) -> Option<DecodedPicture> {
     if img.width() == 0 || img.height() == 0 {
         return None;
     }

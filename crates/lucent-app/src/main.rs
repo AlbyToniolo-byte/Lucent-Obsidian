@@ -57,6 +57,7 @@ mod picker;
 mod settings;
 mod wizard;
 mod shell;
+mod stage;
 mod switcher;
 mod toast;
 mod ui;
@@ -1250,6 +1251,8 @@ struct App {
     undoing: bool,
     /// Pictures floating over every window, and the saved ones still to open once the main dock is up.
     floaters: Vec<floating::Floater>,
+    /// The screen Lucent Stage has for itself (`sync_stage`).
+    stage_at: Option<RECT>,
     /// Dock widgets dropped on the screen (`pinned.rs`), and the saved ones waiting for the main dock.
     /// A drag held over an app icon: (its window, since, brought forward).
     drag_hover: Option<(i64, Instant, bool)>,
@@ -2360,12 +2363,32 @@ impl App {
                     self.runner.send(Act::GameBoost);
                 }
             }
+            watch::Event::Stage(at) => {
+                self.stage_at = at;
+                self.sync_stage();
+            }
             watch::Event::Maximized(i, on) => {
                 let Some(bar) = self.bars.get_mut(i) else { return };
                 bar.dock.wide = on;
                 bar.sync_capture();
                 bar.redraw();
             }
+        }
+    }
+
+    /// What floats on the screen Lucent Stage has for itself steps back until it leaves it. The desktop's cards lie under it.
+    fn sync_stage(&mut self) {
+        let at = self.stage_at;
+        let on = |p: &panel::Panel| {
+            let centre = (p.pos.0 + (p.card.0 as f64 * p.scale / 2.0) as i32, p.pos.1 + (p.card.1 as f64 * p.scale / 2.0) as i32);
+            at.is_some_and(|m| m == pinned::monitor_at(centre))
+        };
+        for p in self.pinned.iter_mut().filter(|p| !p.desk).map(|p| &mut p.panel).chain(self.floaters.iter_mut().map(|f| &mut f.panel)) {
+            if on(p) { p.hide() } else { p.show() }
+        }
+        if let Some(is) = &mut self.island {
+            is.staged = on(&is.panel);
+            is.sync_visible();
         }
     }
 
@@ -3121,6 +3144,9 @@ impl App {
             self.settings_save = Some(Instant::now() + Duration::from_millis(250));
         }
         self.host.set_settings(new.clone());
+        if new.stage_wallpaper && !old.stage_wallpaper {
+            stage::follow(&self.host, &self.rt);
+        }
 
         let lang = Lang::parse(&new.language);
         if lang != self.lang || new.font != old.font {
@@ -4012,6 +4038,8 @@ impl ApplicationHandler<UserEvent> for App {
                     p.panel.redraw();
                 }
                 if topic == "media:state" {
+                    stage::heard(&self.host);
+                    stage::follow(&self.host, &self.rt);
                     self.sync_ambient();
                 }
             }
@@ -4912,6 +4940,7 @@ fn main() {
         history: Vec::new(),
         undoing: false,
         floaters: Vec::new(),
+        stage_at: None,
         drag_hover: None,
         pinned: Vec::new(),
         pinned_pending: db_pinned,

@@ -273,9 +273,11 @@ pub struct Settings {
     pub music_bulge: f64,
     /// « Ambiance Musique »: soft glow tinted by the playing track's cover art.
     pub music_ambiance: bool,
-    /// « Afficher les paroles »: the floating player shows the current line of the synced lyrics (LRCLIB). Off by
-    /// default: it sends the playing track to lrclib.net.
+    /// « Afficher les paroles »: the floating player shows the current line of the synced lyrics. Off by default: it
+    /// sends the playing track to lrclib.net and the other services of `providers::lyric_sources`.
     pub show_lyrics: bool,
+    /// Lucent Stage behind the desktop's icons while a song plays.
+    pub stage_wallpaper: bool,
     /// « Effet de bulle »: the capsule swells under the cursor (shader droplet + icon room).
     pub glass_bulge: bool,
     /// « Clean glass »: the bar's glass as a flat, sharp pane with a narrow rim, a rigid capsule, and icons that keep up with
@@ -426,6 +428,7 @@ impl Default for Settings {
             music_bulge: 1.0,
             music_ambiance: false,
             show_lyrics: false,
+            stage_wallpaper: false,
             glass_bulge: true,
             clean_glass: false,
             icon_magnify: true,

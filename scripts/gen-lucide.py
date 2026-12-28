@@ -21,7 +21,7 @@ ICONS = [
     "filter", "triangle-alert", "star", "ellipsis", "square-terminal", "user-round", "speaker", "sun-dim",
     "lightbulb", "calculator", "pencil", "link", "coffee",
     # Inside the charge rings (widgets/devices.rs).
-    "laptop-minimal", "smartphone",
+    "laptop-minimal", "maximize-2", "smartphone",
 ]
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 SRC = (pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT.parent / "node_modules") / "lucide-react" / "dist" / "esm" / "icons"

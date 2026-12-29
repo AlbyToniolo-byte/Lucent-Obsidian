@@ -303,8 +303,8 @@ impl DockWidget for AiUsage {
         Some(super::clock::to_next_minute(cx))
     }
 
-    fn needs(&self, _open: bool) -> Vec<Need> {
-        vec![Need::Providers]
+    fn needs(&self, _open: bool) -> &'static [Need] {
+        &[Need::Providers]
     }
 
     fn flyout_width(&self, cx: &Cx) -> Option<f32> {

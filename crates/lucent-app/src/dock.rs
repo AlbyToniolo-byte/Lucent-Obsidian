@@ -114,7 +114,7 @@ pub enum Command {
     Start(bool),
     /// The dock changed a setting itself (bar dragged to a new place, Start button resized, widget removed): main.rs
     /// applies it to every dock and saves it.
-    Apply(NewSettings),
+    Apply(Box<Settings>),
     /// Move a widget next to another one (instance, anchor instance, after the anchor).
     MoveWidget(String, String, bool),
     /// Remove this widget instance from the stored layout (its drop already melted out of the capsule).
@@ -162,16 +162,6 @@ struct Press {
     key: Option<Key>,
     at: (f32, f32),
     button: Button,
-}
-
-/// Settings a dock changed itself (compared by value, for tests).
-#[derive(Clone, Debug)]
-pub struct NewSettings(pub Box<Settings>);
-
-impl PartialEq for NewSettings {
-    fn eq(&self, other: &Self) -> bool {
-        serde_json::to_value(&*self.0).ok() == serde_json::to_value(&*other.0).ok()
-    }
 }
 
 /// The bar itself dragged away from (or toward) its edge: it stays where it is dropped.
@@ -401,9 +391,7 @@ pub struct Dock {
     /// the status then), until the player's own status changes or 2 s pass.
     media_press: Option<(usize, usize)>,
     media_flip: Option<(bool, std::time::Instant, String)>,
-    /// The widgets on this dock, and the whole stored strip (apps included) for their order.
     pub widgets: Widgets,
-    pub layout_items: Vec<Item>,
     /// Extra window height an open flyout asked for (CSS px), at most `max_room`.
     pub room: f32,
     pub max_room: f32,
@@ -434,9 +422,6 @@ pub struct Dock {
     leaving: Option<(usize, String)>,
     /// A floating widget card being carried near this bar (CSS px in this window), for the liquid reach.
     pub lure: Option<[f32; 4]>,
-    /// Lucent's Start menu pins (launch paths), for the Â« Ã‰pingler au menu DÃ©marrer Â» choice.
-    pub start_pins: Vec<String>,
-    start_list: Option<Vec<serde_json::Value>>,
     /// The window's distance from its edge as main.rs last placed it (CSS px, toward the screen centre).
     pub placed: f32,
     /// A second command an action asked for (Â« Ã‰pingler au dock et au menu DÃ©marrer Â»).
@@ -597,8 +582,7 @@ impl Dock {
             preview_stale: false,
             media_press: None,
             media_flip: None,
-            widgets: Widgets::new(Vec::new()),
-            layout_items: vec![Item { instance: "apps-default".into(), widget: "apps".into(), span: Span::Auto }],
+            widgets: Widgets::new(vec![Item { instance: "apps-default".into(), widget: "apps".into(), span: Span::Auto }]),
             room: 0.0,
             max_room: f32::MAX,
             full: 0.0,
@@ -612,8 +596,6 @@ impl Dock {
             melt: None,
             leaving: None,
             lure: None,
-            start_pins: Vec::new(),
-            start_list: None,
             placed: 0.0,
             pending_cmd: None,
             pending_acts: Vec::new(),
@@ -733,8 +715,7 @@ impl Dock {
         // Glide positions are keyed by widget index, which a reorder reshuffles: carry each one over by instance, or
         // every tile jumps to its old neighbour's place before gliding (the Â« they go back when I let go Â» report).
         let old: Vec<(String, f32)> = self.widgets.items.iter().enumerate().filter_map(|(k, it)| Some((it.instance.clone(), *self.pos.get(&Key::Widget(k))?))).collect();
-        self.widgets.relayout(items.clone());
-        self.layout_items = items;
+        self.widgets.relayout(items);
         self.pos.retain(|k, _| !matches!(k, Key::Widget(_)));
         for (k, it) in self.widgets.items.iter().enumerate() {
             if let Some((_, x)) = old.iter().find(|(inst, _)| *inst == it.instance) {
@@ -745,10 +726,9 @@ impl Dock {
 
     pub fn set_layout(&mut self, items: Vec<Item>) {
         let data = std::mem::take(&mut self.widgets.data);
-        self.widgets = Widgets::new(items.clone());
+        self.widgets = Widgets::new(items);
         self.widgets.data = data;
         self.widgets.side = self.side();
-        self.layout_items = items;
         // Debug builds: `LUCENT_OPEN_FLYOUT=<widget id>` opens that widget's flyout at start (screenshots without
         // driving the user's mouse).
         #[cfg(debug_assertions)]
@@ -759,11 +739,10 @@ impl Dock {
 
     /// The strip entries with this frame's widget widths.
     fn strip(&self) -> Vec<Strip> {
-        Widgets::strip(&self.layout_items, &self.widgets)
-            .into_iter()
+        self.widgets.strip.iter()
             .map(|e| match e {
-                widgets::StripEntry::Apps => Strip::Apps(self.apps.len()),
-                widgets::StripEntry::Widget(k) => Strip::Widget(k, self.widgets.widths[k]),
+                widgets::StripEntry::Apps(_) => Strip::Apps(self.apps.len()),
+                widgets::StripEntry::Widget(k) => Strip::Widget(*k, self.widgets.widths[*k]),
             })
             .collect()
     }
@@ -1201,29 +1180,19 @@ impl Dock {
             return None;
         }
         self.settings.start_slot = slot;
-        Some(Command::Apply(NewSettings(Box::new(self.settings.clone()))))
+        Some(Command::Apply(Box::new(self.settings.clone())))
     }
 
     fn drop_apps(&mut self, dx: f32) -> Option<Command> {
-        let apps = self.layout_items.iter().find(|it| it.widget == "apps")?.instance.clone();
         let xs: Vec<f32> = self.layout.items.iter().filter(|p| matches!(p.node, Node::App(_) | Node::Separator)).map(|p| p.x + p.w / 2.0).collect();
         let centre = xs.iter().sum::<f32>() / xs.len().max(1) as f32 - self.layout.width / 2.0 + dx;
         let slots = self.widget_slots();
-        let inst = |k: usize| self.widgets.items.get(k).map(|it| it.instance.clone());
         let past = |c: f32| if self.rtl() { c < centre } else { c > centre };
-        let (anchor, after) = match slots.iter().find(|s| past(s.1)) {
-            Some(s) => (inst(s.0)?, false),
-            None => (inst(slots.last()?.0)?, true),
+        let (k, after) = match slots.iter().find(|s| past(s.1)) {
+            Some(s) => (s.0, false),
+            None => (slots.last()?.0, true),
         };
-        // Applied here at once: the items glide on from where the drag left them instead of jumping back to their old
-        // places until the saved layout comes back.
-        if let Some(from) = self.layout_items.iter().position(|it| it.instance == apps) {
-            let moved = self.layout_items.remove(from);
-            match self.layout_items.iter().position(|it| it.instance == anchor) {
-                Some(a) => self.layout_items.insert(if after { a + 1 } else { a }, moved),
-                None => self.layout_items.insert(from, moved),
-            }
-        }
+        let (apps, anchor) = self.widgets.move_apps(k, after)?;
         Some(Command::MoveWidget(apps, anchor, after))
     }
 
@@ -1281,23 +1250,17 @@ impl Dock {
                 self.menu = None;
             }
         }
-        self.publish_start_pins();
-        let keys: Vec<String> = self.apps.iter().map(|a| a.icon_key.clone()).collect();
-        keys.into_iter().filter(|k| self.icons.should_load(k)).collect()
+        self.apps.iter().map(|a| &a.icon_key).filter(|k| self.icons.should_load(k)).cloned().collect()
     }
 
-    /// The Start menu's Pinned grid: Lucent's own Start pins (`kv.start_pins`), never the dock's (those are on the
-    /// bar already), as in WinGlass.
-    fn publish_start_pins(&mut self) {
-        let pins = self.start_list.clone().unwrap_or_default();
-        self.start_pins = pins.iter().filter_map(|p| p.get("path").and_then(|v| v.as_str()).map(str::to_string)).collect();
-        self.widgets.data.apply("dock:pins", serde_json::Value::Array(pins));
-    }
-
-    /// Lucent's own Start pins changed (None: none chosen yet).
     pub fn set_start_list(&mut self, list: Option<Vec<serde_json::Value>>) {
-        self.start_list = list;
-        self.publish_start_pins();
+        self.widgets.data.apply("dock:pins", serde_json::Value::Array(list.unwrap_or_default()));
+    }
+
+    fn pinned_to_start(&self, path: &str) -> bool {
+        self.widgets.data.get("dock:pins").as_array().is_some_and(|pins| {
+            pins.iter().any(|pin| pin.get("path").and_then(|v| v.as_str()) == Some(path))
+        })
     }
 
     /// The bar's layout. Wider than the screen: the app strip keeps its icon size and scrolls (`app_scroll`, the
@@ -2355,10 +2318,6 @@ impl Dock {
                 let span = match (rz.tiles + dx / step).round().clamp(1.0, 3.0) as u8 { 1 => Span::One, 2 => Span::Two, _ => Span::Three };
                 if let Some(it) = self.widgets.items.get_mut(k) {
                     it.span = span;
-                    let inst = it.instance.clone();
-                    if let Some(li) = self.layout_items.iter_mut().find(|li| li.instance == inst) {
-                        li.span = span;
-                    }
                 }
                 return;
             }
@@ -2675,7 +2634,7 @@ impl Dock {
                 let note = self.widgets.data.get(&format!("note:{id}")).as_str().unwrap_or_default().to_string();
                 return Some(Command::SaveNote(id, note));
             }
-            return Some(Command::Apply(NewSettings(Box::new(self.settings.clone()))));
+            return Some(Command::Apply(Box::new(self.settings.clone())));
         }
         if let Some(g) = self.grab.take() {
             if g.moved {
@@ -2688,7 +2647,7 @@ impl Dock {
                     self.settings.position = if self.top() { "bottom" } else { "top" }.into();
                     self.settings.dock_offset = (span - off - self.size.height - 2.0 * PAD).clamp(0.0, lucent_core::storage::settings::MAX_DOCK_OFFSET as f32) as f64;
                 }
-                return Some(Command::Apply(NewSettings(Box::new(self.settings.clone()))));
+                return Some(Command::Apply(Box::new(self.settings.clone())));
             }
         }
         if let Some(b) = self.media_press.take() {
@@ -2971,7 +2930,7 @@ impl Dock {
         let app = key.as_ref().and_then(|k| if let Key::App(id) = k { self.apps.iter().find(|a| &a.id == id) } else { None });
         let (target, entries) = match (app, &key) {
             (Some(app), _) => {
-                let in_start = app.launch_path.as_ref().map(|p| self.start_pins.iter().any(|s| s == p));
+                let in_start = app.launch_path.as_deref().map(|p| self.pinned_to_start(p));
                 // Read as the menu opens (a small file of the browser): the list is always the current one.
                 let profiles = match (&app.launch_path, &app.exe_path) {
                     (Some(target), Some(exe)) if lucent_core::win32::apps_enum::has_profiles(exe) => lucent_core::win32::apps_enum::browser_profiles(target),
@@ -3240,11 +3199,11 @@ impl Dock {
                     Action::StartSquare if !was_round => s.start_button_width,
                     _ => 1.0,
                 };
-                Some(Command::Apply(NewSettings(Box::new(self.settings.clone()))))
+                Some(Command::Apply(Box::new(self.settings.clone())))
             }
             (Action::LockWidgets, _) => {
                 self.settings.lock_widgets ^= true;
-                Some(Command::Apply(NewSettings(Box::new(self.settings.clone()))))
+                Some(Command::Apply(Box::new(self.settings.clone())))
             }
             (Action::TaskManager, _) => {
                 let root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".into());
@@ -3347,6 +3306,18 @@ pub fn body_of(settings: &Settings, live_ok: bool) -> Body {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn start_pins_survive_app_refresh_and_layout_changes() {
+        let mut d = dock(Lang::En);
+        d.set_start_list(Some(vec![serde_json::json!({"path": "one"})]));
+        d.set_apps(vec![app("two", &[])]);
+        d.set_layout(Vec::new());
+        assert!(d.pinned_to_start("one"));
+        assert!(!d.pinned_to_start("two"));
+        d.set_start_list(None);
+        assert!(!d.pinned_to_start("one"));
+    }
 
     #[test]
     fn flyouts_wear_the_dock_glass() {

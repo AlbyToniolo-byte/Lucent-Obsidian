@@ -114,11 +114,11 @@ impl Wizard {
         let picked = theme::theme(&s.theme, &s.accent);
         let card = if picked.icon_theme { picked } else { theme::theme("obsidian", &s.accent) };
         let look = Style { settings: style.settings, theme: &card, size: style.size, lang };
-        let before = serde_json::to_value(&s).ok();
+        let before = s.clone();
         let was = (self.st.step, self.st.picked, self.st.recipe);
         let st = &mut self.st;
         let mut frame = self.panel.draw(&look, data, |ui, r| st.paint(ui, r, &mut s, &mut out, lang));
-        if serde_json::to_value(&s).ok() != before {
+        if s != before {
             out.changed = Some(s);
             self.panel.redraw();
         } else if (self.st.step, self.st.picked, self.st.recipe) != was {

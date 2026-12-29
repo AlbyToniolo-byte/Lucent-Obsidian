@@ -14,10 +14,6 @@ use super::{Act, Cx, DockWidget, Need, Span};
 use crate::ui::paint::Align;
 use crate::ui::theme::rgba;
 
-pub fn make(id: &str) -> Option<Box<dyn DockWidget>> {
-    (id == "steam").then(|| Box::new(Steam::default()) as Box<dyn DockWidget>)
-}
-
 const NOTE: &str = "steam:favorites";
 const BLUE: Rgba = rgba(0x57, 0xCB, 0xDE, 1.0);
 const GREEN: Rgba = rgba(0x90, 0xBA, 0x3C, 1.0);
@@ -88,7 +84,7 @@ fn avatar(ui: &mut Ui, f: &Value, x: f32, y: f32, s: f32, a: f32) {
 }
 
 #[derive(Default)]
-struct Steam {
+pub(super) struct Steam {
     asked: bool,
     raw: Option<String>,
     config: Config,
@@ -247,8 +243,8 @@ impl DockWidget for Steam {
         y - r[1]
     }
 
-    fn needs(&self, _open: bool) -> Vec<Need> {
-        vec![Need::Providers]
+    fn needs(&self, _open: bool) -> &'static [Need] {
+        &[Need::Providers]
     }
 }
 

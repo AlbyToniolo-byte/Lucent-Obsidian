@@ -60,8 +60,8 @@ impl DockWidget for Gmail {
         ui.label(&today, cx.size.small, 400, ui.at(r, x, w), w, cy + crate::widgets::ls(8.0), Align::Start, muted);
     }
 
-    fn needs(&self, _open: bool) -> Vec<Need> {
-        vec![Need::Providers]
+    fn needs(&self, _open: bool) -> &'static [Need] {
+        &[Need::Providers]
     }
 }
 
@@ -113,8 +113,8 @@ impl DockWidget for Social {
         parts(ui, r, x, w, cy + crate::widgets::ls(9.0), small, 400, &[(metric, cx.theme.muted), ("·", cx.theme.muted), (&today, c)]);
     }
 
-    fn needs(&self, _open: bool) -> Vec<Need> {
-        vec![Need::Providers]
+    fn needs(&self, _open: bool) -> &'static [Need] {
+        &[Need::Providers]
     }
 }
 

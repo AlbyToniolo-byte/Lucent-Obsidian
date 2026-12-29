@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use super::db::Db;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct PreMeetingRule {
     pub enabled: bool,
@@ -17,7 +17,7 @@ impl Default for PreMeetingRule {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct AiLimitRule {
     pub enabled: bool,
@@ -32,7 +32,7 @@ impl Default for AiLimitRule {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct RevenueRule {
     pub enabled: bool,
@@ -44,7 +44,7 @@ impl Default for RevenueRule {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct RenewalRule {
     pub enabled: bool,
@@ -61,7 +61,7 @@ impl Default for RenewalRule {
     }
 }
 
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Automations {
     pub pre_meeting_pause: PreMeetingRule,
@@ -70,14 +70,14 @@ pub struct Automations {
     pub renewal_reminder: RenewalRule,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct WorldClock {
     pub label: String,
     pub time_zone: String,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ProviderConfig {
     pub leetcode_username: String,
@@ -191,7 +191,7 @@ pub const MAX_BAR_HEIGHT: f64 = 96.0;
 /// Room the top rim may add to the bar without growing its content (CSS px).
 pub const MAX_BAR_EXTRA: f64 = 48.0;
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Settings {
     pub theme: String,

@@ -13,11 +13,7 @@ use crate::dock::Measure;
 use crate::ui::paint::Align;
 use crate::ui::theme::{Size, with_alpha};
 
-pub fn make(id: &str) -> Option<Box<dyn DockWidget>> {
-    (id == "clipboard").then(|| Box::new(Clipboard) as Box<dyn DockWidget>)
-}
-
-struct Clipboard;
+pub(super) struct Clipboard;
 
 fn items<'a>(cx: &Cx<'a>) -> Vec<&'a Value> {
     cx.data.get("clipboard:changed").as_array().into_iter().flatten().collect()
@@ -177,7 +173,7 @@ impl DockWidget for Clipboard {
         y - r[1]
     }
 
-    fn needs(&self, _open: bool) -> Vec<Need> {
-        vec![Need::Clipboard]
+    fn needs(&self, _open: bool) -> &'static [Need] {
+        &[Need::Clipboard]
     }
 }

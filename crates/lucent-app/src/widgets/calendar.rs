@@ -19,10 +19,6 @@ const ALL_DAY_PURPLE: Rgba = rgba(0x8B, 0x5C, 0xF6, 1.0);
 /// The backend loads feeds for this many days ahead (ical_parser.rs).
 const LOADED_DAYS: i64 = 14;
 
-pub fn make(id: &str) -> Option<Box<dyn DockWidget>> {
-    (id == "calendar").then(|| Box::new(Calendar::default()) as Box<dyn DockWidget>)
-}
-
 pub struct Event<'a> {
     pub uid: &'a str,
     pub title: &'a str,
@@ -112,7 +108,7 @@ fn next_quarter(now: DateTime<Local>) -> u32 {
 }
 
 #[derive(Default)]
-struct Calendar {
+pub(super) struct Calendar {
     /// First day of the shown month and the selected day (today when the flyout opens).
     month: Option<NaiveDate>,
     selected: Option<NaiveDate>,
@@ -249,8 +245,8 @@ impl DockWidget for Calendar {
         }
     }
 
-    fn needs(&self, _open: bool) -> Vec<Need> {
-        vec![Need::Providers]
+    fn needs(&self, _open: bool) -> &'static [Need] {
+        &[Need::Providers]
     }
 
     fn tick(&self, cx: &Cx, _open: bool) -> Option<f32> {

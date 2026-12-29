@@ -20,14 +20,6 @@ use crate::dock::{Button, Measure};
 use crate::ui::paint::Align;
 use crate::ui::theme::{Size, with_alpha};
 
-pub fn make(id: &str) -> Option<Box<dyn DockWidget>> {
-    match id {
-        "hidden-tray" => Some(Box::new(Tray::default())),
-        "usb" => Some(Box::new(Usb::default())),
-        _ => None,
-    }
-}
-
 const COLUMNS: usize = 5;
 
 /// The card follows the bar instead of a fixed 28 / 10 px: at the medium preset (icon 30) a cell is
@@ -55,7 +47,7 @@ fn chevron_width(size: &Size) -> f32 {
 }
 
 #[derive(Default)]
-struct Tray {
+pub(super) struct Tray {
     /// The icon whose menu is open (its id).
     menu: Option<String>,
     /// Apps just quit: hidden from the grid until the list drops them (5 s at most), so the next one can be quit at once.
@@ -348,11 +340,11 @@ impl DockWidget for Tray {
         y - r[1]
     }
 
-    fn needs(&self, open: bool) -> Vec<Need> {
+    fn needs(&self, open: bool) -> &'static [Need] {
         match (open, self.pinned) {
-            (true, _) => vec![Need::Tray, Need::Usb],
-            (false, true) => vec![Need::TrayPinned],
-            _ => Vec::new(),
+            (true, _) => &[Need::Tray, Need::Usb],
+            (false, true) => &[Need::TrayPinned],
+            _ => &[],
         }
     }
 
@@ -362,7 +354,7 @@ impl DockWidget for Tray {
 }
 
 #[derive(Default)]
-struct Usb;
+pub(super) struct Usb;
 
 impl DockWidget for Usb {
     fn width(&mut self, cx: &Cx, _m: &mut dyn Measure, _span: Span, size: &Size) -> f32 {
@@ -418,8 +410,8 @@ impl DockWidget for Usb {
         y - r[1]
     }
 
-    fn needs(&self, _open: bool) -> Vec<Need> {
-        vec![Need::Usb]
+    fn needs(&self, _open: bool) -> &'static [Need] {
+        &[Need::Usb]
     }
 }
 

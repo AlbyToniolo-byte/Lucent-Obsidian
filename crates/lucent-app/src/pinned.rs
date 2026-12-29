@@ -505,9 +505,11 @@ impl Pinned {
         self.page_changed();
     }
 
-    pub fn needs(&self) -> Vec<Need> {
+    pub fn add_needs(&self, n: &mut Vec<Need>) {
         // A desktop card shows the flyout view: it reads what an open flyout reads. Every page keeps its data warm.
-        let mut n: Vec<Need> = std::iter::once(&self.widget).chain(self.pages.iter().map(|p| &p.1)).flat_map(|w| w.needs(self.desk || self.notch)).collect();
+        for w in std::iter::once(&self.widget).chain(self.pages.iter().map(|p| &p.1)) {
+            n.extend_from_slice(w.needs(self.desk || self.notch));
+        }
         if self.notch {
             n.push(if self.pc_battery { Need::Telemetry } else { Need::Batteries });
             n.push(Need::Mic);
@@ -515,7 +517,6 @@ impl Pinned {
                 n.push(Need::Mixer);
             }
         }
-        n
     }
 
     /// The charge the notch shows: this PC's, else the first Bluetooth device that tells one. (percent, charging)

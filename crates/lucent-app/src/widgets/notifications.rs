@@ -13,11 +13,7 @@ use crate::dock::Measure;
 use crate::ui::paint::Align;
 use crate::ui::theme::{Size, with_alpha};
 
-pub fn make(id: &str) -> Option<Box<dyn DockWidget>> {
-    (id == "notifications").then(|| Box::new(Notifications) as Box<dyn DockWidget>)
-}
-
-struct Notifications;
+pub(super) struct Notifications;
 
 const TITLE_H: f32 = 18.0;
 const LINE_H: f32 = 16.0;
@@ -173,7 +169,7 @@ impl DockWidget for Notifications {
         acts.push(Act::Poke(Need::Notifications));
     }
 
-    fn needs(&self, _open: bool) -> Vec<Need> {
-        vec![Need::Notifications]
+    fn needs(&self, _open: bool) -> &'static [Need] {
+        &[Need::Notifications]
     }
 }

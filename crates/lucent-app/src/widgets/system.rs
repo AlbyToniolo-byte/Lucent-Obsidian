@@ -497,8 +497,8 @@ impl DockWidget for Metric {
         monitor(ui, r, &mut self.clear)
     }
 
-    fn needs(&self, open: bool) -> Vec<Need> {
-        if open { vec![Need::Telemetry, Need::Details] } else { vec![Need::Telemetry] }
+    fn needs(&self, open: bool) -> &'static [Need] {
+        if open { &[Need::Telemetry, Need::Details] } else { &[Need::Telemetry] }
     }
 }
 
@@ -613,8 +613,8 @@ impl DockWidget for Top {
         monitor(ui, r, &mut self.clear)
     }
 
-    fn needs(&self, open: bool) -> Vec<Need> {
-        if open { vec![Need::TopProcesses, Need::Telemetry, Need::Details] } else { vec![Need::TopProcesses] }
+    fn needs(&self, open: bool) -> &'static [Need] {
+        if open { &[Need::TopProcesses, Need::Telemetry, Need::Details] } else { &[Need::TopProcesses] }
     }
 }
 
@@ -677,8 +677,8 @@ impl DockWidget for Keyboard {
         y - r[1]
     }
 
-    fn needs(&self, open: bool) -> Vec<Need> {
-        if open { vec![Need::Telemetry, Need::KeyboardLayouts] } else { vec![Need::Telemetry] }
+    fn needs(&self, open: bool) -> &'static [Need] {
+        if open { &[Need::Telemetry, Need::KeyboardLayouts] } else { &[Need::Telemetry] }
     }
 }
 
@@ -867,14 +867,14 @@ impl DockWidget for Toggles {
         radio_list(ui, r, r[1] + 28.0, i, on) - r[1]
     }
 
-    fn needs(&self, open: bool) -> Vec<Need> {
+    fn needs(&self, open: bool) -> &'static [Need] {
         // shortcut: Mic is always polled (1 s) for the tile, cheap but not free; read it only when « mic » is chosen
         // if Need ever learns the settings.
-        let mut v = vec![Need::Telemetry, Need::Mic];
-        if open {
-            v.push(if self.panel == Radio::Wifi { Need::Wifi } else { Need::Bluetooth });
+        match (open, self.panel) {
+            (false, _) => &[Need::Telemetry, Need::Mic],
+            (true, Radio::Wifi) => &[Need::Telemetry, Need::Mic, Need::Wifi],
+            _ => &[Need::Telemetry, Need::Mic, Need::Bluetooth],
         }
-        v
     }
 }
 
@@ -1003,9 +1003,9 @@ impl DockWidget for Wifi {
         radio_list(ui, r, r[1] + 28.0, 0, on) - r[1]
     }
 
-    fn needs(&self, _open: bool) -> Vec<Need> {
+    fn needs(&self, _open: bool) -> &'static [Need] {
         // The list gives the network in use and its signal for the tile too.
-        vec![Need::Telemetry, Need::Wifi]
+        &[Need::Telemetry, Need::Wifi]
     }
 }
 

@@ -1479,12 +1479,12 @@ impl DockWidget for StartMenu {
         y - r[1]
     }
 
-    fn needs(&self, open: bool) -> Vec<Need> {
+    fn needs(&self, open: bool) -> &'static [Need] {
         match (open, self.radio_list) {
-            (false, _) => Vec::new(),
-            (true, Some(0)) => vec![Need::Telemetry, Need::AppIndex, Need::Audio, Need::Mic, Need::Wifi],
-            (true, Some(_)) => vec![Need::Telemetry, Need::AppIndex, Need::Audio, Need::Mic, Need::Bluetooth],
-            (true, None) => vec![Need::Telemetry, Need::AppIndex, Need::Audio, Need::Mic],
+            (false, _) => &[],
+            (true, Some(0)) => &[Need::Telemetry, Need::AppIndex, Need::Audio, Need::Mic, Need::Wifi],
+            (true, Some(_)) => &[Need::Telemetry, Need::AppIndex, Need::Audio, Need::Mic, Need::Bluetooth],
+            (true, None) => &[Need::Telemetry, Need::AppIndex, Need::Audio, Need::Mic],
         }
     }
 

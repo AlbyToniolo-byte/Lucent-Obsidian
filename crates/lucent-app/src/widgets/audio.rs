@@ -17,15 +17,6 @@ use crate::dock::Measure;
 use crate::ui::paint::Align;
 use crate::ui::theme::Size;
 
-pub fn make(id: &str) -> Option<Box<dyn DockWidget>> {
-    match id {
-        "volume" => Some(Box::new(Volume::default())),
-        "brightness" => Some(Box::new(Brightness::default())),
-        "mic" => Some(Box::new(Mic::default())),
-        _ => None,
-    }
-}
-
 /// A local value that wins over the reported one until they agree or `hold` seconds passed.
 #[derive(Clone, Copy)]
 pub(crate) struct Pending {
@@ -67,7 +58,7 @@ pub(crate) fn speaker(volume: f64, muted: bool) -> char {
 }
 
 #[derive(Default)]
-struct Volume {
+pub(super) struct Volume {
     pending: Option<Pending>,
     apps: HashMap<u32, Pending>,
     last_wheel: Option<Instant>,
@@ -189,8 +180,8 @@ impl DockWidget for Volume {
         y + view - r[1]
     }
 
-    fn needs(&self, open: bool) -> Vec<Need> {
-        if open { vec![Need::Audio, Need::Mixer] } else { vec![Need::Audio] }
+    fn needs(&self, open: bool) -> &'static [Need] {
+        if open { &[Need::Audio, Need::Mixer] } else { &[Need::Audio] }
     }
 }
 
@@ -347,7 +338,7 @@ fn devices(ui: &mut Ui, r: [f32; 4], y: f32, title: &str, rows: &[Value], n: u64
 
 /// Screens: the laptop panel (WMI) and DDC/CI monitors. Wheel over the tile: ±5 % on every display.
 #[derive(Default)]
-struct Brightness {
+pub(super) struct Brightness {
     local: HashMap<String, Pending>,
 }
 
@@ -460,14 +451,14 @@ impl DockWidget for Brightness {
         y + 14.0 - r[1]
     }
 
-    fn needs(&self, _open: bool) -> Vec<Need> {
-        vec![Need::Brightness]
+    fn needs(&self, _open: bool) -> &'static [Need] {
+        &[Need::Brightness]
     }
 }
 
 /// Mute switch, live level and who is listening; polled every second while on the dock.
 #[derive(Default)]
-struct Mic {
+pub(super) struct Mic {
     pending: Option<(bool, Instant)>,
 }
 
@@ -557,7 +548,7 @@ impl DockWidget for Mic {
         }
     }
 
-    fn needs(&self, _open: bool) -> Vec<Need> {
-        vec![Need::Mic]
+    fn needs(&self, _open: bool) -> &'static [Need] {
+        &[Need::Mic]
     }
 }

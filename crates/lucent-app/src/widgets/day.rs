@@ -14,14 +14,6 @@ use super::{Act, Cx, DockWidget, Need, Span, brand, format};
 use crate::ui::paint::Align;
 use crate::ui::theme::with_alpha;
 
-pub fn make(id: &str) -> Option<Box<dyn DockWidget>> {
-    Some(match id {
-        "day-timeline" => Box::new(DayTimeline),
-        "sun" => Box::new(Sun),
-        _ => return None,
-    })
-}
-
 const HOUR: i64 = 3_600_000;
 
 /// The window the line covers (ms): 8:00–20:00, widened to every event of the day and to now ± 1 h.
@@ -38,7 +30,7 @@ fn timeline_window(day: i64, events: &[(i64, i64)], now: i64) -> (i64, i64) {
     (from.max(day), to.min(day + 24 * HOUR))
 }
 
-struct DayTimeline;
+pub(super) struct DayTimeline;
 
 /// The timeline of a side bar: time runs down, the hours at the reading start, the events along their line, now in red.
 /// `(from, to, now, day)` in ms, `day` = local midnight. One cell: the time left before the next event.
@@ -166,8 +158,8 @@ impl DockWidget for DayTimeline {
         }
     }
 
-    fn needs(&self, _open: bool) -> Vec<Need> {
-        vec![Need::Providers]
+    fn needs(&self, _open: bool) -> &'static [Need] {
+        &[Need::Providers]
     }
 
     fn tick(&self, cx: &Cx, _open: bool) -> Option<f32> {
@@ -175,7 +167,7 @@ impl DockWidget for DayTimeline {
     }
 }
 
-struct Sun;
+pub(super) struct Sun;
 
 /// One day of `SunTimes`: (sunrise, sunset) ms, or the polar state.
 fn sun_day(v: &Value) -> Result<(i64, i64), &str> {
@@ -267,8 +259,8 @@ impl DockWidget for Sun {
         ui.label(&sub, small, 400, ui.at(r, x, w), w, cy + crate::widgets::ls(8.0), Align::Start, muted);
     }
 
-    fn needs(&self, _open: bool) -> Vec<Need> {
-        vec![Need::Sun]
+    fn needs(&self, _open: bool) -> &'static [Need] {
+        &[Need::Sun]
     }
 
     fn tick(&self, cx: &Cx, _open: bool) -> Option<f32> {

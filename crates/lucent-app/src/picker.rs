@@ -248,8 +248,8 @@ impl Picker {
     /// `data` = the main dock's, for the previews.
     /// What the previews in view read: Top CPU or the microphone need not be on the dock (the Tauri picker mounted
     /// the real widgets, which polled for themselves).
-    pub fn needs(&self) -> Vec<Need> {
-        self.seen.iter().filter_map(|id| self.previews.get(id)).flat_map(|w| w.needs(false)).collect()
+    pub fn needs(&self) -> impl Iterator<Item = Need> + '_ {
+        self.seen.iter().filter_map(|id| self.previews.get(id)).flat_map(|w| w.needs(false)).copied()
     }
 
     pub fn draw(&mut self, style: &Style, data: &Data, disabled: &[String]) -> Out {

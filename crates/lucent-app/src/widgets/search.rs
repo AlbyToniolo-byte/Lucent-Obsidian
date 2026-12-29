@@ -23,10 +23,6 @@ use crate::dock::Measure;
 use crate::ui::paint::Align;
 use crate::ui::theme::{Size, with_alpha};
 
-pub fn make(id: &str) -> Option<Box<dyn DockWidget>> {
-    (id == "search").then(|| Box::new(Search::default()) as Box<dyn DockWidget>)
-}
-
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Cmd {
     Power(PowerAction),
@@ -681,8 +677,8 @@ impl DockWidget for Search {
         y + 16.0 - r[1]
     }
 
-    fn needs(&self, open: bool) -> Vec<Need> {
-        if open { vec![Need::AppIndex] } else { Vec::new() }
+    fn needs(&self, open: bool) -> &'static [Need] {
+        if open { &[Need::AppIndex] } else { &[] }
     }
 
     fn takes_right_click(&self, _p: (f32, f32)) -> bool {

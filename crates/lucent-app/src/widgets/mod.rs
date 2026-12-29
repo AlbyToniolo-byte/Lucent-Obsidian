@@ -352,8 +352,8 @@ pub trait DockWidget {
     /// The flyout just opened (reset a query, ask for fresh data).
     fn opened(&mut self, _acts: &mut Vec<Act>) {}
     /// Data it reads, `open` = its flyout is open.
-    fn needs(&self, _open: bool) -> Vec<Need> {
-        Vec::new()
+    fn needs(&self, _open: bool) -> &'static [Need] {
+        &[]
     }
     /// Seconds until its visible output changes with no event (a clock's next minute), if ever.
     fn tick(&self, _cx: &Cx, _open: bool) -> Option<f32> {
@@ -374,31 +374,48 @@ pub trait DockWidget {
 }
 
 pub fn make(id: &str) -> Option<Box<dyn DockWidget>> {
-    system::make(id)
-        .or_else(|| devices::make(id))
-        .or_else(|| strip::make(id))
-        .or_else(|| audio::make(id))
-        .or_else(|| media::make(id))
-        .or_else(|| clock::make(id))
-        .or_else(|| search::make(id))
-        .or_else(|| tray::make(id))
-        .or_else(|| clipboard::make(id))
-        .or_else(|| notifications::make(id))
-        .or_else(|| weather::make(id))
-        .or_else(|| prayer::make(id))
-        .or_else(|| utility::make(id))
-        .or_else(|| calendar::make(id))
-        .or_else(|| day::make(id))
-        .or_else(|| activity::make(id))
-        .or_else(|| games::make(id))
-        .or_else(|| workspace::make(id))
-        .or_else(|| ai::make(id))
-        .or_else(|| chat::make(id))
-        .or_else(|| social::make(id))
-        .or_else(|| steam::make(id))
-        .or_else(|| revenue::make(id))
-        .or_else(|| dev::make(id))
-        .or_else(|| folder::make(id))
+    Some(match id {
+        "ai-chat" => Box::new(chat::Chat::default()),
+        "api-counter" => Box::new(dev::ApiCounter),
+        "brightness" => Box::new(audio::Brightness::default()),
+        "calendar" => Box::new(calendar::Calendar::default()),
+        "clipboard" => Box::new(clipboard::Clipboard),
+        "day-timeline" => Box::new(day::DayTimeline),
+        "desk-widgets" => Box::new(utility::DeskMenu),
+        "desktops" => Box::new(workspace::Desktops::default()),
+        "device-battery" => Box::new(devices::Devices),
+        "folder" => Box::new(folder::Folder::default()),
+        "folders" => Box::new(utility::Folders),
+        "games" => Box::new(games::Hub),
+        "github" => Box::new(dev::Github),
+        "hidden-tray" => Box::new(tray::Tray::default()),
+        "launcher" => Box::new(games::Launcher),
+        "leetcode" => Box::new(dev::Leetcode),
+        "media" => Box::new(media::Media::default()),
+        "media-frame" => Box::new(media::Frame::default()),
+        "mic" => Box::new(audio::Mic::default()),
+        "notes" => Box::new(utility::Notes::default()),
+        "notifications" => Box::new(notifications::Notifications),
+        "pomodoro" => Box::new(utility::Pomodoro::default()),
+        "prayer" => Box::new(prayer::Prayer::default()),
+        "recent" => Box::new(activity::Recent),
+        "screen-time" => Box::new(activity::ScreenTime),
+        "search" => Box::new(search::Search::default()),
+        "shelf" => Box::new(workspace::Shelf::default()),
+        "steam" => Box::new(steam::Steam::default()),
+        "stopwatch" => Box::new(utility::Stopwatch::default()),
+        "sun" => Box::new(day::Sun),
+        "tapo-strip" => Box::new(strip::Strip::default()),
+        "todos" => Box::new(utility::Todos::default()),
+        "usb" => Box::new(tray::Usb::default()),
+        "volume" => Box::new(audio::Volume::default()),
+        "weather" => Box::new(weather::Weather::default()),
+        _ => return system::make(id)
+            .or_else(|| clock::make(id))
+            .or_else(|| ai::make(id))
+            .or_else(|| social::make(id))
+            .or_else(|| revenue::make(id)),
+    })
 }
 
 /// A flyout handed over from a neighbour glides there in this long (s).
@@ -439,7 +456,9 @@ pub struct Flyout {
 }
 
 /// The widgets of one dock.
+#[derive(Default)]
 pub struct Widgets {
+    pub strip: Vec<StripEntry>,
     /// Tiles are cut to this (screen CSS px) while the widget strip scrolls, faded over these widths at its two ends.
     pub tile_clip: Option<([f32; 4], [f32; 2])>,
     pub items: Vec<Item>,
@@ -469,25 +488,31 @@ pub const MENU: &str = "system-menu";
 
 impl Widgets {
     pub fn new(items: Vec<Item>) -> Widgets {
-        let (mut items, mut inst): (Vec<Item>, Vec<Box<dyn DockWidget>>) = items.into_iter().filter(|i| i.widget != "apps").filter_map(|i| make(&i.widget).map(|w| (i, w))).unzip();
-        items.push(Item { instance: MENU.into(), widget: MENU.into(), span: Span::Auto });
-        inst.push(start::make());
-        Widgets { tile_clip: None, widths: vec![0.0; items.len()], heights: Vec::new(), tiles: vec![[0.0; 4]; items.len()], items, inst, data: Data::default(), input: Input::default(), flyout: None, want_icons: Vec::new(), want_pictures: Vec::new(), side: false, pending: Vec::new(), hint: None }
+        let mut widgets = Self::default();
+        widgets.relayout(items);
+        widgets
     }
 
     /// A new layout from the picker: instances that stay are kept (a running Pomodoro keeps running), the others
     /// are made or dropped; an open flyout closes.
     pub fn relayout(&mut self, items: Vec<Item>) {
-        let menu = self.inst.pop();
-        let menu_item = self.items.pop();
-        let mut old: std::collections::HashMap<String, Box<dyn DockWidget>> = self.items.drain(..).map(|i| i.instance).zip(self.inst.drain(..)).collect();
-        let (mut items, mut inst): (Vec<Item>, Vec<Box<dyn DockWidget>>) = items.into_iter().filter(|i| i.widget != "apps").filter_map(|i| old.remove(&i.instance).or_else(|| make(&i.widget)).map(|w| (i, w))).unzip();
-        items.extend(menu_item);
-        inst.extend(menu);
-        self.widths = vec![0.0; items.len()];
-        self.tiles = vec![[0.0; 4]; items.len()];
-        self.items = items;
-        self.inst = inst;
+        let menu = self.inst.pop().unwrap_or_else(start::make);
+        self.items.pop();
+        let mut old: std::collections::HashMap<_, _> = self.items.drain(..).map(|i| i.instance).zip(self.inst.drain(..)).collect();
+        self.strip.clear();
+        for item in items {
+            if item.widget == "apps" {
+                self.strip.push(StripEntry::Apps(item.instance));
+            } else if let Some(widget) = old.remove(&item.instance).or_else(|| make(&item.widget)) {
+                self.strip.push(StripEntry::Widget(self.items.len()));
+                self.items.push(item);
+                self.inst.push(widget);
+            }
+        }
+        self.items.push(Item { instance: MENU.into(), widget: MENU.into(), span: Span::Auto });
+        self.inst.push(menu);
+        self.widths = vec![0.0; self.items.len()];
+        self.tiles = vec![[0.0; 4]; self.items.len()];
         self.flyout = None;
     }
 
@@ -519,26 +544,21 @@ impl Widgets {
         self.menu_open()
     }
 
-    /// The strip with the dock's app list where `apps` sits in the stored layout.
-    pub fn strip(all: &[Item], widgets: &Widgets) -> Vec<StripEntry> {
-        let mut k = 0;
-        let mut out = Vec::new();
-        for it in all {
-            if it.widget == "apps" {
-                out.push(StripEntry::Apps);
-            } else if widgets.items.get(k).is_some_and(|w| w.instance == it.instance) {
-                out.push(StripEntry::Widget(k));
-                k += 1;
-            }
-        }
-        out
+    /// Reorder immediately so tiles glide to the drop position while the layout is saved.
+    pub fn move_apps(&mut self, k: usize, after: bool) -> Option<(String, String)> {
+        let anchor = self.items.get(k)?.instance.clone();
+        let from = self.strip.iter().position(|e| matches!(e, StripEntry::Apps(_)))?;
+        let at = self.strip.iter().position(|e| *e == StripEntry::Widget(k))?;
+        let entry = self.strip.remove(from);
+        let StripEntry::Apps(id) = &entry else { unreachable!() };
+        let apps = id.clone();
+        self.strip.insert(at + usize::from(after) - usize::from(from < at), entry);
+        Some((apps, anchor))
     }
 
-    pub fn needs(&self) -> Vec<Need> {
-        let mut v: Vec<Need> = self.inst.iter().enumerate().flat_map(|(i, w)| w.needs(self.open_index() == Some(i))).collect();
-        v.sort();
-        v.dedup();
-        v
+    pub fn needs(&self) -> impl Iterator<Item = Need> + '_ {
+        let open = self.open_index();
+        self.inst.iter().enumerate().flat_map(move |(i, w)| w.needs(open == Some(i))).copied()
     }
 
     pub fn open_index(&self) -> Option<usize> {
@@ -858,15 +878,31 @@ impl<'a> CxParts<'a> {
 }
 
 /// Entries of the dock strip in stored order.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Debug, PartialEq, Eq)]
 pub enum StripEntry {
-    Apps,
+    Apps(String),
     Widget(usize),
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn strip_tracks_supported_widgets_and_app_moves() {
+        use StripEntry::*;
+        let item = |id: &str, widget: &str| Item { instance: id.into(), widget: widget.into(), span: Span::Auto };
+        let mut w = Widgets::new(vec![item("a", "apps"), item("gone", "unknown"), item("b", "clock"), item("c", "clock")]);
+        assert_eq!(w.strip, [Apps("a".into()), Widget(0), Widget(1)]);
+        assert_eq!(w.move_apps(1, true), Some(("a".into(), "c".into())));
+        assert_eq!(w.strip, [Widget(0), Widget(1), Apps("a".into())]);
+        w.move_apps(1, false);
+        assert_eq!(w.strip, [Widget(0), Apps("a".into()), Widget(1)]);
+        w.relayout(vec![item("c", "clock")]);
+        assert_eq!(w.strip, [Widget(0)]);
+        assert_eq!(w.items[w.menu_index()].instance, MENU);
+        assert_eq!(w.move_apps(0, true), None);
+    }
 
     #[test]
     fn every_known_widget_has_a_native_implementation() {

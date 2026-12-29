@@ -53,7 +53,7 @@ pub fn shell_display_name(item: &windows::Win32::UI::Shell::IShellItem, kind: wi
     }
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct AppEntry {
     /// Stable id: pinned shortcut path, or lowercase exe path for unpinned running apps.
@@ -69,7 +69,7 @@ pub struct AppEntry {
     pub is_active: bool,
 }
 
-#[derive(Debug, Clone, Serialize)]
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct AppWindow {
     pub hwnd: i64,
@@ -100,7 +100,7 @@ impl RawWindow {
 }
 
 /// One Lucent pin, in dock order. Persisted as JSON in `kv.pinned_apps`.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Pin {
     /// Launch target (shortcut, executable, folder or `shell:AppsFolder\<AUMID>`); also the dock id.

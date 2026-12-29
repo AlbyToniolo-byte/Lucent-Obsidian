@@ -9,15 +9,6 @@ use super::{Act, DockWidget, Need, Span, format};
 use crate::ui::paint::Align;
 use crate::ui::theme::rgba;
 
-pub fn make(id: &str) -> Option<Box<dyn DockWidget>> {
-    Some(match id {
-        "github" => Box::new(Github),
-        "leetcode" => Box::new(Leetcode),
-        "api-counter" => Box::new(ApiCounter),
-        _ => return None,
-    })
-}
-
 /// GitHub's greens above the empty level (which is the theme track).
 const GREENS: [Rgba; 4] = [rgba(0x0E, 0x44, 0x29, 1.0), rgba(0x00, 0x6D, 0x32, 1.0), rgba(0x26, 0xA6, 0x41, 1.0), rgba(0x39, 0xD3, 0x53, 1.0)];
 const LEETCODE: Rgba = rgba(0xFF, 0xA1, 0x16, 1.0);
@@ -39,7 +30,7 @@ fn level(count: f64, max: f64) -> usize {
     }
 }
 
-struct Github;
+pub(super) struct Github;
 
 impl DockWidget for Github {
     /// The brand over a small heatmap.
@@ -98,12 +89,12 @@ impl DockWidget for Github {
         }
     }
 
-    fn needs(&self, _open: bool) -> Vec<Need> {
-        vec![Need::Providers]
+    fn needs(&self, _open: bool) -> &'static [Need] {
+        &[Need::Providers]
     }
 }
 
-struct Leetcode;
+pub(super) struct Leetcode;
 
 impl DockWidget for Leetcode {
     fn tile(&mut self, ui: &mut Ui, r: [f32; 4], span: Span) {
@@ -149,12 +140,12 @@ impl DockWidget for Leetcode {
         }
     }
 
-    fn needs(&self, _open: bool) -> Vec<Need> {
-        vec![Need::Providers]
+    fn needs(&self, _open: bool) -> &'static [Need] {
+        &[Need::Providers]
     }
 }
 
-struct ApiCounter;
+pub(super) struct ApiCounter;
 
 impl DockWidget for ApiCounter {
     fn tile(&mut self, ui: &mut Ui, r: [f32; 4], span: Span) {
@@ -180,8 +171,8 @@ impl DockWidget for ApiCounter {
         }
     }
 
-    fn needs(&self, _open: bool) -> Vec<Need> {
-        vec![Need::Providers]
+    fn needs(&self, _open: bool) -> &'static [Need] {
+        &[Need::Providers]
     }
 }
 

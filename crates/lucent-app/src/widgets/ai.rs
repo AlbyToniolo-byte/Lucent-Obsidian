@@ -12,7 +12,7 @@ use lucent_render::{Quad, Rgba};
 use serde_json::Value;
 
 use super::data::{list, num, text};
-use super::provider::{self, Mark, parts};
+use super::provider::{self, parts};
 use super::ui::{AMBER, RED, Ui, glyph};
 use super::{Act, Cx, DockWidget, Need, Span, brand, format};
 use crate::ui::paint::Align;
@@ -233,14 +233,10 @@ fn heading(ui: &mut Ui, r: [f32; 4], y: f32, label: &str) {
 impl DockWidget for AiUsage {
     fn tile(&mut self, ui: &mut Ui, r: [f32; 4], span: Span) {
         let cx = ui.cx;
-        let v = provider::view(cx, self.id);
-        let Some(d) = v.data else {
-            provider::state_tile(ui, r, span, self.id, Mark::Brand(self.id), self.name, &v);
-            return;
-        };
+        let Some((d, sample)) = provider::brand_data(ui, r, span, self.id, self.name) else { return };
         let now = cx.now.timestamp_millis();
         let all = tiers(d);
-        if !v.sample() {
+        if !sample {
             if let Some(t) = chart_tier(&all) {
                 self.record(t, now);
             }
@@ -307,8 +303,8 @@ impl DockWidget for AiUsage {
         Some(super::clock::to_next_minute(cx))
     }
 
-    fn needs(&self, _open: bool) -> Vec<Need> {
-        vec![Need::Providers]
+    fn needs(&self, _open: bool) -> &'static [Need] {
+        &[Need::Providers]
     }
 
     fn flyout_width(&self, cx: &Cx) -> Option<f32> {

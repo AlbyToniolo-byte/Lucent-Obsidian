@@ -330,17 +330,13 @@ impl DockWidget for Folder {
         y - r[1]
     }
 
-    fn needs(&self, open: bool) -> Vec<Need> {
-        if open { vec![Need::AppIndex] } else { Vec::new() }
+    fn needs(&self, open: bool) -> &'static [Need] {
+        if open { &[Need::AppIndex] } else { &[] }
     }
 
     fn wants_focus(&self) -> bool {
         self.adding
     }
-}
-
-pub fn make(id: &str) -> Option<Box<dyn DockWidget>> {
-    (id == "folder").then(|| Box::new(Folder::default()) as Box<dyn DockWidget>)
 }
 
 #[cfg(test)]

@@ -9,8 +9,7 @@
 //!   Windows Tools; they launch as `shell:AppsFolder\<id>`
 //! * Installed executables registered under `App Paths` (HKCU + HKLM)
 //!
-//! Icons are not part of the index: the flyout asks `apps_enum::icon_data_url(path)` lazily, which
-//! is backed by the bounded icon LRU.
+//! Icons are loaded lazily by the native UI, independently of the index.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -441,7 +440,6 @@ fn index() -> Arc<Vec<Entry>> {
                 let _ = std::thread::Builder::new().name("lucent-app-index".into()).spawn(|| {
                     rebuild();
                     REFRESHING.store(false, std::sync::atomic::Ordering::SeqCst);
-                    super::request_trim(Duration::from_secs(2));
                 });
             }
             entries
@@ -475,8 +473,6 @@ fn reconcile() {
             listener(&after.iter().map(|e| e.hit.clone()).collect::<Vec<_>>());
         }
     }
-    // Walking thousands of shortcuts and registry keys leaves the working set inflated.
-    super::request_trim(Duration::from_secs(2));
 }
 
 /// Seed the index from the last snapshot (the first search is instant), reconcile it against disk

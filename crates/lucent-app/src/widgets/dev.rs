@@ -3,20 +3,11 @@
 
 use lucent_render::{Quad, Rgba};
 use super::data::{flag, list, num, text};
-use super::provider::{self, Mark, parts};
+use super::provider::{self, parts};
 use super::ui::{GREEN, Ui, glyph};
 use super::{Act, DockWidget, Need, Span, format};
 use crate::ui::paint::Align;
 use crate::ui::theme::rgba;
-
-pub fn make(id: &str) -> Option<Box<dyn DockWidget>> {
-    Some(match id {
-        "github" => Box::new(Github),
-        "leetcode" => Box::new(Leetcode),
-        "api-counter" => Box::new(ApiCounter),
-        _ => return None,
-    })
-}
 
 /// GitHub's greens above the empty level (which is the theme track).
 const GREENS: [Rgba; 4] = [rgba(0x0E, 0x44, 0x29, 1.0), rgba(0x00, 0x6D, 0x32, 1.0), rgba(0x26, 0xA6, 0x41, 1.0), rgba(0x39, 0xD3, 0x53, 1.0)];
@@ -39,7 +30,7 @@ fn level(count: f64, max: f64) -> usize {
     }
 }
 
-struct Github;
+pub(super) struct Github;
 
 impl DockWidget for Github {
     /// The brand over a small heatmap.
@@ -49,11 +40,7 @@ impl DockWidget for Github {
 
     fn tile(&mut self, ui: &mut Ui, r: [f32; 4], span: Span) {
         let cx = ui.cx;
-        let v = provider::view(cx, "github");
-        let Some(d) = v.data else {
-            provider::state_tile(ui, r, span, "github", Mark::Brand("github"), "GitHub", &v);
-            return;
-        };
+        let Some((d, _)) = provider::brand_data(ui, r, span, "github", "GitHub") else { return };
         let notifications = num(d, "notifications").unwrap_or(0.0);
         if ui.card(r, true) {
             let to = if notifications > 0.0 { "https://github.com/notifications".to_string() } else { format!("https://github.com/{}", text(d, "login")) };
@@ -102,21 +89,17 @@ impl DockWidget for Github {
         }
     }
 
-    fn needs(&self, _open: bool) -> Vec<Need> {
-        vec![Need::Providers]
+    fn needs(&self, _open: bool) -> &'static [Need] {
+        &[Need::Providers]
     }
 }
 
-struct Leetcode;
+pub(super) struct Leetcode;
 
 impl DockWidget for Leetcode {
     fn tile(&mut self, ui: &mut Ui, r: [f32; 4], span: Span) {
         let cx = ui.cx;
-        let v = provider::view(cx, "leetcode");
-        let Some(d) = v.data else {
-            provider::state_tile(ui, r, span, "leetcode", Mark::Brand("leetcode"), "LeetCode", &v);
-            return;
-        };
+        let Some((d, _)) = provider::brand_data(ui, r, span, "leetcode", "LeetCode") else { return };
         if ui.card(r, true) {
             ui.act(Act::OpenTarget(format!("https://leetcode.com/u/{}/", text(d, "username"))));
         }
@@ -157,22 +140,18 @@ impl DockWidget for Leetcode {
         }
     }
 
-    fn needs(&self, _open: bool) -> Vec<Need> {
-        vec![Need::Providers]
+    fn needs(&self, _open: bool) -> &'static [Need] {
+        &[Need::Providers]
     }
 }
 
-struct ApiCounter;
+pub(super) struct ApiCounter;
 
 impl DockWidget for ApiCounter {
     fn tile(&mut self, ui: &mut Ui, r: [f32; 4], span: Span) {
         let cx = ui.cx;
         let name = cx.t("widget.api-counter.name");
-        let v = provider::view(cx, "api_counter");
-        let Some(d) = v.data else {
-            provider::state_tile(ui, r, span, "api_counter", Mark::Brand("api_counter"), name, &v);
-            return;
-        };
+        let Some((d, _)) = provider::brand_data(ui, r, span, "api_counter", name) else { return };
         ui.card(r, false);
         if ui.side.is_some() {
             ui.stacked_brand(r, "api_counter", &format::count(cx.lang, num(d, "value").unwrap_or(0.0)), cx.theme.text);
@@ -192,8 +171,8 @@ impl DockWidget for ApiCounter {
         }
     }
 
-    fn needs(&self, _open: bool) -> Vec<Need> {
-        vec![Need::Providers]
+    fn needs(&self, _open: bool) -> &'static [Need] {
+        &[Need::Providers]
     }
 }
 

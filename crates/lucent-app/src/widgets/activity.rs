@@ -12,15 +12,7 @@ use super::{Act, Cx, DockWidget, Need, Span};
 use crate::ui::paint::Align;
 use crate::ui::theme::with_alpha;
 
-pub fn make(id: &str) -> Option<Box<dyn DockWidget>> {
-    match id {
-        "screen-time" => Some(Box::new(ScreenTime)),
-        "recent" => Some(Box::new(Recent)),
-        _ => None,
-    }
-}
-
-struct ScreenTime;
+pub(super) struct ScreenTime;
 
 fn hourly(day: &Value) -> Vec<f32> {
     let h: Vec<f32> = list(day, "hourly").iter().map(|v| v.as_f64().unwrap_or(0.0) as f32).collect();
@@ -129,14 +121,14 @@ impl DockWidget for ScreenTime {
         y + 16.0 - r[1]
     }
 
-    fn needs(&self, _open: bool) -> Vec<Need> {
-        vec![Need::ScreenTime]
+    fn needs(&self, _open: bool) -> &'static [Need] {
+        &[Need::ScreenTime]
     }
 }
 
 // ---------------------------------------------------------------- recently opened
 
-struct Recent;
+pub(super) struct Recent;
 
 /// The row icon by kind.
 // shortcut: images, audio, code and folders get their own Fluent glyph, every other file the document one (the
@@ -247,7 +239,7 @@ impl DockWidget for Recent {
         y - r[1]
     }
 
-    fn needs(&self, _open: bool) -> Vec<Need> {
-        vec![Need::Recent]
+    fn needs(&self, _open: bool) -> &'static [Need] {
+        &[Need::Recent]
     }
 }

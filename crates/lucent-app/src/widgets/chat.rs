@@ -22,10 +22,6 @@ use super::{Act, Cx, DockWidget, Span};
 use crate::ui::paint::Align;
 use crate::ui::theme::{ink_on, with_alpha};
 
-pub fn make(id: &str) -> Option<Box<dyn DockWidget>> {
-    (id == "ai-chat").then(|| Box::new(Chat::default()) as Box<dyn DockWidget>)
-}
-
 /// Longest message typed (chars).
 const MAX_DRAFT: usize = 4000;
 const TEXT: f32 = 13.0;
@@ -60,7 +56,7 @@ const OPENROUTER_KEY_URL: &str = "https://openrouter.ai/keys";
 const DEEPSEEK_KEY_URL: &str = "https://platform.deepseek.com/api_keys";
 
 #[derive(Default)]
-struct Chat {
+pub(super) struct Chat {
     /// `(who, text)`: `user` or an AI id.
     turns: Vec<(String, String)>,
     draft: String,

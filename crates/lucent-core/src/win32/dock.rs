@@ -249,16 +249,6 @@ pub const AUTO_HIDE_MARGIN: f64 = 24.0;
 /// Reveal band: distance in px from the docked edge's last pixel row.
 pub const EDGE_REVEAL_PX: i32 = 3;
 
-/// Is the cursor within `margin` px of the docked edge of `monitor` (any monitor: the dock may move there)?
-pub fn near_edge(cursor: POINT, monitor: RECT, edge: DockEdge, margin: i32) -> bool {
-    match edge {
-        DockEdge::Bottom => cursor.y >= monitor.bottom - margin,
-        DockEdge::Top => cursor.y < monitor.top + margin,
-        DockEdge::Left => cursor.x < monitor.left + margin,
-        DockEdge::Right => cursor.x >= monitor.right - margin,
-    }
-}
-
 /// Is the cursor within `margin` px of any of the rects?
 pub fn near_any(cursor: POINT, rects: &[RECT], margin: i32) -> bool {
     rects.iter().any(|r| {

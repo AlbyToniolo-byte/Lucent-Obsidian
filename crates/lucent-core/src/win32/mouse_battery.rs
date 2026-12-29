@@ -13,18 +13,17 @@ use std::collections::HashSet;
 use std::time::Duration;
 
 use parking_lot::Mutex;
-use windows::Win32::Devices::DeviceAndDriverInstallation::{DIGCF_PRESENT, GUID_DEVCLASS_MOUSE, HDEVINFO, SP_DEVINFO_DATA, SetupDiDestroyDeviceInfoList, SetupDiEnumDeviceInfo, SetupDiGetClassDevsW};
+use windows::Win32::Devices::DeviceAndDriverInstallation::{DIGCF_PRESENT, GUID_DEVCLASS_MOUSE, SP_DEVINFO_DATA, SetupDiEnumDeviceInfo, SetupDiGetClassDevsW};
 use windows::Win32::Devices::HumanInterfaceDevice::{
-    HIDD_ATTRIBUTES, HIDP_CAPS, HIDP_REPORT_TYPE, HIDP_VALUE_CAPS, HidD_FreePreparsedData, HidD_GetAttributes, HidD_GetPreparsedData, HidP_Feature, HidP_GetCaps,
-    HidP_GetUsageValue, HidP_GetValueCaps, HidP_Input, PHIDP_PREPARSED_DATA,
+    HIDD_ATTRIBUTES, HIDP_CAPS, HIDP_REPORT_TYPE, HIDP_VALUE_CAPS, HidD_GetAttributes, HidP_Feature,
+    HidP_GetUsageValue, HidP_GetValueCaps, HidP_Input,
 };
-use windows::Win32::Foundation::{CloseHandle, ERROR_IO_PENDING, HANDLE, WAIT_OBJECT_0};
-use windows::Win32::Storage::FileSystem::{CreateFileW, FILE_FLAG_OVERLAPPED, FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING};
+use windows::Win32::Foundation::{ERROR_IO_PENDING, WAIT_OBJECT_0};
 use windows::Win32::System::IO::{CancelIoEx, DeviceIoControl, GetOverlappedResult, OVERLAPPED};
-use windows::Win32::System::Threading::{CreateEventW, WaitForSingleObject};
-use windows::core::PCWSTR;
+use windows::Win32::System::Threading::WaitForSingleObject;
+use windows::core::{Owned, PCWSTR};
 
-use super::hidpp::{HidBattery, HidIface, Owned, collections, container_id};
+use super::hidpp::{Dev, HidBattery, HidIface, Preparsed, capabilities, collections, container_id};
 
 const RAZER_VID: u16 = 0x1532;
 /// Logitech devices are `hidpp`'s.
@@ -71,62 +70,26 @@ fn scaled(value: i64, min: i64, max: i64) -> Option<u8> {
     (max > min).then(|| ((value.clamp(min, max) - min) * 100 / (max - min)) as u8)
 }
 
-/// One HID collection, opened with no access rights (enough for reports; Windows refuses read access to mice) and
-/// overlapped, with its own event.
-struct Dev {
-    h: HANDLE,
-    event: HANDLE,
-}
-
-impl Drop for Dev {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = CloseHandle(self.event);
-            let _ = CloseHandle(self.h);
-        }
-    }
-}
-
-struct Preparsed(PHIDP_PREPARSED_DATA);
-impl Drop for Preparsed {
-    fn drop(&mut self) {
-        unsafe {
-            let _ = HidD_FreePreparsedData(self.0);
-        }
-    }
-}
-
 impl Dev {
-    fn open(path: &[u16]) -> Option<Dev> {
-        unsafe {
-            let h = CreateFileW(PCWSTR(path.as_ptr()), 0, FILE_SHARE_READ | FILE_SHARE_WRITE, None, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, None).ok()?;
-            let Ok(event) = CreateEventW(None, true, false, PCWSTR::null()) else {
-                let _ = CloseHandle(h);
-                return None;
-            };
-            Some(Dev { h, event })
-        }
-    }
-
     /// One IOCTL, given up (and cancelled) after `TIMEOUT`.
     fn ioctl(&self, code: u32, input: &[u8], output: &mut [u8]) -> bool {
-        let mut ov = OVERLAPPED { hEvent: self.event, ..Default::default() };
+        let mut ov = OVERLAPPED { hEvent: *self.event, ..Default::default() };
         let mut got = 0u32;
         unsafe {
             let inp = (!input.is_empty()).then(|| input.as_ptr() as *const _);
             let out = (!output.is_empty()).then(|| output.as_mut_ptr() as *mut _);
-            if let Err(e) = DeviceIoControl(self.h, code, inp, input.len() as u32, out, output.len() as u32, None, Some(&mut ov)) {
+            if let Err(e) = DeviceIoControl(*self.h, code, inp, input.len() as u32, out, output.len() as u32, None, Some(&mut ov)) {
                 if e.code() != ERROR_IO_PENDING.to_hresult() {
                     return false;
                 }
             }
-            if WaitForSingleObject(self.event, TIMEOUT.as_millis() as u32) != WAIT_OBJECT_0 {
+            if WaitForSingleObject(*self.event, TIMEOUT.as_millis() as u32) != WAIT_OBJECT_0 {
                 // Cancelled and waited for: the buffers must not be written after we return.
-                let _ = CancelIoEx(self.h, Some(&ov));
-                let _ = GetOverlappedResult(self.h, &ov, &mut got, true);
+                let _ = CancelIoEx(*self.h, Some(&ov));
+                let _ = GetOverlappedResult(*self.h, &ov, &mut got, true);
                 return false;
             }
-            GetOverlappedResult(self.h, &ov, &mut got, false).is_ok()
+            GetOverlappedResult(*self.h, &ov, &mut got, false).is_ok()
         }
     }
 
@@ -134,13 +97,11 @@ impl Dev {
     /// HidD calls are safe on this overlapped handle.
     fn info(&self) -> Option<(u16, Preparsed, HIDP_CAPS)> {
         let mut attrs = HIDD_ATTRIBUTES { Size: size_of::<HIDD_ATTRIBUTES>() as u32, ..Default::default() };
-        let mut pre = PHIDP_PREPARSED_DATA::default();
-        if !unsafe { HidD_GetAttributes(self.h, &mut attrs) } || !unsafe { HidD_GetPreparsedData(self.h, &mut pre) } {
+        if !unsafe { HidD_GetAttributes(*self.h, &mut attrs) } {
             return None;
         }
-        let pre = Preparsed(pre);
-        let mut caps = HIDP_CAPS::default();
-        unsafe { HidP_GetCaps(pre.0, &mut caps) }.is_ok().then_some((attrs.VendorID, pre, caps))
+        let (pre, caps) = capabilities(*self.h)?;
+        Some((attrs.VendorID, pre, caps))
     }
 
     fn product(&self) -> Option<String> {
@@ -224,9 +185,7 @@ static LAST: Mutex<Vec<(Vec<u16>, HidBattery)>> = Mutex::new(Vec::new());
 fn mouse_containers() -> HashSet<String> {
     let mut out = HashSet::new();
     let Ok(set) = (unsafe { SetupDiGetClassDevsW(Some(&GUID_DEVCLASS_MOUSE), PCWSTR::null(), None, DIGCF_PRESENT) }) else { return out };
-    let _set = Owned(set, |s: HDEVINFO| {
-        let _ = unsafe { SetupDiDestroyDeviceInfoList(s) };
-    });
+    let _set = unsafe { Owned::new(set) };
     for index in 0..256u32 {
         let mut info = SP_DEVINFO_DATA { cbSize: size_of::<SP_DEVINFO_DATA>() as u32, ..Default::default() };
         if unsafe { SetupDiEnumDeviceInfo(set, index, &mut info) }.is_err() {
@@ -249,7 +208,7 @@ pub fn batteries() -> Vec<(String, HidBattery)> {
     let mut last = LAST.lock();
     for HidIface { path, container } in collections() {
         let Some(c) = container.filter(|c| mice.contains(c) && !done.contains(c)) else { continue };
-        let Some(dev) = Dev::open(&path) else { continue };
+        let Some(dev) = Dev::open(&path, 0) else { continue };
         let Some((vid, pre, caps)) = dev.info() else { continue };
         let reading = match vid {
             LOGITECH_VID => continue,

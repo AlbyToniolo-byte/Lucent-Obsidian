@@ -4,7 +4,7 @@
 use serde_json::Value;
 
 use super::data::{list, num, text};
-use super::provider::{self, Mark, parts};
+use super::provider::{self, parts};
 use super::ui::{GREEN, RED, Ui, glyph};
 use super::{DockWidget, Need, Span, brand, format};
 use crate::ui::paint::Align;
@@ -41,11 +41,7 @@ fn delta(ui: &mut Ui, x: f32, cy: f32, size: f32, v: f64, end: bool) -> f32 {
 impl DockWidget for Revenue {
     fn tile(&mut self, ui: &mut Ui, r: [f32; 4], span: Span) {
         let cx = ui.cx;
-        let v = provider::view(cx, self.id);
-        let Some(d) = v.data else {
-            provider::state_tile(ui, r, span, self.id, Mark::Brand(self.id), self.name, &v);
-            return;
-        };
+        let Some((d, _)) = provider::brand_data(ui, r, span, self.id, self.name) else { return };
         ui.card(r, false);
         let cur = text(d, "currency");
         let total = num(d, "total30d").unwrap_or(0.0);
@@ -111,7 +107,7 @@ impl DockWidget for Revenue {
         }
     }
 
-    fn needs(&self, _open: bool) -> Vec<Need> {
-        vec![Need::Providers]
+    fn needs(&self, _open: bool) -> &'static [Need] {
+        &[Need::Providers]
     }
 }

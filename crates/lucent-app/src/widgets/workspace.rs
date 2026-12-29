@@ -17,20 +17,12 @@ use super::{Act, Cx, DockWidget, Need, Span};
 use crate::dock::Button;
 use crate::ui::paint::Align;
 
-pub fn make(id: &str) -> Option<Box<dyn DockWidget>> {
-    Some(match id {
-        "desktops" => Box::new(Desktops::default()),
-        "shelf" => Box::new(Shelf::default()),
-        _ => return None,
-    })
-}
-
 const MAX_DOTS: usize = 9;
 /// The wheel steps one desktop per notch at most this often (a free-spinning wheel would fly through them).
 const WHEEL_GAP: Duration = Duration::from_millis(350);
 
 #[derive(Default)]
-struct Desktops {
+pub(super) struct Desktops {
     last_step: Option<Instant>,
 }
 
@@ -149,8 +141,8 @@ impl DockWidget for Desktops {
         y - r[1]
     }
 
-    fn needs(&self, _open: bool) -> Vec<Need> {
-        vec![Need::Desktops]
+    fn needs(&self, _open: bool) -> &'static [Need] {
+        &[Need::Desktops]
     }
 }
 
@@ -160,7 +152,7 @@ impl DockWidget for Desktops {
 const DRAG_FROM: f32 = 6.0;
 
 #[derive(Default)]
-struct Shelf {
+pub(super) struct Shelf {
     asked: bool,
     /// The file whose menu replaces the list.
     menu: Option<String>,

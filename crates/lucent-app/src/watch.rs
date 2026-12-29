@@ -16,7 +16,7 @@ use windows::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
 use windows::Win32::Graphics::Dwm::{DWMWA_CLOAKED, DwmGetWindowAttribute};
 use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, HDC, HMONITOR};
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GWL_EXSTYLE, GetForegroundWindow, GetWindowLongPtrW, IsIconic, IsWindowVisible, IsZoomed, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
+    EnumWindows, GWL_EXSTYLE, GetForegroundWindow, GetWindowLongPtrW, IsIconic, IsWindowVisible, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
 };
 use windows::core::BOOL;
 use winit::event_loop::EventLoopProxy;
@@ -53,7 +53,7 @@ pub enum Event {
 }
 
 /// What the watcher knows of one dock (screen physical px), kept current by the event loop.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Dock {
     pub monitor: RECT,
     pub window: RECT,
@@ -66,41 +66,41 @@ pub struct Dock {
     pub revealed: bool,
     /// The dock window (kept above Windows' auto-hide taskbar).
     pub hwnd: isize,
-    /// Its own edge when it differs per screen; `None` = the shared one.
-    pub edge: Option<DockEdge>,
+    pub edge: DockEdge,
 }
 
 #[derive(Default)]
 struct State {
     generation: u64,
     docks: Vec<Dock>,
-    auto_hide: bool,
-    hide_on_fullscreen: bool,
-    game_mode: bool,
-    edge: Option<DockEdge>,
-    /// « Seulement sur le bureau »: an app window in front slides the dock away like auto-hide.
-    desktop_only: bool,
-    /// Over a fullscreen app, the cursor resting at the docked edge brings the dock back until it leaves.
-    fullscreen_reveal: bool,
-    visible_on_desktop: bool,
-    keep_others: bool,
+    rules: Rules,
 }
 
 /// What `set_docks` needs besides the docks.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Default, PartialEq, Eq, Clone, Copy)]
 pub struct Rules {
     pub auto_hide: bool,
     pub hide_on_fullscreen: bool,
     /// « Mode jeu »: a game in front (even windowed) hides the dock on its screen.
     pub game_mode: bool,
-    pub edge: DockEdge,
     pub desktop_only: bool,
     pub fullscreen_reveal: bool,
     /// WinGlass « Resta visibile sul desktop »: auto-hide pauses while the desktop is in front or the dock's screen
     /// has no app window.
     pub visible_on_desktop: bool,
-    /// Only the screen a game or fullscreen app covers loses its dock, and for as long as it is covered.
-    pub keep_others: bool,
+}
+
+impl From<&crate::Settings> for Rules {
+    fn from(s: &crate::Settings) -> Self {
+        Self {
+            auto_hide: s.auto_hide_dock,
+            hide_on_fullscreen: s.hide_on_fullscreen,
+            game_mode: s.game_mode,
+            desktop_only: s.desktop_only,
+            fullscreen_reveal: s.fullscreen_dwell_reveal,
+            visible_on_desktop: s.dock_visible_on_desktop,
+        }
+    }
 }
 
 #[derive(Clone)]
@@ -114,7 +114,8 @@ impl Watch {
     pub fn set_docks(&self, docks: Vec<Dock>, r: Rules) {
         let mut s = self.state.lock();
         s.generation += 1;
-        (s.docks, s.auto_hide, s.hide_on_fullscreen, s.edge, s.desktop_only, s.fullscreen_reveal, s.game_mode, s.visible_on_desktop, s.keep_others) = (docks, r.auto_hide, r.hide_on_fullscreen, Some(r.edge), r.desktop_only, r.fullscreen_reveal, r.game_mode, r.visible_on_desktop, r.keep_others);
+        s.docks = docks;
+        s.rules = r;
         drop(s);
         self.poke();
     }
@@ -141,8 +142,6 @@ pub fn start<E: From<Event> + Send + 'static + std::fmt::Debug>(proxy: EventLoop
 
 struct PerDock {
     full: bool,
-    /// The window that covers this screen (`keep_others`), 0 when none.
-    cover: isize,
     maximized: bool,
     auto: AutoHide,
     /// Shown over a fullscreen app by the edge (`fullscreen_reveal`).
@@ -172,18 +171,6 @@ pub fn maximized_on(fg: Option<&ForegroundInfo>, monitor: RECT) -> bool {
     })
 }
 
-/// `keep_others`: focus is on another screen (or the desktop, whose window spans them all), so whatever covered this
-/// one may still do so.
-fn elsewhere(fg: Option<&ForegroundInfo>, monitor: RECT) -> bool {
-    fg.is_none_or(|f| f.monitor != monitor || matches!(f.class.as_str(), "Progman" | "WorkerW"))
-}
-
-/// Window `hwnd` still covers `monitor`.
-fn still_covers(hwnd: isize, monitor: RECT) -> bool {
-    let h = windows::Win32::Foundation::HWND(hwnd as *mut _);
-    (unsafe { IsWindowVisible(h).as_bool() && !IsIconic(h).as_bool() }) && should_hide_for(foreground_info(h).as_ref(), monitor, true)
-}
-
 /// Another program (the taskbar and Alt+Tab too) is in front on `monitor`, over Lucent Stage when it is open there.
 fn app_over(fg: Option<&ForegroundInfo>, monitor: RECT) -> bool {
     fg.is_some_and(|f| !f.own_process && f.monitor == monitor)
@@ -203,39 +190,7 @@ fn fullscreen_in_front(monitor: RECT) -> bool {
 
 /// Nothing of the desktop shows on `monitor`: a fullscreen app, a maximized one, or snapped ones side by side.
 pub fn desktop_covered(monitor: RECT) -> bool {
-    fullscreen_in_front(monitor) || any_maximized_on(monitor) || any_snapped_on(monitor)
-}
-
-fn any_maximized_on(monitor: RECT) -> bool {
-    struct Ctx {
-        monitor: RECT,
-        found: bool,
-    }
-    unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
-        let ctx = unsafe { &mut *(lparam.0 as *mut Ctx) };
-        unsafe {
-            if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() || !IsZoomed(hwnd).as_bool() {
-                return BOOL(1);
-            }
-            let mut cloaked = 0u32;
-            let _ = DwmGetWindowAttribute(hwnd, DWMWA_CLOAKED, &mut cloaked as *mut u32 as *mut _, std::mem::size_of::<u32>() as u32);
-            if cloaked != 0 {
-                return BOOL(1);
-            }
-        }
-        if let Some(info) = foreground_info(hwnd) {
-            if !desktop_in_front(Some(&info)) && !info.wallpaper && info.monitor == ctx.monitor {
-                ctx.found = true;
-                return BOOL(0);
-            }
-        }
-        BOOL(1)
-    }
-    let mut ctx = Ctx { monitor, found: false };
-    unsafe {
-        let _ = EnumWindows(Some(cb), LPARAM(&mut ctx as *mut Ctx as isize));
-    }
-    ctx.found
+    fullscreen_in_front(monitor) || covered_by_windows(monitor)
 }
 
 fn covers_split(rects: &[RECT], monitor: RECT) -> bool {
@@ -285,19 +240,16 @@ fn covers_split(rects: &[RECT], monitor: RECT) -> bool {
     covered * 100 >= mw * mh * 85
 }
 
-fn any_snapped_on(monitor: RECT) -> bool {
+fn covered_by_windows(monitor: RECT) -> bool {
     struct Ctx {
         monitor: RECT,
+        maximized: bool,
         rects: Vec<RECT>,
     }
     unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
         let ctx = unsafe { &mut *(lparam.0 as *mut Ctx) };
         unsafe {
             if !IsWindowVisible(hwnd).as_bool() || IsIconic(hwnd).as_bool() {
-                return BOOL(1);
-            }
-            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE) as u32;
-            if ex & (WS_EX_TOOLWINDOW.0 | WS_EX_TRANSPARENT.0) != 0 {
                 return BOOL(1);
             }
             let mut cloaked = 0u32;
@@ -308,16 +260,24 @@ fn any_snapped_on(monitor: RECT) -> bool {
         }
         if let Some(info) = foreground_info(hwnd) {
             if !desktop_in_front(Some(&info)) && !info.wallpaper && info.monitor == ctx.monitor {
-                ctx.rects.push(info.rect);
+                // Maximized windows count even when their style excludes them from split coverage.
+                if info.zoomed {
+                    ctx.maximized = true;
+                    return BOOL(0);
+                }
+                let ex = unsafe { GetWindowLongPtrW(hwnd, GWL_EXSTYLE) } as u32;
+                if ex & (WS_EX_TOOLWINDOW.0 | WS_EX_TRANSPARENT.0) == 0 {
+                    ctx.rects.push(info.rect);
+                }
             }
         }
         BOOL(1)
     }
-    let mut ctx = Ctx { monitor, rects: Vec::new() };
+    let mut ctx = Ctx { monitor, rects: Vec::new(), maximized: false };
     unsafe {
         let _ = EnumWindows(Some(cb), LPARAM(&mut ctx as *mut Ctx as isize));
     }
-    covers_split(&ctx.rects, monitor)
+    ctx.maximized || covers_split(&ctx.rects, monitor)
 }
 
 fn run<E: From<Event> + std::fmt::Debug>(state: Arc<Mutex<State>>, poke: Receiver<()>, proxy: EventLoopProxy<E>) {
@@ -329,19 +289,20 @@ fn run<E: From<Event> + std::fmt::Debug>(state: Arc<Mutex<State>>, poke: Receive
     let mut followed: Option<RECT> = None;
     let mut staged: Option<RECT> = None;
     loop {
-        let (docks, auto_hide, hide_full, edge, desktop_only, reveal, game_mode, visible_on_desktop, keep_others) = {
+        let (docks, rules) = {
             let mut s = state.lock();
             if s.generation != generation {
                 generation = s.generation;
-                per = s.docks.iter().map(|_| PerDock { full: false, cover: 0, maximized: false, auto: AutoHide::default(), peek: false, dwell: EdgeDwell::default(), stale: StaleHold::default() }).collect();
+                per = s.docks.iter().map(|_| PerDock { full: false, maximized: false, auto: AutoHide::default(), peek: false, dwell: EdgeDwell::default(), stale: StaleHold::default() }).collect();
             }
             for (d, st) in s.docks.iter_mut().zip(per.iter_mut()) {
                 if std::mem::take(&mut d.revealed) {
                     st.auto = AutoHide::default();
                 }
             }
-            (s.docks.clone(), s.auto_hide, s.hide_on_fullscreen, s.edge.unwrap_or(DockEdge::Bottom), s.desktop_only, s.fullscreen_reveal, s.game_mode, s.visible_on_desktop, s.keep_others)
+            (s.docks.clone(), s.rules)
         };
+        let Rules { auto_hide, hide_on_fullscreen: hide_full, desktop_only, fullscreen_reveal: reveal, game_mode, visible_on_desktop } = rules;
         let now = Instant::now();
         let front = unsafe { GetForegroundWindow() };
         let fg = foreground_info(front);
@@ -356,7 +317,7 @@ fn run<E: From<Event> + std::fmt::Debug>(state: Arc<Mutex<State>>, poke: Receive
         // One dock at a time: the cursor at the dock's edge of another screen takes it there. Auto-hide only (WinGlass):
         // an always-visible dock stays on its screen, it never jumps away from under the user.
         if let (Some(c), Some(d), true) = (cursor, docks.first(), auto_hide) {
-            let e = d.edge.unwrap_or(edge);
+            let e = d.edge;
             let (cx, cy) = ((d.window.left + d.window.right) / 2, (d.window.top + d.window.bottom) / 2);
             let target = monitors
                 .iter()
@@ -388,27 +349,15 @@ fn run<E: From<Event> + std::fmt::Debug>(state: Arc<Mutex<State>>, poke: Receive
             }
         }
         for (i, (d, st)) in docks.iter().zip(per.iter_mut()).enumerate() {
-            let mut full = hide_full && should_hide_for(fg.as_ref(), d.monitor, d3d);
-            full |= gaming && (!keep_others || fg.as_ref().is_some_and(|f| f.monitor == d.monitor));
-            if keep_others && docks.len() > 1 {
-                if full {
-                    st.cover = front.0 as isize;
-                } else if st.cover != 0 && elsewhere(fg.as_ref(), d.monitor) && still_covers(st.cover, d.monitor) {
-                    full = true;
-                } else {
-                    st.cover = 0;
-                }
-            } else {
-                st.cover = 0;
-            }
+            let mut full = gaming || (hide_full && should_hide_for(fg.as_ref(), d.monitor, d3d));
             // Over a fullscreen app: a still cursor at the docked edge (no button down) shows the dock until the cursor
             // leaves it, then it hides again.
             if full && reveal {
                 if let Some(c) = cursor {
                     let margin = (AUTO_HIDE_MARGIN * d.scale).round() as i32;
-                    let at_edge = at_reveal_edge(c, d.monitor, (d.window.left, d.window.right), d.edge.unwrap_or(edge));
+                    let at_edge = at_reveal_edge(c, d.monitor, (d.window.left, d.window.right), d.edge);
                     if st.peek {
-                        st.peek = at_edge || near_any(c, &d.rects, margin) || in_edge_gap(c, &d.rects, d.monitor, d.edge.unwrap_or(edge));
+                        st.peek = at_edge || near_any(c, &d.rects, margin) || in_edge_gap(c, &d.rects, d.monitor, d.edge);
                     } else {
                         st.peek = st.dwell.step(at_edge, buttons_down(), c, now);
                     }
@@ -461,8 +410,8 @@ fn run<E: From<Event> + std::fmt::Debug>(state: Arc<Mutex<State>>, poke: Receive
             }
             let Some(c) = cursor else { continue };
             let sample = AutoHideSample {
-                away: !d.rects.is_empty() && !near_any(c, &d.rects, margin) && !in_edge_gap(c, &d.rects, d.monitor, d.edge.unwrap_or(edge)),
-                at_edge: at_reveal_edge(c, d.monitor, (d.window.left, d.window.right), d.edge.unwrap_or(edge)),
+                away: !d.rects.is_empty() && !near_any(c, &d.rects, margin) && !in_edge_gap(c, &d.rects, d.monitor, d.edge),
+                at_edge: at_reveal_edge(c, d.monitor, (d.window.left, d.window.right), d.edge),
                 hold: d.hold || genie,
             };
             if let Some(effect) = st.auto.step(true, sample, now) {
@@ -534,10 +483,6 @@ mod tests {
         assert!(!maximized_on(Some(&fg("WorkerW", mon, false)), mon), "the wallpaper never stretches the bar");
         let other = RECT { left: 1920, top: 0, right: 3840, bottom: 1080 };
         assert!(!maximized_on(Some(&fg("Chrome_WidgetWin_1", small, true)), other));
-        // A covered screen is let go only once something on that screen comes to the front.
-        assert!(elsewhere(Some(&fg("Chrome_WidgetWin_1", small, false)), other));
-        assert!(elsewhere(Some(&fg("WorkerW", mon, false)), mon) && elsewhere(None, mon));
-        assert!(!elsewhere(Some(&fg("Chrome_WidgetWin_1", small, false)), mon));
     }
 }
 

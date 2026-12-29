@@ -8,7 +8,7 @@ use windows::Win32::Foundation::SYSTEMTIME;
 use windows::Win32::Globalization::{CAL_GREGORIAN, CAL_SABBREVDAYNAME1, CAL_SABBREVMONTHNAME1, CAL_SDAYNAME1, CAL_SMONTHNAME1, DATE_LONGDATE, DATE_SHORTDATE, ENUM_DATE_FORMATS_FLAGS, GetCalendarInfoEx, GetDateFormatEx, GetTimeFormatEx, TIME_NOSECONDS};
 use windows::core::{HSTRING, PCWSTR};
 
-/// `LANGUAGES[].locale` of translations.ts, with a Gregorian Arabic locale (Windows' bare `ar` is ar-SA, Hijri).
+/// Windows locale with a Gregorian Arabic locale (Windows' bare `ar` is ar-SA, Hijri).
 pub fn locale(lang: Lang) -> &'static str {
     match lang {
         Lang::Fr => "fr-FR",

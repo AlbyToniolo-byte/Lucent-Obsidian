@@ -16,18 +16,6 @@ use super::ui::{GREEN, KeyIn, RED, Ui, glyph};
 use super::{Act, Cx, DockWidget, Span};
 use crate::ui::paint::Align;
 
-pub fn make(id: &str) -> Option<Box<dyn DockWidget>> {
-    Some(match id {
-        "pomodoro" => Box::new(Pomodoro::default()),
-        "stopwatch" => Box::new(Stopwatch::default()),
-        "todos" => Box::new(Todos::default()),
-        "notes" => Box::new(Notes::default()),
-        "folders" => Box::new(Folders),
-        "desk-widgets" => Box::new(DeskMenu),
-        _ => return None,
-    })
-}
-
 /// A two-line tile body (title + muted line) after a glyph, as most utility tiles draw it.
 pub(super) fn two_lines(ui: &mut Ui, r: [f32; 4], x: f32, w: f32, title: &str, sub: &str) {
     let cx = ui.cx;
@@ -53,7 +41,7 @@ fn next_phase(phase: Phase, round: u32) -> (Phase, u32) {
 }
 
 #[derive(Debug)]
-struct Pomodoro {
+pub(super) struct Pomodoro {
     phase: Phase,
     round: u32,
     ends: Option<Instant>,
@@ -165,7 +153,7 @@ impl DockWidget for Pomodoro {
 // ---------------------------------------------------------------- Stopwatch
 
 #[derive(Default, Debug)]
-struct Stopwatch {
+pub(super) struct Stopwatch {
     started: Option<Instant>,
     accumulated: Duration,
 }
@@ -236,7 +224,7 @@ impl DockWidget for Stopwatch {
 // ---------------------------------------------------------------- Todos
 
 #[derive(Default)]
-struct Todos {
+pub(super) struct Todos {
     asked: bool,
     draft: String,
     caret: Caret,
@@ -406,7 +394,7 @@ fn with(c: lucent_render::Rgba, a: f32) -> lucent_render::Rgba {
 // ---------------------------------------------------------------- Quick Notes
 
 #[derive(Default)]
-struct Notes {
+pub(super) struct Notes {
     asked: bool,
     /// The text being edited (None: show the stored note).
     text: Option<String>,
@@ -608,7 +596,7 @@ impl DockWidget for Notes {
 
 // ---------------------------------------------------------------- Quick folders
 
-struct Folders;
+pub(super) struct Folders;
 
 const FOLDERS: [(&str, &str, &str, char); 4] = [
     ("downloads", "folders.downloads", "folders.downloads", glyph::DOWNLOAD),
@@ -684,7 +672,7 @@ mod tests {
 
 /// « Widgets du bureau »: a tile that opens the list of large cards living on the desktop, under every app (`pinned.rs`
 /// desk mode), each switched on or off here (`Act::DeskWidget`); `desk:list` holds the ones shown.
-struct DeskMenu;
+pub(super) struct DeskMenu;
 
 impl DockWidget for DeskMenu {
     fn tile(&mut self, ui: &mut Ui, r: [f32; 4], span: Span) {

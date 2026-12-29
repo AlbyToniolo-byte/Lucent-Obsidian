@@ -497,8 +497,8 @@ impl DockWidget for Metric {
         monitor(ui, r, &mut self.clear)
     }
 
-    fn needs(&self, open: bool) -> Vec<Need> {
-        if open { vec![Need::Telemetry, Need::Details] } else { vec![Need::Telemetry] }
+    fn needs(&self, open: bool) -> &'static [Need] {
+        if open { &[Need::Telemetry, Need::Details] } else { &[Need::Telemetry] }
     }
 }
 
@@ -613,8 +613,8 @@ impl DockWidget for Top {
         monitor(ui, r, &mut self.clear)
     }
 
-    fn needs(&self, open: bool) -> Vec<Need> {
-        if open { vec![Need::TopProcesses, Need::Telemetry, Need::Details] } else { vec![Need::TopProcesses] }
+    fn needs(&self, open: bool) -> &'static [Need] {
+        if open { &[Need::TopProcesses, Need::Telemetry, Need::Details] } else { &[Need::TopProcesses] }
     }
 }
 
@@ -677,8 +677,8 @@ impl DockWidget for Keyboard {
         y - r[1]
     }
 
-    fn needs(&self, open: bool) -> Vec<Need> {
-        if open { vec![Need::Telemetry, Need::KeyboardLayouts] } else { vec![Need::Telemetry] }
+    fn needs(&self, open: bool) -> &'static [Need] {
+        if open { &[Need::Telemetry, Need::KeyboardLayouts] } else { &[Need::Telemetry] }
     }
 }
 
@@ -706,19 +706,27 @@ enum Radio {
     Bluetooth,
 }
 
-const RADIOS: [&str; 3] = ["wifi", "bluetooth", "hotspot"];
+pub(super) const RADIOS: [&str; 3] = ["wifi", "bluetooth", "hotspot"];
+
+/// Keep a click visible until telemetry confirms it or the device times out.
+fn pending_state(real: Option<bool>, held: &mut Option<(bool, Instant)>, seconds: u64) -> Option<bool> {
+    match *held {
+        Some((on, at)) if real != Some(on) && at.elapsed().as_secs() < seconds => Some(on),
+        _ => {
+            *held = None;
+            real
+        }
+    }
+}
+
+pub(super) fn radio_state(cx: &Cx, name: &str, held: &mut Option<(bool, Instant)>) -> Option<bool> {
+    let real = cx.data.sample().and_then(|s| s.get("radios")).and_then(|r| r.get(name)).and_then(Value::as_bool);
+    pending_state(real, held, 15)
+}
 
 impl Toggles {
     fn state(&mut self, cx: &Cx, i: usize) -> Option<bool> {
-        let real = cx.data.sample().and_then(|s| s.get("radios")).and_then(|r| r.get(RADIOS[i])).and_then(Value::as_bool);
-        if let Some((on, at)) = self.held[i] {
-            if real == Some(on) || at.elapsed().as_secs() >= 15 {
-                self.held[i] = None;
-            } else {
-                return Some(on);
-            }
-        }
-        real
+        radio_state(cx, RADIOS[i], &mut self.held[i])
     }
 
     /// Mic (0), saver (1), dark (2): the real state, or the clicked one for 3 s while the system catches up.
@@ -733,14 +741,7 @@ impl Toggles {
                 self.dark.and_then(|(v, _)| v).or(Some(false))
             }
         };
-        if let Some((on, at)) = self.pending[k] {
-            if real == Some(on) || at.elapsed().as_secs() >= 3 {
-                self.pending[k] = None;
-            } else {
-                return Some(on);
-            }
-        }
-        real
+        pending_state(real, &mut self.pending[k], 3)
     }
 
     fn flip(&mut self, ui: &mut Ui, i: usize) {
@@ -866,14 +867,14 @@ impl DockWidget for Toggles {
         radio_list(ui, r, r[1] + 28.0, i, on) - r[1]
     }
 
-    fn needs(&self, open: bool) -> Vec<Need> {
+    fn needs(&self, open: bool) -> &'static [Need] {
         // shortcut: Mic is always polled (1 s) for the tile, cheap but not free; read it only when « mic » is chosen
         // if Need ever learns the settings.
-        let mut v = vec![Need::Telemetry, Need::Mic];
-        if open {
-            v.push(if self.panel == Radio::Wifi { Need::Wifi } else { Need::Bluetooth });
+        match (open, self.panel) {
+            (false, _) => &[Need::Telemetry, Need::Mic],
+            (true, Radio::Wifi) => &[Need::Telemetry, Need::Mic, Need::Wifi],
+            _ => &[Need::Telemetry, Need::Mic, Need::Bluetooth],
         }
-        v
     }
 }
 
@@ -884,19 +885,6 @@ impl DockWidget for Toggles {
 struct Wifi {
     /// A clicked switch position, held until a sample agrees or 15 s passed (as Quick Toggles).
     held: Option<(bool, Instant)>,
-}
-
-impl Wifi {
-    fn on(&mut self, cx: &Cx) -> Option<bool> {
-        let real = cx.data.sample().and_then(|s| s.get("radios")).and_then(|r| r.get("wifi")).and_then(Value::as_bool);
-        match self.held {
-            Some((on, at)) if real != Some(on) && at.elapsed().as_secs() < 15 => Some(on),
-            _ => {
-                self.held = None;
-                real
-            }
-        }
-    }
 }
 
 /// The Wi-Fi network in use does not reach the internet (nothing is said while the PC goes through a cable).
@@ -929,7 +917,7 @@ impl DockWidget for Wifi {
             ui.toggle_flyout = true;
         }
         let ethernet = cx.data.sample().is_some_and(|s| text(s, "networkType") == "ethernet");
-        let on = self.on(cx);
+        let on = radio_state(cx, "wifi", &mut self.held);
         let net = cx.data.get("wifi");
         let current = net.as_array().and_then(|l| l.iter().find(|n| flag(n, "connected")));
         let signal = current.and_then(|n| num(n, "signal")).unwrap_or(0.0);
@@ -1004,7 +992,7 @@ impl DockWidget for Wifi {
 
     fn flyout(&mut self, ui: &mut Ui, r: [f32; 4]) -> f32 {
         let cx = ui.cx;
-        let on = self.on(cx);
+        let on = radio_state(cx, "wifi", &mut self.held);
         ui.label(cx.t("toggle.wifi"), 13.0, 600, ui.at(r, 0.0, r[2] - 44.0), r[2] - 44.0, r[1] + 10.0, Align::Start, cx.theme.text);
         if let Some(v) = on {
             if ui.toggle(ui.at(r, r[2] - 34.0, 34.0), r[1] + 10.0, v) {
@@ -1015,9 +1003,9 @@ impl DockWidget for Wifi {
         radio_list(ui, r, r[1] + 28.0, 0, on) - r[1]
     }
 
-    fn needs(&self, _open: bool) -> Vec<Need> {
+    fn needs(&self, _open: bool) -> &'static [Need] {
         // The list gives the network in use and its signal for the tile too.
-        vec![Need::Telemetry, Need::Wifi]
+        &[Need::Telemetry, Need::Wifi]
     }
 }
 
@@ -1092,6 +1080,18 @@ mod wifi_tests {
     use super::*;
     use crate::widgets::column;
     use serde_json::json;
+
+    #[test]
+    fn pending_click_ends_on_confirmation_or_timeout() {
+        let mut held = Some((false, Instant::now()));
+        assert_eq!(pending_state(None, &mut held, 15), Some(false));
+        assert_eq!(pending_state(Some(true), &mut held, 15), Some(false));
+        assert_eq!(pending_state(Some(false), &mut held, 15), Some(false));
+        assert!(held.is_none());
+        held = Some((true, Instant::now() - std::time::Duration::from_secs(3)));
+        assert_eq!(pending_state(None, &mut held, 3), None);
+        assert!(held.is_none());
+    }
 
     /// No internet: the words on a wide tile, the amber mark on every tile, inside it; none with internet or on a cable.
     #[test]

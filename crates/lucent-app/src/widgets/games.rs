@@ -9,16 +9,8 @@ use super::ui::{Ui, glyph};
 use super::{Act, Cx, DockWidget, Need, Span};
 use crate::ui::paint::Align;
 
-pub fn make(id: &str) -> Option<Box<dyn DockWidget>> {
-    match id {
-        "games" => Some(Box::new(Hub)),
-        "launcher" => Some(Box::new(Launcher)),
-        _ => None,
-    }
-}
-
 /// « Jeux »: one click opens the launcher (Settings › Gaming).
-struct Launcher;
+pub(super) struct Launcher;
 
 impl DockWidget for Launcher {
     fn tile(&mut self, ui: &mut Ui, r: [f32; 4], span: Span) {
@@ -42,7 +34,7 @@ const CELL_W: f32 = 80.0;
 const CELL_H: f32 = 84.0;
 const ICON: f32 = 44.0;
 
-struct Hub;
+pub(super) struct Hub;
 
 impl DockWidget for Hub {
     fn tile(&mut self, ui: &mut Ui, r: [f32; 4], span: Span) {
@@ -142,7 +134,7 @@ impl DockWidget for Hub {
         y - r[1]
     }
 
-    fn needs(&self, open: bool) -> Vec<Need> {
-        if open { vec![Need::Games] } else { Vec::new() }
+    fn needs(&self, open: bool) -> &'static [Need] {
+        if open { &[Need::Games] } else { &[] }
     }
 }

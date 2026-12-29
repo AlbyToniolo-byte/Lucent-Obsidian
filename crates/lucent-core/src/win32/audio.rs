@@ -589,9 +589,6 @@ fn run(rx: Receiver<(Command, Option<Reply>)>) {
     }
     let mut bound = bind_default(&enumerator);
     publish(read_state(&enumerator, bound.as_ref()));
-    // Core Audio DLLs and per-device property stores are loaded once at startup; return the pages.
-    super::request_trim(Duration::from_secs(2));
-
     let mut outputs = Outputs::default();
     for (command, reply) in rx {
         if matches!(command, Command::Sessions(_) | Command::SetAppVolume(..) | Command::SetAppMute(..)) {

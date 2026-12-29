@@ -14,10 +14,6 @@ use crate::dock::Measure;
 use crate::ui::paint::Align;
 use crate::ui::theme::{Size, rgba};
 
-pub fn make(id: &str) -> Option<Box<dyn DockWidget>> {
-    (id == "device-battery").then(|| Box::new(Devices) as Box<dyn DockWidget>)
-}
-
 /// The glyphs, white masks tinted with the charge's colour (`scripts/gen_device_icons.py`).
 const GLYPHS: [(&str, &[u8]); 4] = [
     ("devices:mouse", include_bytes!("../../assets/devices/mouse.png")),
@@ -128,7 +124,7 @@ pub fn slot(ui: &mut Ui, r: [f32; 4], value: &str, color: Rgba, ring: impl FnOnc
     ui.label_ltr(value, ui.cx.size.font, 600, ui.at(r, lead, w), w, cy, Align::Center, color);
 }
 
-struct Devices;
+pub(super) struct Devices;
 
 impl Devices {
     fn level(dev: &Value) -> Option<f64> {
@@ -274,8 +270,8 @@ impl DockWidget for Devices {
         y + 30.0 - r[1]
     }
 
-    fn needs(&self, _open: bool) -> Vec<Need> {
-        vec![Need::Batteries]
+    fn needs(&self, _open: bool) -> &'static [Need] {
+        &[Need::Batteries]
     }
 }
 

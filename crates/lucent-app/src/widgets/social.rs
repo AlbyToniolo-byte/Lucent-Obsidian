@@ -2,7 +2,7 @@
 //! (SocialMailWidgets.tsx). A click opens the inbox or the profile in the browser (core `open_target`).
 
 use super::data::{num, text};
-use super::provider::{self, Mark, parts};
+use super::provider::{self, parts};
 use super::ui::{GREEN, RED, Ui};
 use super::{Act, DockWidget, Need, Span, format};
 use crate::ui::paint::Align;
@@ -32,11 +32,7 @@ struct Gmail;
 impl DockWidget for Gmail {
     fn tile(&mut self, ui: &mut Ui, r: [f32; 4], span: Span) {
         let cx = ui.cx;
-        let v = provider::view(cx, "gmail");
-        let Some(d) = v.data else {
-            provider::state_tile(ui, r, span, "gmail", Mark::Brand("gmail"), "Gmail", &v);
-            return;
-        };
+        let Some((d, _)) = provider::brand_data(ui, r, span, "gmail", "Gmail") else { return };
         if ui.card(r, true) {
             ui.act(Act::OpenTarget("https://mail.google.com/mail/u/0/#inbox".into()));
         }
@@ -64,8 +60,8 @@ impl DockWidget for Gmail {
         ui.label(&today, cx.size.small, 400, ui.at(r, x, w), w, cy + crate::widgets::ls(8.0), Align::Start, muted);
     }
 
-    fn needs(&self, _open: bool) -> Vec<Need> {
-        vec![Need::Providers]
+    fn needs(&self, _open: bool) -> &'static [Need] {
+        &[Need::Providers]
     }
 }
 
@@ -90,11 +86,7 @@ impl Social {
 impl DockWidget for Social {
     fn tile(&mut self, ui: &mut Ui, r: [f32; 4], span: Span) {
         let cx = ui.cx;
-        let v = provider::view(cx, self.id);
-        let Some(d) = v.data else {
-            provider::state_tile(ui, r, span, self.id, Mark::Brand(self.id), self.name, &v);
-            return;
-        };
+        let Some((d, _)) = provider::brand_data(ui, r, span, self.id, self.name) else { return };
         if ui.card(r, true) {
             ui.act(Act::OpenTarget(self.url(text(d, "handle"))));
         }
@@ -121,8 +113,8 @@ impl DockWidget for Social {
         parts(ui, r, x, w, cy + crate::widgets::ls(9.0), small, 400, &[(metric, cx.theme.muted), ("·", cx.theme.muted), (&today, c)]);
     }
 
-    fn needs(&self, _open: bool) -> Vec<Need> {
-        vec![Need::Providers]
+    fn needs(&self, _open: bool) -> &'static [Need] {
+        &[Need::Providers]
     }
 }
 

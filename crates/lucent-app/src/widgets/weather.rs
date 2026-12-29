@@ -14,10 +14,6 @@ use super::{Act, DockWidget, Need, Span};
 use crate::ui::paint::Align;
 use crate::ui::theme::oklch;
 
-pub fn make(id: &str) -> Option<Box<dyn DockWidget>> {
-    (id == "weather").then(|| Box::new(Weather::default()) as Box<dyn DockWidget>)
-}
-
 /// WMO weather code -> condition label (`conditionKey`).
 fn condition_key(code: Option<i64>) -> &'static str {
     match code {
@@ -86,7 +82,7 @@ fn weather_glyph(ui: &mut Ui, code: Option<i64>, is_day: bool, cx: f32, cy: f32,
 }
 
 #[derive(Default)]
-struct Weather {
+pub(super) struct Weather {
     /// The city being typed while « Change » is open.
     city: Option<String>,
     caret: Caret,
@@ -207,8 +203,8 @@ impl DockWidget for Weather {
         self.city.is_some()
     }
 
-    fn needs(&self, _open: bool) -> Vec<Need> {
-        vec![Need::Providers, Need::Weather]
+    fn needs(&self, _open: bool) -> &'static [Need] {
+        &[Need::Providers, Need::Weather]
     }
 }
 

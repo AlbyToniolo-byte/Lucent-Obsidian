@@ -114,11 +114,11 @@ impl Wizard {
         let picked = theme::theme(&s.theme, &s.accent);
         let card = if picked.icon_theme { picked } else { theme::theme("obsidian", &s.accent) };
         let look = Style { settings: style.settings, theme: &card, size: style.size, lang };
-        let before = serde_json::to_value(&s).ok();
+        let before = s.clone();
         let was = (self.st.step, self.st.picked, self.st.recipe);
         let st = &mut self.st;
         let mut frame = self.panel.draw(&look, data, |ui, r| st.paint(ui, r, &mut s, &mut out, lang));
-        if serde_json::to_value(&s).ok() != before {
+        if s != before {
             out.changed = Some(s);
             self.panel.redraw();
         } else if (self.st.step, self.st.picked, self.st.recipe) != was {
@@ -229,7 +229,7 @@ impl State {
             }
             let x = ui.at(b, 14.0, w - 28.0);
             // Each tile in its own language and date format, on purpose.
-            ui.label(native_name(*l), 16.0, 600, x, w - 28.0, y + 22.0, Align::Start, t.text);
+            ui.label(l.native_name(), 16.0, 600, x, w - 28.0, y + 22.0, Align::Start, t.text);
             ui.label(&format::full_date(*l, today), 11.0, 400, x, w - 28.0, y + 44.0, Align::Start, t.muted);
         }
         let rows = LANGS.len().div_ceil(cols) as f32;
@@ -276,28 +276,6 @@ fn tile_swatch(ui: &mut Ui, r: [f32; 4], t: &Theme, radius: f32) {
     ui.quad(Quad::new(r[0], r[1], r[2], r[3], c).ramp(2.0, [0.0, 0.5, 1.0], [theme::lighten(c, 0.039), c, theme::lighten(c, -0.039)]).radius(radius).border(1.0, [1.0, 1.0, 1.0, 0.18]));
     for q in crate::dock::brand_glyph(r, t.text, 1.0) {
         ui.quad(q);
-    }
-}
-
-/// Each language in its own name (`LANGUAGES` in translations.ts).
-fn native_name(l: Lang) -> &'static str {
-    match l {
-        Lang::Fr => "Français",
-        Lang::En => "English",
-        Lang::Es => "Español",
-        Lang::De => "Deutsch",
-        Lang::Tr => "Türkçe",
-        Lang::Ar => "العربية",
-        Lang::Ja => "日本語",
-        Lang::Pt => "Português",
-        Lang::It => "Italiano",
-        Lang::Ru => "Русский",
-        Lang::Uk => "Українська",
-        Lang::Ko => "한국어",
-        Lang::Zh => "简体中文",
-        Lang::Nl => "Nederlands",
-        Lang::Fa => "فارسی",
-        Lang::Pl => "Polski",
     }
 }
 

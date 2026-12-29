@@ -16,6 +16,7 @@ pub mod clipboard;
 pub mod color_mode;
 pub mod desktop_icons;
 pub mod desktops;
+mod device;
 pub mod dock;
 pub mod dpapi;
 pub mod genie;
@@ -47,21 +48,6 @@ pub mod win_key;
 pub mod winx;
 pub mod working_set;
 pub mod window_previews;
-
-/// The app's working-set trimmer (src-tauri's `memory::request_trim`, which knows when its dock is busy). The native
-/// app sets none: it has no WebView children to trim.
-static TRIM: std::sync::OnceLock<fn(std::time::Duration)> = std::sync::OnceLock::new();
-
-pub fn set_trim_hook(hook: fn(std::time::Duration)) {
-    let _ = TRIM.set(hook);
-}
-
-/// Ask for a working-set trim after `delay` (no-op without a hook).
-pub fn request_trim(delay: std::time::Duration) {
-    if let Some(hook) = TRIM.get() {
-        hook(delay);
-    }
-}
 
 /// Why lucent is exiting, appended to `%APPDATA%\lucent\exit.log` (local only, capped at 64 KB):
 /// a dock that disappears can then be told apart from a crash, a quit command or a session end.

@@ -10,7 +10,7 @@
 //!   new message) is marked until it is activated or closed, like the orange taskbar button (`is_flashing`)
 //! * the work-area appbars of « Réserver l'espace » (appbar.rs), which need a thread that pumps messages
 
-use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU8, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicIsize, AtomicU32, Ordering};
 
 use once_cell::sync::OnceCell;
 use windows::Win32::Foundation::{COLORREF, HWND, LPARAM, LRESULT, WPARAM};
@@ -107,9 +107,6 @@ static THREAD_ID: AtomicU32 = AtomicU32::new(0);
 static HWND_SENTINEL: AtomicIsize = AtomicIsize::new(0);
 /// `searchHotkey` as last set, applied by the sentinel once it runs.
 static SEARCH_WANTED: AtomicBool = AtomicBool::new(false);
-/// 0 off, 1 registered, 2 another program holds Alt+Space (PowerToys Run, a launcher).
-static SEARCH_STATE: AtomicU8 = AtomicU8::new(0);
-
 /// Let the sentinel thread apply the wanted appbars (no-op until it runs; it syncs once at start).
 pub fn post_appbar_sync() {
     let hwnd = HWND_SENTINEL.load(Ordering::SeqCst);
@@ -120,7 +117,7 @@ pub fn post_appbar_sync() {
     }
 }
 
-/// Register or release Alt+Space now (waits up to a second for the sentinel thread). See `search_hotkey_status`.
+/// Register or release Alt+Space now (waits up to a second for the sentinel thread).
 pub fn set_search_hotkey(on: bool) {
     SEARCH_WANTED.store(on, Ordering::SeqCst);
     let hwnd = HWND_SENTINEL.load(Ordering::SeqCst);
@@ -131,26 +128,16 @@ pub fn set_search_hotkey(on: bool) {
     }
 }
 
-/// "off" | "on" | "taken" (another program registered Alt+Space first).
-pub fn search_hotkey_status() -> &'static str {
-    match SEARCH_STATE.load(Ordering::SeqCst) {
-        1 => "on",
-        2 => "taken",
-        _ => "off",
-    }
-}
-
 /// Sentinel thread: (re-)register Alt+Space, or release it. NOREPEAT: holding the keys opens search once.
 fn apply_search_hotkey(hwnd: HWND, on: bool) {
     unsafe {
         let _ = UnregisterHotKey(Some(hwnd), HOTKEY_SEARCH_ID);
     }
-    let state = match on {
-        false => 0,
-        true if unsafe { RegisterHotKey(Some(hwnd), HOTKEY_SEARCH_ID, MOD_ALT | MOD_NOREPEAT, VK_SPACE.0 as u32) }.is_ok() => 1,
-        true => 2,
-    };
-    SEARCH_STATE.store(state, Ordering::SeqCst);
+    if on {
+        unsafe {
+            let _ = RegisterHotKey(Some(hwnd), HOTKEY_SEARCH_ID, MOD_ALT | MOD_NOREPEAT, VK_SPACE.0 as u32);
+        }
+    }
 }
 
 /// Last foreground window that does not belong to lucent.

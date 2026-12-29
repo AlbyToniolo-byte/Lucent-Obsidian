@@ -20,10 +20,6 @@ use lucent_core::providers::prayer_times;
 use crate::ui::paint::Align;
 use crate::ui::theme::{oklch, with_alpha};
 
-pub fn make(id: &str) -> Option<Box<dyn DockWidget>> {
-    (id == "prayer").then(|| Box::new(Prayer::default()) as Box<dyn DockWidget>)
-}
-
 const KEYS: [&str; 6] = ["fajr", "sunrise", "dhuhr", "asr", "maghrib", "isha"];
 
 #[derive(Clone, Debug, PartialEq)]
@@ -120,7 +116,7 @@ fn countdown(secs: i64) -> String {
 }
 
 #[derive(Default)]
-struct Prayer {
+pub(super) struct Prayer {
     /// Bells and reminder as last set here (shown until the settings agree).
     alerts: Option<Vec<String>>,
     reminder: Option<u32>,
@@ -359,8 +355,8 @@ impl DockWidget for Prayer {
         self.editing.is_some()
     }
 
-    fn needs(&self, _open: bool) -> Vec<Need> {
-        vec![Need::Providers]
+    fn needs(&self, _open: bool) -> &'static [Need] {
+        &[Need::Providers]
     }
 
     fn tick(&self, cx: &Cx, open: bool) -> Option<f32> {

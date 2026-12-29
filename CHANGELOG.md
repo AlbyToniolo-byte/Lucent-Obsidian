@@ -2,6 +2,11 @@
 
 Ogni sezione `## <versione>` è mostrata nell'app (Impostazioni › Info) al primo avvio dopo l'aggiornamento a quella versione. Una voce per riga, con il trattino.
 
+## 3.0.52
+- La barra calcola l’ordine dei widget quando cambia la disposizione e lo riutilizza nei fotogrammi successivi.
+- Lucent evita di riconvertire in testo l’elenco delle app e le impostazioni per controllare se sono cambiati.
+- I widget condividono le richieste di dati e la barra evita di ricopiare i preferiti di Start a ogni aggiornamento delle app.
+
 ## 3.0.51
 - Quando cambia solo lo sfondo, barra e pannelli riutilizzano testi e forme già pronti sulla scheda grafica.
 - I menu si ridisegnano anche se cambia solo l’ordine dei livelli. I pannelli riprovano dopo un fotogramma saltato.

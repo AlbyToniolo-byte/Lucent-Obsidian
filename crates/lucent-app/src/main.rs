@@ -63,6 +63,7 @@ mod toast;
 mod ui;
 mod update;
 mod widgets;
+mod preferences;
 mod watch;
 
 use std::collections::{HashMap, HashSet};
@@ -102,7 +103,7 @@ use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::{Window, WindowId, WindowLevel};
 
 use dock::{Button, Command, Dock, PAD};
-use ui::icons::Media;
+use ui::icons::{DecodedPicture, Media, Mipmaps};
 use ui::theme::Body;
 use widgets::act::{Poller, Runner};
 use widgets::ui::KeyIn;
@@ -137,13 +138,13 @@ enum UserEvent {
     Cursor(usize, i32, i32),
     /// Escape or a click in another window while a menu of dock `0` is open.
     Dismiss(usize),
-    Apps(Vec<AppEntry>),
+    Apps(Arc<[AppEntry]>),
     /// An icon decoded (None: no icon for that key).
-    Icon(String, Option<Vec<Vec<u8>>>),
+    Icon(String, Option<Mipmaps>),
     /// A widget picture decoded: mips and the box its image covers.
-    Picture(String, Option<(Vec<Vec<u8>>, [f32; 4])>),
+    Picture(String, Option<DecodedPicture>),
     /// Every frame of an animated widget picture (GIF), with its display time.
-    PictureFrames(String, Vec<(Vec<Vec<u8>>, Duration)>),
+    PictureFrames(String, Vec<(Mipmaps, Duration)>),
     /// The playing cover's colors (`ambient:<hash>` key), for « Ambiance Musique ».
     Ambient(String, Option<ambiance::Cover>),
     Shell(shell::Event),
@@ -345,13 +346,13 @@ fn start_cursor_thread(index: usize, proxy: EventLoopProxy<UserEvent>, shared: A
 fn start_apps_thread(proxy: EventLoopProxy<UserEvent>, wake: Receiver<()>) {
     let _ = std::thread::Builder::new().name("lucent-apps".into()).spawn(move || {
         let own = unsafe { GetCurrentProcessId() };
-        let mut last = String::new();
+        let mut last: Option<Arc<[AppEntry]>> = None;
         loop {
             note_foreground(own);
             let list = apps_enum::list_apps();
-            let key = serde_json::to_string(&list).unwrap_or_default();
-            if key != last {
-                last = key;
+            if last.as_deref() != Some(list.as_slice()) {
+                let list: Arc<[AppEntry]> = list.into();
+                last = Some(Arc::clone(&list));
                 if proxy.send_event(UserEvent::Apps(list)).is_err() {
                     return;
                 }
@@ -1166,6 +1167,54 @@ impl Bar {
     }
 }
 
+/// The docks and panels share decoded images and at most one pending request per key.
+struct Images {
+    icon_cache: HashMap<String, Mipmaps>,
+    picture_cache: HashMap<String, DecodedPicture>,
+    requested: HashSet<String>,
+    icons: Sender<String>,
+    pictures: Sender<(String, String)>,
+}
+
+impl Images {
+    fn new(icons: Sender<String>, pictures: Sender<(String, String)>) -> Self {
+        Self { icons, pictures, icon_cache: HashMap::new(), picture_cache: HashMap::new(), requested: HashSet::new() }
+    }
+
+    fn icon(&mut self, key: String) -> Option<(String, &[Vec<u8>])> {
+        if let Some(mips) = self.icon_cache.get(&key) {
+            return Some((key, mips));
+        }
+        if self.requested.insert(key.clone()) {
+            let _ = self.icons.send(key);
+        }
+        None
+    }
+
+    fn picture(&mut self, key: String, src: String) -> Option<(String, &DecodedPicture)> {
+        if let Some(picture) = self.picture_cache.get(&key) {
+            return Some((key, picture));
+        }
+        if self.requested.insert(key.clone()) {
+            let _ = self.pictures.send((key, src));
+        }
+        None
+    }
+
+    fn fill_panel(&mut self, panel: &mut panel::Panel, icons: Vec<String>, pictures: Vec<(String, String)>) {
+        for key in icons {
+            if let Some((key, mips)) = self.icon(key) {
+                panel.set_icon(&key, mips);
+            }
+        }
+        for (key, src) in pictures {
+            if let Some((key, (mips, uv))) = self.picture(key, src) {
+                panel.set_picture(&key, mips, *uv);
+            }
+        }
+    }
+}
+
 struct App {
     options: Options,
     /// The screen the cursor last took the dock to (by monitor name).
@@ -1177,15 +1226,8 @@ struct App {
     body: Body,
     bars: Vec<Bar>,
     gpus: Vec<Gpu>,
-    apps: Vec<AppEntry>,
-    /// Decoded icons, uploaded to every dock (one decode per icon whatever the number of monitors).
-    // shortcut: never evicted (a few tens of KB per app seen this session); bound it if sessions run for weeks.
-    icon_cache: HashMap<String, Vec<Vec<u8>>>,
-    requested: HashSet<String>,
-    icons: Sender<String>,
-    /// Decoded widget pictures (the latest few), uploaded to every dock.
-    picture_cache: HashMap<String, (Vec<Vec<u8>>, [f32; 4])>,
-    pictures: Sender<(String, String)>,
+    apps: Arc<[AppEntry]>,
+    images: Images,
     wake: Sender<()>,
     watch: watch::Watch,
     taskbar: Option<shell::TaskbarGuard>,
@@ -1195,7 +1237,7 @@ struct App {
     icon_rects: Vec<(isize, RECT)>,
     media_due: Option<Instant>,
     /// Animated widget pictures: frames, the one shown, when the next is due.
-    anims: HashMap<String, (Vec<(Vec<Vec<u8>>, Duration)>, usize, Instant)>,
+    anims: HashMap<String, (Vec<(Mipmaps, Duration)>, usize, Instant)>,
     error: Option<String>,
     /// The stored widget layout.
     layout: Vec<widgets::Item>,
@@ -1314,15 +1356,12 @@ fn gpu_choice(s: &Settings) -> lucent_render::GpuChoice {
     }
 }
 
-fn bar_body(shared: Body, settings: &Settings) -> Body {
-    match dock::body_of(settings, shared == Body::Live) {
-        Body::Live => shared,
-        b => b,
-    }
+fn bar_body(shared: Body, settings: &Settings, index: usize, extras_live: bool) -> Body {
+    dock::body_of(settings, shared == Body::Live && (index == 0 || extras_live))
 }
 
 /// What « Annuler » puts back.
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 struct Snapshot {
     settings: Settings,
     layout: Vec<widgets::Item>,
@@ -1362,7 +1401,7 @@ fn insert_pins(mut pins: Vec<apps_enum::Pin>, incoming: Vec<apps_enum::Pin>, sav
 
 impl App {
     fn pin_dropped(&mut self, slot: usize, incoming: Vec<apps_enum::Pin>) -> Result<(), String> {
-        let visible = ui::drag::order_by(self.apps.clone(), |a| &a.id, &self.settings.app_order, 0);
+        let visible = ui::drag::order_by(self.apps.to_vec(), |a| &a.id, &self.settings.app_order, 0);
         let Some((pins, order)) = insert_pins(apps_enum::pins(), incoming, &self.settings.app_order, &visible, slot) else {
             return Ok(());
         };
@@ -1389,13 +1428,7 @@ impl App {
             return;
         }
         let snap = Snapshot { settings: self.settings.clone(), layout: self.layout.clone(), start_list: self.start_list.clone(), pins: apps_enum::pins() };
-        let same = |a: &Snapshot| {
-            serde_json::to_string(&a.settings).ok() == serde_json::to_string(&snap.settings).ok()
-                && a.layout == snap.layout
-                && a.start_list == snap.start_list
-                && serde_json::to_string(&a.pins).ok() == serde_json::to_string(&snap.pins).ok()
-        };
-        if self.history.last().is_some_and(same) {
+        if self.history.last() == Some(&snap) {
             return;
         }
         self.history.push(snap);
@@ -1471,7 +1504,9 @@ impl App {
         needs.push(Need::Mixer);
         // The window preview card shows media controls on the app that plays: the media session is always read.
         needs.push(Need::Media);
-        needs.extend(self.pinned.iter().flat_map(|p| p.needs()));
+        for p in &self.pinned {
+            p.add_needs(needs);
+        }
         if let Some(p) = &self.picker {
             needs.extend(p.needs());
         }
@@ -1500,34 +1535,20 @@ impl App {
 
     /// An icon a widget of dock `i` shows: from the decoded cache, else from the loader (it reaches every dock).
     fn want_icon(&mut self, i: usize, key: String) {
-        match self.icon_cache.get(&key) {
-            Some(mips) => {
-                let bar = &mut self.bars[i];
-                let layer = bar.dock.icons.assign(&key);
-                bar.renderer.set_icon(layer, mips);
-                bar.force();
-            }
-            None => {
-                if self.requested.insert(key.clone()) {
-                    let _ = self.icons.send(key);
-                }
-            }
+        if let Some((key, mips)) = self.images.icon(key) {
+            let bar = &mut self.bars[i];
+            let layer = bar.dock.icons.assign(&key);
+            bar.renderer.set_icon(layer, mips);
+            bar.force();
         }
     }
 
     fn want_picture(&mut self, i: usize, key: String, src: String) {
-        match self.picture_cache.get(&key) {
-            Some((mips, uv)) => {
-                let bar = &mut self.bars[i];
-                let layer = bar.dock.pictures.assign(&key, *uv);
-                bar.renderer.set_picture(layer, mips);
-                bar.force();
-            }
-            None => {
-                if self.requested.insert(key.clone()) {
-                    let _ = self.pictures.send((key, src));
-                }
-            }
+        if let Some((key, (mips, uv))) = self.images.picture(key, src) {
+            let bar = &mut self.bars[i];
+            let layer = bar.dock.pictures.assign(&key, *uv);
+            bar.renderer.set_picture(layer, mips);
+            bar.force();
         }
     }
 
@@ -1618,8 +1639,7 @@ impl App {
         };
         let hwnd = HWND(handle.hwnd.get() as *mut core::ffi::c_void);
         // Extra docks get live glass of their own only with « Verre liquide sur tous les écrans ».
-        let shared = if index > 0 && self.body == Body::Live && (self.snapshot() || !self.settings.glass_all_monitors) { Body::Solid } else { self.body };
-        let body = bar_body(shared, &dock.settings);
+        let body = bar_body(self.body, &dock.settings, index, self.extras_live());
         // The main dock is excluded right away (snapshot mode lets the core drop it once its still is taken); an
         // extra dock's capture thread sets its own exclusion before its first read.
         overlay::prepare(hwnd, index == 0 && body == Body::Live && !self.snapshot());
@@ -1708,12 +1728,12 @@ impl App {
             bar.renderer.set_media(m.w, m.h, &m.frames[self.media_due.map_or(0, |_| bar.dock.media_frame)].0);
         }
         // Icons already decoded for the other docks.
-        bar.dock.set_apps(self.apps.clone());
-        for (key, mips) in &self.icon_cache {
+        bar.dock.set_apps(self.apps.to_vec());
+        for (key, mips) in &self.images.icon_cache {
             let layer = bar.dock.icons.assign(key);
             bar.renderer.set_icon(layer, mips);
         }
-        for (key, (mips, uv)) in &self.picture_cache {
+        for (key, (mips, uv)) in &self.images.picture_cache {
             let layer = bar.dock.pictures.assign(key, *uv);
             bar.renderer.set_picture(layer, mips);
         }
@@ -1759,17 +1779,7 @@ impl App {
             }
             self.seed_bars(data);
             if self.body == Body::Live {
-                if !self.capture_started {
-                    self.capture_started = true;
-                    graphics::start(self.sink.clone());                }
-                let extras = self.bars.len() > 1 && !self.snapshot() && self.settings.glass_all_monitors;
-                // A main bar with its own flat look (bars per screen) takes no capture and stays capturable.
-                graphics::configure(Some(self.bars[0].hwnd.0 as isize), self.bars[0].body == Body::Live, self.snapshot(), extras);
-                // Extra rects sent before `configure` enabled them were dropped.
-                for bar in &mut self.bars {
-                    bar.capture_rect = None;
-                    bar.sync_capture();
-                }
+                self.configure_capture();
                 // The bar before may have been hidden, its capture paused: this one comes up on its first picture.
                 graphics::set_paused(false);
             }
@@ -1883,16 +1893,9 @@ impl App {
         let (Some(s), Some(bar)) = (self.switcher.as_mut(), self.bars.first()) else { return };
         let style = panel::Style { settings: &self.settings, theme: &bar.dock.theme, size: &bar.dock.size, lang: self.lang };
         for key in s.draw(&style, &bar.dock.widgets.data) {
-            match self.icon_cache.get(&key) {
-                Some(mips) => {
-                    s.panel.set_icon(&key, mips);
-                    s.panel.redraw();
-                }
-                None => {
-                    if self.requested.insert(key.clone()) {
-                        let _ = self.icons.send(key);
-                    }
-                }
+            if let Some((key, mips)) = self.images.icon(key) {
+                s.panel.set_icon(&key, mips);
+                s.panel.redraw();
             }
         }
     }
@@ -1996,27 +1999,34 @@ impl App {
         }
     }
 
+    fn extras_live(&self) -> bool {
+        !self.snapshot() && self.settings.glass_all_monitors
+    }
+
+    fn configure_capture(&mut self) {
+        if !self.capture_started {
+            self.capture_started = true;
+            graphics::start(self.sink.clone());
+        }
+        let main = &self.bars[0];
+        let extras = self.bars.len() > 1 && self.extras_live();
+        graphics::configure(Some(main.hwnd.0 as isize), main.body == Body::Live, self.snapshot(), extras);
+        // Rects sent before capture was enabled were dropped.
+        for bar in &mut self.bars {
+            bar.capture_rect = None;
+            bar.sync_capture();
+        }
+    }
+
     /// Live glass <-> theme surface, or snapshot mode on / off, on the docks as they are (no new windows).
     fn swap_glass(&mut self, body: Body) {
         self.body = body;
-        let snapshot = self.snapshot();
-        let extras_live = !snapshot && self.settings.glass_all_monitors;
+        let extras_live = self.extras_live();
         for (i, bar) in self.bars.iter_mut().enumerate() {
-            // Same rule as `create_bar`: extra docks keep live glass only with their own capture.
-            let shared = if i > 0 && body == Body::Live && !extras_live { Body::Solid } else { body };
-            bar.body = bar_body(shared, &bar.dock.settings);
+            bar.body = bar_body(body, &bar.dock.settings, i, extras_live);
         }
         if body == Body::Live {
-            if !self.capture_started {
-                self.capture_started = true;
-                graphics::start(self.sink.clone());
-            }
-            let extras = self.bars.len() > 1 && extras_live;
-            graphics::configure(Some(self.bars[0].hwnd.0 as isize), self.bars[0].body == Body::Live, snapshot, extras);
-            for bar in &mut self.bars {
-                bar.capture_rect = None;
-                bar.sync_capture();
-            }
+            self.configure_capture();
         } else if self.capture_started {
             graphics::configure(None, false, false, false);
         }
@@ -2096,6 +2106,9 @@ impl App {
         if matches!(cmd, Command::Pin { .. } | Command::Unpin(_) | Command::SaveOrder(_) | Command::PinStart { .. } | Command::UnpinStart(_) | Command::ResetAppIcon(_)) {
             self.remember();
         }
+        if let Command::Apply(new) = cmd {
+            return self.apply_settings(event_loop, *new, true);
+        }
         let mut icon = None;
         match &cmd {
             Command::Quit => {
@@ -2106,10 +2119,6 @@ impl App {
             Command::Settings => return self.open_settings(event_loop, None),
             Command::Launch(t) if t == widgets::act::GAMES_APP => return self.open_settings(event_loop, Some(settings::Tab::Gaming)),
             Command::Undo => return self.undo(event_loop),
-            Command::Apply(new) => {
-                let new = (*new.0).clone();
-                return self.apply_settings(event_loop, new, true);
-            }
             Command::SetSpan(instance, span) => {
                 let mut items = self.layout.clone();
                 for item in items.iter_mut().filter(|it| &it.instance == instance) {
@@ -2188,7 +2197,7 @@ impl App {
                 for (k, bar) in self.bars.iter_mut().enumerate() {
                     if k != i {
                         bar.dock.settings.app_order = order.clone();
-                        bar.dock.set_apps(self.apps.clone());
+                        bar.dock.set_apps(self.apps.to_vec());
                         bar.redraw();
                     }
                 }
@@ -2218,7 +2227,9 @@ impl App {
     /// Lucent's Start pins changed: saved, and every dock's Start menu shows them.
     fn set_start_list(&mut self, list: Option<Vec<serde_json::Value>>) {
         if let Some(l) = &list {
-            if let Err(e) = self.host.db().kv_set("start_pins", &serde_json::Value::Array(l.clone()).to_string()) {
+            let result = serde_json::to_string(l).map_err(|e| e.to_string())
+                .and_then(|json| self.host.db().kv_set("start_pins", &json).map_err(|e| e.to_string()));
+            if let Err(e) = result {
                 eprintln!("lucent-obsidian: start pins: {e}");
             }
         }
@@ -2527,11 +2538,8 @@ impl App {
 
     /// The docks, auto-hide and fullscreen rules for the watcher.
     fn sync_watch(&self) {
-        let docks = self.bars.iter().map(|b| watch::Dock { monitor: b.monitor_rect, window: b.window_rect, rects: Vec::new(), scale: b.scale, hold: false, revealed: false, hwnd: b.hwnd.0 as isize, edge: Some(DockEdge::parse(&b.dock.settings.position)) }).collect();
-        let s = &self.settings;
-        // One dock at a time in this fork (docs/FORK.md): no bar kept on the other screens.
-        let rules = watch::Rules { auto_hide: s.auto_hide_dock, hide_on_fullscreen: s.hide_on_fullscreen, game_mode: s.game_mode, edge: DockEdge::parse(&s.position), desktop_only: s.desktop_only, fullscreen_reveal: s.fullscreen_dwell_reveal, visible_on_desktop: s.dock_visible_on_desktop, keep_others: false };
-        self.watch.set_docks(docks, rules);
+        let docks = self.bars.iter().map(|b| watch::Dock { monitor: b.monitor_rect, window: b.window_rect, rects: Vec::new(), scale: b.scale, hold: false, revealed: false, hwnd: b.hwnd.0 as isize, edge: DockEdge::parse(&b.dock.settings.position) }).collect();
+        self.watch.set_docks(docks, watch::Rules::from(&self.settings));
     }
 
     fn island_event(&mut self, event: WindowEvent) {
@@ -2565,16 +2573,7 @@ impl App {
         for a in frame.acts {
             self.runner.send(a);
         }
-        for (key, src) in frame.pictures {
-            match self.picture_cache.get(&key) {
-                Some((mips, uv)) => is.panel.set_picture(&key, mips, *uv),
-                None => {
-                    if self.requested.insert(key.clone()) {
-                        let _ = self.pictures.send((key, src));
-                    }
-                }
-            }
-        }
+        self.images.fill_panel(&mut is.panel, Vec::new(), frame.pictures);
         if frame.moving {
             is.panel.redraw();
         }
@@ -2629,7 +2628,7 @@ impl App {
             let key = format!("ambient:{:x}", h.finish());
             if key != self.ambient_key {
                 self.ambient_key = key.clone();
-                let _ = self.pictures.send((key, thumb.to_string()));
+                let _ = self.images.pictures.send((key, thumb.to_string()));
             }
         }
         if (dock_wanted && self.ambiance.current.is_some()) != bar.dock.ambient.is_some() {
@@ -2889,26 +2888,7 @@ impl App {
         for a in frame.acts {
             self.runner.send(a);
         }
-        for key in frame.icons {
-            match self.icon_cache.get(&key) {
-                Some(mips) => p.panel.set_icon(&key, mips),
-                None => {
-                    if self.requested.insert(key.clone()) {
-                        let _ = self.icons.send(key);
-                    }
-                }
-            }
-        }
-        for (key, src) in frame.pictures {
-            match self.picture_cache.get(&key) {
-                Some((mips, uv)) => p.panel.set_picture(&key, mips, *uv),
-                None => {
-                    if self.requested.insert(key.clone()) {
-                        let _ = self.pictures.send((key, src));
-                    }
-                }
-            }
-        }
+        self.images.fill_panel(&mut p.panel, frame.icons, frame.pictures);
         if frame.moving {
             p.panel.redraw();
         }
@@ -2949,24 +2929,7 @@ impl App {
     }
 
     fn picker_event(&mut self, event: WindowEvent) {
-        let Some(p) = self.picker.as_mut() else { return };
-        match &event {
-            WindowEvent::CloseRequested => {
-                self.picker = None;
-                return;
-            }
-            WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
-            WindowEvent::RedrawRequested => {}
-            WindowEvent::KeyboardInput { event: k, .. } => {
-                let key = (k.state == ElementState::Pressed).then(|| key_in(k, self.mods)).flatten();
-                p.window_event(&event, key);
-                return;
-            }
-            _ => {
-                p.window_event(&event, None);
-                return;
-            }
-        }
+        let Some(p) = panel_for_draw(&mut self.picker, &event, &mut self.mods, picker::Picker::window_event) else { return };
         let Some(bar) = self.bars.first() else { return };
         let style = panel::Style { settings: &self.settings, theme: &bar.dock.theme, size: &bar.dock.size, lang: self.lang };
         let out = p.draw(&style, &bar.dock.widgets.data, &self.settings.disabled_modules);
@@ -2976,27 +2939,7 @@ impl App {
         for a in out.frame.acts {
             self.runner.send(a);
         }
-        // The previews' app icons and covers: from the caches the docks fill, else decoded for both.
-        for key in out.frame.icons {
-            match self.icon_cache.get(&key) {
-                Some(mips) => p.panel.set_icon(&key, mips),
-                None => {
-                    if self.requested.insert(key.clone()) {
-                        let _ = self.icons.send(key);
-                    }
-                }
-            }
-        }
-        for (key, src) in out.frame.pictures {
-            match self.picture_cache.get(&key) {
-                Some((mips, uv)) => p.panel.set_picture(&key, mips, *uv),
-                None => {
-                    if self.requested.insert(key.clone()) {
-                        let _ = self.pictures.send((key, src));
-                    }
-                }
-            }
-        }
+        self.images.fill_panel(&mut p.panel, out.frame.icons, out.frame.pictures);
         if let Some(items) = out.layout {
             self.apply_layout(&items);
         }
@@ -3023,38 +2966,11 @@ impl App {
     }
 
     fn settings_event(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) {
-        let Some(p) = self.settings_panel.as_mut() else { return };
-        match &event {
-            WindowEvent::CloseRequested => {
-                self.settings_panel = None;
-                return;
-            }
-            WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
-            WindowEvent::RedrawRequested => {}
-            WindowEvent::KeyboardInput { event: k, .. } => {
-                let key = (k.state == ElementState::Pressed).then(|| key_in(k, self.mods)).flatten();
-                p.window_event(&event, key);
-                return;
-            }
-            _ => {
-                p.window_event(&event, None);
-                return;
-            }
-        }
+        let Some(p) = panel_for_draw(&mut self.settings_panel, &event, &mut self.mods, settings::SettingsPanel::window_event) else { return };
         let Some(bar) = self.bars.first() else { return };
         let style = panel::Style { settings: &self.settings, theme: &bar.dock.theme, size: &bar.dock.size, lang: self.lang };
         let out = p.draw(&style, &bar.dock.widgets.data);
-        // Its Lucide icons: rasterized once by the icon thread, shared through the cache.
-        for key in &out.frame.icons {
-            match self.icon_cache.get(key) {
-                Some(mips) => p.panel.set_icon(key, mips),
-                None => {
-                    if self.requested.insert(key.clone()) {
-                        let _ = self.icons.send(key.clone());
-                    }
-                }
-            }
-        }
+        self.images.fill_panel(&mut p.panel, out.frame.icons, Vec::new());
         for a in out.frame.acts {
             self.runner.send(a);
         }
@@ -3109,217 +3025,6 @@ impl App {
         }
     }
 
-    /// New settings from Settings (`save`: written shortly, a slider drag is one write) or from a widget (saved
-    /// already): every dock, panel and service follows at once, nothing restarts.
-    fn apply_settings(&mut self, event_loop: &ActiveEventLoop, new: Settings, save: bool) {
-        if save {
-            self.remember();
-        }
-        let old = std::mem::replace(&mut self.settings, new.clone());
-        if new.capture_visible != old.capture_visible {
-            self.capture_off_at = new.capture_visible.then(|| Instant::now() + CAPTURE_VISIBLE_FOR);
-        }
-        if new.launch_at_login != old.launch_at_login {
-            set_autostart(new.launch_at_login);
-        }
-        if new.music_ambiance != old.music_ambiance {
-            self.sync_ambient();
-        }
-        if new.dynamic_notch != old.dynamic_notch {
-            self.sync_notch(event_loop);
-        }
-        // The diagnostics trail: whitelisted values, other keys by name only.
-        lucent_core::diagnostics::settings_saved(&old, &new);
-        // A command-line override (--theme, --frost, --lang) lasts until Settings changes that setting.
-        if new.theme != old.theme {
-            self.options.theme = None;
-        }
-        if new.glass_frost_level != old.glass_frost_level {
-            self.options.frost = None;
-        }
-        if new.language != old.language {
-            self.options.lang = None;
-        }
-        if save {
-            self.settings_save = Some(Instant::now() + Duration::from_millis(250));
-        }
-        self.host.set_settings(new.clone());
-        if new.stage_wallpaper && !old.stage_wallpaper {
-            stage::follow(&self.host, &self.rt);
-        }
-
-        let lang = Lang::parse(&new.language);
-        if lang != self.lang || new.font != old.font {
-            self.lang = lang;
-            lucent_render::set_font(&new.font);
-            for bar in &mut self.bars {
-                bar.renderer.set_locale(lang.code());
-            }
-            if let Some(is) = &mut self.island {
-                is.panel.set_locale(lang);
-            }
-            // The picker's names and search are in the old language: it opens again in the new one.
-            self.picker = None;
-            if let Some(p) = &mut self.settings_panel {
-                p.set_locale(lang);
-            }
-            if let Some(w) = &mut self.wizard {
-                w.panel.set_locale(lang);
-            }
-            for p in &mut self.pinned {
-                p.panel.set_locale(lang);
-            }
-            if let Some(w) = &mut self.switcher {
-                w.panel.set_locale(lang);
-            }
-        }
-        if new.start_button_image_path != old.start_button_image_path {
-            self.set_start_media(new.start_button_image_path.as_deref().and_then(start_media));
-        }
-        let modules_changed = new.disabled_modules != old.disabled_modules;
-        if modules_changed {
-            self.layout = widgets::layout(self.host.db().kv_get("layout").as_deref(), &new.disabled_modules);
-        }
-
-        let body = if self.options.test_pill { Body::Pure } else { dock::body_of(&new, dxgi_capture::live_supported()) };
-        let gpu_changed = new.gpu_preference != old.gpu_preference;
-        let rebuild = body != self.body || gpu_changed || new.capture_visible != old.capture_visible || new.glass_all_monitors != old.glass_all_monitors;
-        // « Visible dans les captures » / « Mode clair » with the same docks: switch the glass in place. Rebuilding the
-        // windows flashed the bar and dropped the open Start menu.
-        let same_docks = new.glass_all_monitors == old.glass_all_monitors;
-        let swappable = |b: Body| matches!(b, Body::Live | Body::Solid);
-        let rebuild = rebuild && (gpu_changed || !(same_docks && swappable(body) && swappable(self.body) && !self.bars.is_empty()));
-        if !rebuild && (body != self.body || new.capture_visible != old.capture_visible) {
-            self.swap_glass(body);
-        }
-        if rebuild {
-            // Live glass on / off, snapshot mode, the monitors with a dock: new windows and a new capture.
-            if body != Body::Live && self.capture_started {
-                graphics::configure(None, false, false, false);
-            }
-            self.body = body;
-            // A Start menu switch (« Visible dans les captures », « Mode clair ») rebuilds the docks: its menu opens
-            // again on the new one instead of vanishing under the click.
-            let menus: Vec<usize> = (0..self.bars.len()).filter(|&i| self.bars[i].dock.widgets.menu_open()).collect();
-            let data = self.bars.first_mut().map(|b| std::mem::take(&mut b.dock.widgets.data));
-            if gpu_changed {
-                // The docks are rebuilt on the processor just picked: the old devices and the genie overlay on them go
-                // first, so the new ones are built on the chosen adapter.
-                self.gpus.clear();
-                self.genie_installed = false;
-            }
-            self.bars.clear();
-            if let Err(e) = self.sync_bars(event_loop) {
-                self.error = Some(e);
-                return self.quit(event_loop, concat!("main.rs:", line!()));
-            }
-            self.seed_bars(data);
-            for i in menus {
-                if let Some(bar) = self.bars.get_mut(i) {
-                    bar.dock.toggle_start();
-                    bar.sync_hit(i, &self.watch);
-                    bar.redraw();
-                }
-            }
-        } else {
-            let apps = new.apps_max != old.apps_max || new.app_order != old.app_order || new.apps_scope != old.apps_scope;
-            let n_bars = self.bars.len();
-            for i in 0..self.bars.len() {
-                let bar = &mut self.bars[i];
-                let shared = if i > 0 && self.body == Body::Live && (self.options.snapshot || new.capture_visible || !new.glass_all_monitors) { Body::Solid } else { self.body };
-                let was = bar.body;
-                bar.body = bar_body(shared, &new);
-                // Follow whether the main bar actually renders live glass.
-                if i == 0 && was != bar.body && self.body == Body::Live && self.capture_started {
-                    let extras = n_bars > 1 && !self.options.snapshot && !new.capture_visible && new.glass_all_monitors;
-                    graphics::configure(Some(bar.hwnd.0 as isize), bar.body == Body::Live, self.options.snapshot || new.capture_visible, extras);
-                }
-                bar.dock.apply_settings(new.clone(), lang);
-                if modules_changed {
-                    bar.dock.reload_layout(self.layout.clone());
-                }
-                let load = if apps { bar.dock.set_apps(self.apps.clone()) } else { Vec::new() };
-                let base = bar.base;
-                bar.layout(base);
-                if !bar.live() {
-                    bar.upload_flat();
-                }
-                for key in load {
-                    self.want_icon(i, key);
-                }
-            }
-            if (new.auto_hide_dock, new.hide_on_fullscreen, new.game_mode, new.desktop_only, &new.position, new.fullscreen_dwell_reveal, new.dock_visible_on_desktop) != (old.auto_hide_dock, old.hide_on_fullscreen, old.game_mode, old.desktop_only, &old.position, old.fullscreen_dwell_reveal, old.dock_visible_on_desktop) {
-                // A dock slid away while auto-hide goes off comes back now (desktop-only: the watcher decides).
-                if !new.auto_hide_dock && !new.desktop_only {
-                    for bar in self.bars.iter_mut().filter(|b| b.auto_hidden) {
-                        bar.auto_hidden = false;
-                        bar.dock.set_hidden(false);
-                        if !bar.full {
-                            bar.show();
-                        }
-                    }
-                }
-                self.sync_watch();
-                // The watcher never hides a dock whose place it does not know.
-                for (i, bar) in self.bars.iter_mut().enumerate() {
-                    bar.sync_hit(i, &self.watch);
-                }
-            }
-            self.sync_bands();
-        }
-        if new.admin_keys != old.admin_keys {
-            let (on, host) = (new.admin_keys, self.host.clone());
-            if !on {
-                self.sync_keys(); // the helper stops before its file goes
-            }
-            // Windows' administrator prompt: off this thread; `admin:keys` carries the answer.
-            let _ = std::thread::Builder::new().name("lucent-admin-keys".into()).spawn(move || {
-                let r = lucent_core::win32::admin_keys::set(on);
-                host.emit("admin:keys", serde_json::json!({ "on": on, "error": r.err() }));
-            });
-        }
-        if (new.win_key_menu, new.app_hotkeys, new.alt_tab, new.search_hotkey, new.screenshot_dock) != (old.win_key_menu, old.app_hotkeys, old.alt_tab, old.search_hotkey, old.screenshot_dock) {
-            self.sync_keys();
-            if !new.alt_tab {
-                self.switcher = None;
-            }
-        }
-        if (&new.window_animation_style, &new.window_animation_speed, new.macos_window_animation) != (&old.window_animation_style, &old.window_animation_speed, old.macos_window_animation) {
-            genie::set_style(&new.window_animation_style, &new.window_animation_speed);
-            genie::set_title_bar_hook(new.macos_window_animation);
-        }
-        // Only while this run manages the taskbar (`--hide-taskbar`): given back, then taken in the new mode.
-        if new.taskbar_mode != old.taskbar_mode && self.options.hide_taskbar {
-            self.taskbar = None;
-            self.taskbar = shell::TaskbarGuard::arm(&new.taskbar_mode);
-            if let Some(t) = &mut self.taskbar {
-                t.apply();
-            }
-            if let Err(e) = self.sync_bars(event_loop) {
-                self.error = Some(e);
-                return self.quit(event_loop, concat!("main.rs:", line!()));
-            }
-        }
-        if !same(&new.providers, &old.providers) || !same(&new.prayer, &old.prayer) || new.simulation != old.simulation {
-            self.runner.send(Act::RefreshAll);
-        }
-        if !same(&new.prayer, &old.prayer) {
-            self.prayer_alerts(event_loop);
-        }
-        if !same(&new.automations, &old.automations) {
-            self.calendar_alerts(event_loop, None);
-        }
-        if let Some(p) = &self.picker {
-            p.panel.redraw();
-        }
-        if let Some(p) = &self.settings_panel {
-            p.panel.redraw();
-        }
-        if let Some(w) = &self.wizard {
-            w.panel.redraw();
-        }
-    }
-
     /// The Setup Wizard, centred on the main dock's monitor.
     fn open_wizard(&mut self, event_loop: &ActiveEventLoop) {
         if let Some(w) = &self.wizard {
@@ -3335,24 +3040,7 @@ impl App {
     }
 
     fn wizard_event(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) {
-        let Some(w) = self.wizard.as_mut() else { return };
-        match &event {
-            WindowEvent::CloseRequested => {
-                self.wizard = None;
-                return;
-            }
-            WindowEvent::ModifiersChanged(m) => self.mods = m.state(),
-            WindowEvent::RedrawRequested => {}
-            WindowEvent::KeyboardInput { event: k, .. } => {
-                let key = (k.state == ElementState::Pressed).then(|| key_in(k, self.mods)).flatten();
-                w.window_event(&event, key);
-                return;
-            }
-            _ => {
-                w.window_event(&event, None);
-                return;
-            }
-        }
+        let Some(w) = panel_for_draw(&mut self.wizard, &event, &mut self.mods, wizard::Wizard::window_event) else { return };
         let Some(bar) = self.bars.first() else { return };
         let style = panel::Style { settings: &self.settings, theme: &bar.dock.theme, size: &bar.dock.size, lang: self.lang };
         let out = w.draw(&style, &bar.dock.widgets.data);
@@ -3370,25 +3058,6 @@ impl App {
         }
         if out.close {
             self.wizard = None;
-        }
-    }
-
-    /// The settings as they are, to lucent.db; a setting still overridden from the command line keeps its stored value.
-    fn save_settings(&mut self) {
-        self.settings_save = None;
-        let mut s = self.settings.clone();
-        let stored = Settings::load(self.host.db());
-        if self.options.theme.is_some() {
-            s.theme = stored.theme.clone();
-        }
-        if self.options.frost.is_some() {
-            s.glass_frost_level = stored.glass_frost_level;
-        }
-        if self.options.lang.is_some() {
-            s.language = stored.language.clone();
-        }
-        if let Err(e) = s.save(self.host.db()) {
-            eprintln!("lucent-obsidian: settings: {e}");
         }
     }
 
@@ -3741,17 +3410,10 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Apps(list) => {
                 self.apps = list;
                 for bar in &mut self.bars {
-                    for key in bar.dock.set_apps(self.apps.clone()) {
-                        match self.icon_cache.get(&key) {
-                            Some(mips) => {
-                                let layer = bar.dock.icons.assign(&key);
-                                bar.renderer.set_icon(layer, mips);
-                            }
-                            None => {
-                                if self.requested.insert(key.clone()) {
-                                    let _ = self.icons.send(key);
-                                }
-                            }
+                    for key in bar.dock.set_apps(self.apps.to_vec()) {
+                        if let Some((key, mips)) = self.images.icon(key) {
+                            let layer = bar.dock.icons.assign(&key);
+                            bar.renderer.set_icon(layer, mips);
                         }
                     }
                     // The first list sizes the pill: a live dock still waiting for its first frame needs that rect.
@@ -3760,7 +3422,7 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             UserEvent::Icon(key, mips) => {
-                self.requested.remove(&key);
+                self.images.requested.remove(&key);
                 if let Some(mips) = mips {
                     for bar in &mut self.bars {
                         let layer = bar.dock.icons.assign(&key);
@@ -3784,14 +3446,14 @@ impl ApplicationHandler<UserEvent> for App {
                         p.panel.redraw();
                     }
                     // Tray icons that change (a counter, an animation) are a new picture each time.
-                    if self.icon_cache.len() >= 512 {
-                        self.icon_cache.clear();
+                    if self.images.icon_cache.len() >= 512 {
+                        self.images.icon_cache.clear();
                     }
-                    self.icon_cache.insert(key, mips);
+                    self.images.icon_cache.insert(key, mips);
                 }
             }
             UserEvent::Picture(key, pic) => {
-                self.requested.remove(&key);
+                self.images.requested.remove(&key);
                 if let Some((mips, uv)) = pic {
                     if key.starts_with("island-") {
                         if let Some(is) = &mut self.island {
@@ -3819,10 +3481,10 @@ impl ApplicationHandler<UserEvent> for App {
                         p.panel.redraw();
                     }
                     // The renderer holds 4 layers: older decodes are dropped (a new cover decodes again).
-                    if self.picture_cache.len() >= lucent_render::PICTURE_LAYERS as usize {
-                        self.picture_cache.clear();
+                    if self.images.picture_cache.len() >= lucent_render::PICTURE_LAYERS as usize {
+                        self.images.picture_cache.clear();
                     }
-                    self.picture_cache.insert(key, (mips, uv));
+                    self.images.picture_cache.insert(key, (mips, uv));
                 }
             }
             UserEvent::PictureFrames(key, frames) => {
@@ -4556,9 +4218,27 @@ fn start_media(name: &str) -> Option<Media> {
     m
 }
 
-/// Two values serialize alike (the settings' nested blocks have no `PartialEq`).
-fn same<T: serde::Serialize>(a: &T, b: &T) -> bool {
-    serde_json::to_value(a).ok() == serde_json::to_value(b).ok()
+/// Route input to a dialog. Changing modifiers also refreshes the displayed shortcuts.
+fn panel_for_draw<'a, T>(
+    panel: &'a mut Option<T>,
+    event: &WindowEvent,
+    mods: &mut ModifiersState,
+    input: fn(&mut T, &WindowEvent, Option<KeyIn>),
+) -> Option<&'a mut T> {
+    match event {
+        WindowEvent::CloseRequested => *panel = None,
+        WindowEvent::ModifiersChanged(m) => *mods = m.state(),
+        WindowEvent::RedrawRequested => {}
+        _ => {
+            let key = match event {
+                WindowEvent::KeyboardInput { event, .. } if event.state == ElementState::Pressed => key_in(event, *mods),
+                _ => None,
+            };
+            input(panel.as_mut()?, event, key);
+            return None;
+        }
+    }
+    panel.as_mut()
 }
 
 /// AltGr reports itself as Ctrl+Alt: a character it types (AltGr+V on Polish, Czech or German) must reach the
@@ -4858,13 +4538,9 @@ fn main() {
         body,
         bars: Vec::new(),
         gpus: Vec::new(),
-        apps: Vec::new(),
-        icon_cache: HashMap::new(),
-        picture_cache: HashMap::new(),
+        apps: Arc::default(),
+        images: Images::new(icons, pictures),
         anims: HashMap::new(),
-        pictures,
-        requested: HashSet::new(),
-        icons,
         wake,
         watch,
         taskbar,
@@ -4953,6 +4629,42 @@ fn card_came_back(at_start: &[(i32, u32)], now: &[(i32, u32)]) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn panel_input_is_forwarded_only_for_non_drawing_events() {
+        let mut panel = Some(0);
+        let mut mods = ModifiersState::empty();
+        let input = |count: &mut u32, _: &WindowEvent, key: Option<KeyIn>| {
+            assert!(key.is_none());
+            *count += 1;
+        };
+        assert!(panel_for_draw(&mut panel, &WindowEvent::Focused(true), &mut mods, input).is_none());
+        assert_eq!(panel_for_draw(&mut panel, &WindowEvent::RedrawRequested, &mut mods, input).copied(), Some(1));
+        assert!(panel_for_draw(&mut panel, &WindowEvent::CloseRequested, &mut mods, input).is_none());
+        assert!(panel.is_none());
+    }
+
+    #[test]
+    fn images_queue_once_and_reuse_decoded_pixels() {
+        let (icons, icon_rx) = mpsc::channel();
+        let (pictures, picture_rx) = mpsc::channel();
+        let mut images = Images::new(icons, pictures);
+        for _ in 0..2 {
+            assert!(images.icon("app".into()).is_none());
+            assert!(images.picture("cover".into(), "url".into()).is_none());
+        }
+        assert_eq!(icon_rx.try_recv().unwrap(), "app");
+        assert_eq!(picture_rx.try_recv().unwrap(), ("cover".into(), "url".into()));
+
+        images.requested.clear();
+        images.icon_cache.insert("app".into(), vec![vec![1]]);
+        images.picture_cache.insert("cover".into(), (vec![vec![2]], [0.5; 4]));
+        assert_eq!(images.icon("app".into()).unwrap().1, [vec![1]]);
+        let (_, (pixels, uv)) = images.picture("cover".into(), "url".into()).unwrap();
+        assert_eq!(pixels, &[vec![2]]);
+        assert_eq!(*uv, [0.5; 4]);
+        assert!(icon_rx.try_recv().is_err() && picture_rx.try_recv().is_err());
+    }
 
     #[test]
     fn only_a_new_graphics_card_restarts_lucent() {

@@ -23,14 +23,6 @@ use crate::dock::Measure;
 use crate::ui::paint::Align;
 use crate::ui::theme::{Size, oklch, with_alpha};
 
-pub fn make(id: &str) -> Option<Box<dyn DockWidget>> {
-    match id {
-        "media" => Some(Box::new(Media::default())),
-        "media-frame" => Some(Box::new(Frame::default())),
-        _ => None,
-    }
-}
-
 fn hash_key(prefix: &str, s: &str) -> String {
     let mut h = DefaultHasher::new();
     s.hash(&mut h);
@@ -602,8 +594,8 @@ impl DockWidget for Media {
         y - r[1]
     }
 
-    fn needs(&self, _open: bool) -> Vec<Need> {
-        vec![Need::Media]
+    fn needs(&self, _open: bool) -> &'static [Need] {
+        &[Need::Media]
     }
 
     fn tick(&self, cx: &Cx, open: bool) -> Option<f32> {
@@ -704,7 +696,7 @@ const PRESETS: [(&str, &str); 3] = [("aurora", "frame.preset.aurora"), ("dusk", 
 const SHAPES: [(&str, &str); 3] = [("square", "frame.square"), ("wide", "frame.wide"), ("banner", "frame.banner")];
 
 #[derive(Default)]
-struct Frame {
+pub(super) struct Frame {
     /// Parsed from the note; parsed again whenever the note changes (a picked picture, an edge drag).
     config: Option<FrameConfig>,
     raw: Option<String>,
@@ -945,7 +937,7 @@ mod tests {
             let (mut p, mut input) = (crate::ui::paint::Painter::new(1.0, (400.0, 200.0)), super::super::ui::Input::default());
             let (mut acts, mut fixed) = (Vec::new(), Fixed);
             let mut ui = Ui::new(&mut p, &mut fixed, &mut input, &mut acts, &cx, 1.0);
-            make("media").unwrap().tile(&mut ui, [0.0, 0.0, 260.0, 40.0], Span::Two);
+            Media::default().tile(&mut ui, [0.0, 0.0, 260.0, 40.0], Span::Two);
             ui.wake.unwrap()
         };
         assert_eq!(wake(1200), 1.0 / 60.0);

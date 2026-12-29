@@ -1,6 +1,4 @@
-//! Backend-side strings (tray menu, window titles, native toasts) in the 15 UI languages. Everything
-//! else is localized in the webviews (`src/i18n/translations.ts`); keep the two in sync when wording
-//! changes. The table is `[[&str; TEXTS]; LANGS]`: a missing translation does not compile.
+//! Native labels and shared UI dictionaries. Each native row has one entry per Text variant.
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lang {
@@ -589,8 +587,7 @@ pub fn tr(lang: Lang, text: Text) -> &'static str {
     TABLE[lang as usize][text as usize]
 }
 
-/// Strings of the native dock (lucent-obsidian): the webview dictionary keys in DOCK_KEYS, same order, same
-/// wording in every language (checked against src/i18n by dock_strings_match_the_webview_dictionaries).
+/// Dock labels use the same dictionaries as the widgets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Dock {
     Open,
@@ -608,257 +605,36 @@ pub enum Dock {
     Minimized,
 }
 
-/// The src/i18n/translations.ts key of each Dock string.
+/// The dictionary key of each Dock string.
 pub const DOCK_KEYS: [&str; 12] = ["apps.open", "apps.newWindow", "apps.pin", "apps.unpin", "apps.closeWindow", "apps.closeWindows", "apps.none", "menu.settings", "menu.quit", "dock.showDesktop", "sysmenu.button", "preview.minimized"];
 
-const DOCK_TABLE: [[&str; 12]; 16] = [
-    // fr
-    [
-        "Ouvrir",
-        "Nouvelle fenêtre",
-        "Épingler à Lucent",
-        "Désépingler de Lucent",
-        "Fermer la fenêtre",
-        "Fermer toutes les fenêtres",
-        "Aucune application",
-        "Paramètres",
-        "Restaurer la barre des tâches et quitter",
-        "Afficher le bureau",
-        "Démarrer et système",
-        "Réduite",
-    ],
-    // en
-    [
-        "Open",
-        "New window",
-        "Pin to Lucent",
-        "Unpin from Lucent",
-        "Close window",
-        "Close all windows",
-        "No apps",
-        "Settings",
-        "Restore Windows Taskbar & Quit",
-        "Show desktop",
-        "Start and system",
-        "Minimized",
-    ],
-    // es
-    [
-        "Abrir",
-        "Nueva ventana",
-        "Anclar a Lucent",
-        "Desanclar de Lucent",
-        "Cerrar ventana",
-        "Cerrar todas las ventanas",
-        "Sin aplicaciones",
-        "Ajustes",
-        "Restaurar la barra de tareas y salir",
-        "Mostrar el escritorio",
-        "Inicio y sistema",
-        "Minimizada",
-    ],
-    // de
-    [
-        "Öffnen",
-        "Neues Fenster",
-        "An Lucent anheften",
-        "Von Lucent lösen",
-        "Fenster schließen",
-        "Alle Fenster schließen",
-        "Keine Apps",
-        "Einstellungen",
-        "Taskleiste wiederherstellen und beenden",
-        "Desktop anzeigen",
-        "Start und System",
-        "Minimiert",
-    ],
-    // tr
-    [
-        "Aç",
-        "Yeni pencere",
-        "Lucent'a sabitle",
-        "Lucent'tan kaldır",
-        "Pencereyi kapat",
-        "Tüm pencereleri kapat",
-        "Uygulama yok",
-        "Ayarlar",
-        "Görev çubuğunu geri yükle ve çık",
-        "Masaüstünü göster",
-        "Başlat ve sistem",
-        "Simge durumunda",
-    ],
-    // ar
-    [
-        "فتح",
-        "نافذة جديدة",
-        "تثبيت في Lucent",
-        "إلغاء التثبيت من Lucent",
-        "إغلاق النافذة",
-        "إغلاق كل النوافذ",
-        "لا توجد تطبيقات",
-        "الإعدادات",
-        "استعادة شريط المهام والخروج",
-        "إظهار سطح المكتب",
-        "ابدأ والنظام",
-        "مصغّرة",
-    ],
-    // ja
-    [
-        "開く",
-        "新しいウィンドウ",
-        "Lucent にピン留め",
-        "Lucent からピン留めを外す",
-        "ウィンドウを閉じる",
-        "すべてのウィンドウを閉じる",
-        "アプリなし",
-        "設定",
-        "タスクバーを復元して終了",
-        "デスクトップを表示",
-        "スタートとシステム",
-        "最小化",
-    ],
-    // pt
-    [
-        "Abrir",
-        "Nova janela",
-        "Fixar no Lucent",
-        "Desafixar do Lucent",
-        "Fechar janela",
-        "Fechar todas as janelas",
-        "Nenhum aplicativo",
-        "Configurações",
-        "Restaurar a barra de tarefas e sair",
-        "Mostrar a área de trabalho",
-        "Iniciar e sistema",
-        "Minimizada",
-    ],
-    // it
-    [
-        "Apri",
-        "Nuova finestra",
-        "Aggiungi a Lucent",
-        "Rimuovi da Lucent",
-        "Chiudi finestra",
-        "Chiudi tutte le finestre",
-        "Nessuna app",
-        "Impostazioni",
-        "Ripristina la barra delle applicazioni ed esci",
-        "Mostra il desktop",
-        "Start e sistema",
-        "Ridotta a icona",
-    ],
-    // ru
-    [
-        "Открыть",
-        "Новое окно",
-        "Закрепить в Lucent",
-        "Открепить от Lucent",
-        "Закрыть окно",
-        "Закрыть все окна",
-        "Нет приложений",
-        "Настройки",
-        "Вернуть панель задач и выйти",
-        "Показать рабочий стол",
-        "Пуск и система",
-        "Свёрнуто",
-    ],
-    // ko
-    [
-        "열기",
-        "새 창",
-        "Lucent에 고정",
-        "Lucent에서 고정 해제",
-        "창 닫기",
-        "모든 창 닫기",
-        "앱 없음",
-        "설정",
-        "작업 표시줄 복원 후 종료",
-        "바탕 화면 보기",
-        "시작 및 시스템",
-        "최소화됨",
-    ],
-    // zh
-    [
-        "打开",
-        "新窗口",
-        "固定到 Lucent",
-        "从 Lucent 取消固定",
-        "关闭窗口",
-        "关闭所有窗口",
-        "没有应用",
-        "设置",
-        "还原任务栏并退出",
-        "显示桌面",
-        "开始和系统",
-        "已最小化",
-    ],
-    // nl
-    [
-        "Openen",
-        "Nieuw venster",
-        "Vastmaken aan Lucent",
-        "Losmaken van Lucent",
-        "Venster sluiten",
-        "Alle vensters sluiten",
-        "Geen apps",
-        "Instellingen",
-        "Windows-taakbalk herstellen en afsluiten",
-        "Bureaublad tonen",
-        "Start en systeem",
-        "Geminimaliseerd",
-    ],
-    // fa
-    [
-        "باز کردن",
-        "پنجره جدید",
-        "سنجاق به Lucent",
-        "برداشتن سنجاق از Lucent",
-        "بستن پنجره",
-        "بستن همه پنجره‌ها",
-        "برنامه‌ای نیست",
-        "تنظیمات",
-        "بازیابی نوار وظیفه ویندوز و خروج",
-        "نمایش دسکتاپ",
-        "شروع و سیستم",
-        "کوچک‌شده",
-    ],
-    // uk
-    [
-        "Відкрити",
-        "Нове вікно",
-        "Закріпити в Lucent",
-        "Відкріпити від Lucent",
-        "Закрити вікно",
-        "Закрити всі вікна",
-        "Немає застосунків",
-        "Налаштування",
-        "Повернути панель завдань і вийти",
-        "Показати робочий стіл",
-        "Пуск і система",
-        "Згорнуто",
-    ],
-    // pl
-    [
-        "Otwórz",
-        "Nowe okno",
-        "Przypnij do Lucent",
-        "Odepnij z Lucent",
-        "Zamknij okno",
-        "Zamknij wszystkie okna",
-        "Brak aplikacji",
-        "Ustawienia",
-        "Przywróć pasek zadań Windows i wyjdź",
-        "Pokaż pulpit",
-        "Start i system",
-        "Zminimalizowane",
-    ],
-];
-
 pub fn dock(lang: Lang, text: Dock) -> &'static str {
-    DOCK_TABLE[lang as usize][text as usize]
+    ui(lang, DOCK_KEYS[text as usize])
 }
 
 impl Lang {
+    /// Language name in its own language.
+    pub fn native_name(self) -> &'static str {
+        match self {
+            Lang::Fr => "Français",
+            Lang::En => "English",
+            Lang::Es => "Español",
+            Lang::De => "Deutsch",
+            Lang::Tr => "Türkçe",
+            Lang::Ar => "العربية",
+            Lang::Ja => "日本語",
+            Lang::Pt => "Português",
+            Lang::It => "Italiano",
+            Lang::Ru => "Русский",
+            Lang::Uk => "Українська",
+            Lang::Ko => "한국어",
+            Lang::Zh => "简体中文",
+            Lang::Nl => "Nederlands",
+            Lang::Fa => "فارسی",
+            Lang::Pl => "Polski",
+        }
+    }
+
     /// Right-to-left UI (Arabic, Persian): the dock flow and the menus are mirrored.
     pub fn is_rtl(self) -> bool {
         matches!(self, Lang::Ar | Lang::Fa)
@@ -875,7 +651,6 @@ pub use dict::{bi, ui, ui_dyn, ui_fill};
 #[cfg(test)]
 mod tests {
     use super::*;
-    use super::dict::pairs;
 
     const TEXTS: [Text; 29] = [
         Text::UpdatesTitle,
@@ -947,72 +722,40 @@ mod tests {
         out
     }
 
+    fn translations(lang: Lang) -> dict::Dict {
+        let src = dict::source(lang);
+        let entries: dict::Dict = serde_json::from_str(src).unwrap();
+        // One entry per line. A duplicate key would silently overwrite the previous value.
+        let rows = src.lines().filter(|line| line.trim_start().starts_with('"')).count();
+        assert_eq!(entries.len(), rows, "{lang:?}: duplicate or misformatted key");
+        entries
+    }
+
     #[test]
     fn every_ui_language_has_every_key_with_the_same_placeholders() {
-        let base = include_str!("../i18n/translations.ts");
-        let en = pairs(base, "const en = {");
+        let en = translations(Lang::En);
         assert!(en.len() > 800, "only {} English keys parsed", en.len());
-        let locales = [
-            ("fr", pairs(base, "const fr: Dictionary = {")),
-            ("es", pairs(include_str!("../i18n/locales/es.ts"), "= {")),
-            ("de", pairs(include_str!("../i18n/locales/de.ts"), "= {")),
-            ("tr", pairs(include_str!("../i18n/locales/tr.ts"), "= {")),
-            ("ar", pairs(include_str!("../i18n/locales/ar.ts"), "= {")),
-            ("ja", pairs(include_str!("../i18n/locales/ja.ts"), "= {")),
-            ("pt", pairs(include_str!("../i18n/locales/pt.ts"), "= {")),
-            ("it", pairs(include_str!("../i18n/locales/it.ts"), "= {")),
-            ("ru", pairs(include_str!("../i18n/locales/ru.ts"), "= {")),
-            ("ko", pairs(include_str!("../i18n/locales/ko.ts"), "= {")),
-            ("zh", pairs(include_str!("../i18n/locales/zh.ts"), "= {")),
-            ("nl", pairs(include_str!("../i18n/locales/nl.ts"), "= {")),
-            ("fa", pairs(include_str!("../i18n/locales/fa.ts"), "= {")),
-            ("uk", pairs(include_str!("../i18n/locales/uk.ts"), "= {")),
-            ("pl", pairs(include_str!("../i18n/locales/pl.ts"), "= {")),
-        ];
-        assert_eq!(locales.len() + 1, CODES.len(), "a UI language has no dictionary here");
-        let en_map: std::collections::HashMap<_, _> = en.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
-        for (lang, dict) in &locales {
-            let mut seen = std::collections::HashSet::new();
-            for (k, v) in dict {
-                assert!(seen.insert(k.as_str()), "{lang}: duplicate key {k}");
-                let en_v = en_map.get(k.as_str()).unwrap_or_else(|| panic!("{lang}: unknown key {k}"));
-                assert!(!v.trim().is_empty(), "{lang}: {k} is empty");
-                assert_eq!(placeholders(v), placeholders(en_v), "{lang}: {k} placeholders differ");
+        for lang in LANGS {
+            let entries = translations(lang);
+            assert_eq!(entries.len(), en.len(), "{lang:?}: wrong key count");
+            for (key, value) in entries {
+                let base = en.get(key).unwrap_or_else(|| panic!("{lang:?}: unknown key {key}"));
+                assert!(!value.trim().is_empty(), "{lang:?}: {key} is empty");
+                assert_eq!(placeholders(&value), placeholders(base), "{lang:?}: {key} placeholders differ");
             }
-            let missing: Vec<_> = en.iter().map(|(k, _)| k.as_str()).filter(|k| !seen.contains(k)).collect();
-            assert!(missing.is_empty(), "{lang}: missing {missing:?}");
         }
         assert_eq!(placeholders("Hi {name}, {n} × {w}"), ["n", "name", "w"]);
     }
 
     #[test]
-    fn dock_strings_match_the_webview_dictionaries() {
-        let base = include_str!("../i18n/translations.ts");
-        let dicts = [
-            ("fr", pairs(base, "const fr: Dictionary = {")),
-            ("en", pairs(base, "const en = {")),
-            ("es", pairs(include_str!("../i18n/locales/es.ts"), "= {")),
-            ("de", pairs(include_str!("../i18n/locales/de.ts"), "= {")),
-            ("tr", pairs(include_str!("../i18n/locales/tr.ts"), "= {")),
-            ("ar", pairs(include_str!("../i18n/locales/ar.ts"), "= {")),
-            ("ja", pairs(include_str!("../i18n/locales/ja.ts"), "= {")),
-            ("pt", pairs(include_str!("../i18n/locales/pt.ts"), "= {")),
-            ("it", pairs(include_str!("../i18n/locales/it.ts"), "= {")),
-            ("ru", pairs(include_str!("../i18n/locales/ru.ts"), "= {")),
-            ("ko", pairs(include_str!("../i18n/locales/ko.ts"), "= {")),
-            ("zh", pairs(include_str!("../i18n/locales/zh.ts"), "= {")),
-            ("nl", pairs(include_str!("../i18n/locales/nl.ts"), "= {")),
-            ("fa", pairs(include_str!("../i18n/locales/fa.ts"), "= {")),
-            ("uk", pairs(include_str!("../i18n/locales/uk.ts"), "= {")),
-            ("pl", pairs(include_str!("../i18n/locales/pl.ts"), "= {")),
-        ];
+    fn dock_strings_match_the_bundled_dictionaries() {
         let texts = [Dock::Open, Dock::NewWindow, Dock::Pin, Dock::Unpin, Dock::CloseWindow, Dock::CloseWindows, Dock::NoApps, Dock::Settings, Dock::RestoreQuit, Dock::ShowDesktop, Dock::StartButton, Dock::Minimized];
-        for (code, dict) in &dicts {
-            let lang = Lang::parse(code);
-            assert_eq!(lang.code(), *code);
+        for lang in LANGS {
+            let code = lang.code();
+            let dict = translations(lang);
             for text in texts {
                 let key = DOCK_KEYS[text as usize];
-                let ts = &dict.iter().find(|(k, _)| k == key).unwrap_or_else(|| panic!("{code}: no {key}")).1;
+                let ts = dict.get(key).unwrap_or_else(|| panic!("{code}: no {key}"));
                 assert_eq!(dock(lang, text), ts, "{code} {key}");
             }
         }

@@ -15,10 +15,6 @@ use super::{Act, Cx, DockWidget, Span};
 use crate::ui::paint::Align;
 use crate::ui::theme;
 
-pub fn make(id: &str) -> Option<Box<dyn DockWidget>> {
-    (id == "tapo-strip").then(|| Box::new(Strip::default()) as Box<dyn DockWidget>)
-}
-
 /// The strip also changes from the Tapo app, Alexa or a hotkey: re-read now and then.
 const REREAD_S: f32 = 60.0;
 /// A local write wins over the strip's answers this long at most.
@@ -104,7 +100,7 @@ fn hsl(h: f32, s: f32, l: f32) -> Rgba {
 }
 
 #[derive(Default)]
-struct Strip {
+pub(super) struct Strip {
     local: Option<(State, Instant)>,
     read_at: Option<Instant>,
 }

@@ -6,7 +6,8 @@
 //!
 //! Session choice: Windows' "current" session is frequently a background browser tab, so Liner
 //! (tryliner.fun) wins over it when both play, or when neither does. A paused Liner never hides a
-//! player that is playing (see `session_rank`).
+//! player that is playing (see `session_rank`). With nothing playing, the player heard last stays (`Heard`): a paused video
+//! in a browser took over at every pause and between two songs. A browser comes after a music app in the same state.
 //!
 //! Liner is Electron/Chromium, which needs three kinds of resilience (see `win32/liner.rs`):
 //! * metadata goes transiently empty during crossfades -> fall back to the player's window title,
@@ -23,10 +24,12 @@ use base64::engine::general_purpose::STANDARD;
 use once_cell::sync::OnceCell;
 use serde::Serialize;
 use crate::events::Sink;
+use windows::Foundation::TypedEventHandler;
 use windows::Media::Control::{
     GlobalSystemMediaTransportControlsSession, GlobalSystemMediaTransportControlsSessionManager,
-    GlobalSystemMediaTransportControlsSessionPlaybackStatus as PlaybackStatus,
+    GlobalSystemMediaTransportControlsSessionPlaybackStatus as PlaybackStatus, PlaybackInfoChangedEventArgs, TimelinePropertiesChangedEventArgs,
 };
+use windows::core::{Interface, Ref};
 use windows::Storage::Streams::{DataReader, InputStreamOptions};
 use windows::Win32::System::Com::{COINIT_MULTITHREADED, CoInitializeEx};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
@@ -159,14 +162,49 @@ pub struct Candidate {
     pub is_current: bool,
     /// It names a track. A player without one would leave the widget empty, so it comes after those that do.
     pub titled: bool,
+    /// The player heard last (`Heard::holds`).
+    pub heard: bool,
 }
+
+/// The player heard last, and when it was last seen playing.
+struct Heard {
+    aumid: String,
+    at: Instant,
+}
+
+static HEARD: parking_lot::Mutex<Option<Heard>> = parking_lot::Mutex::new(None);
+
+/// A paused browser keeps its place this long (its music may go on), then a music app comes first again.
+const BROWSER_HOLD: Duration = Duration::from_secs(60);
+
+impl Heard {
+    /// Still the one to show, though it does not play? Between two songs a player may say it stopped.
+    fn holds(&self, aumid: &str, status: Status, now: Instant) -> bool {
+        let since = now.saturating_duration_since(self.at);
+        self.aumid == aumid && (!is_browser(aumid) || since < BROWSER_HOLD) && (!matches!(status, Status::Stopped | Status::Closed) || since < CROSSFADE_HOLD)
+    }
+}
+
+/// A browser's own session; a site installed as an app (YouTube Music) is a player like another.
+fn is_browser(aumid: &str) -> bool {
+    let key = super::meter::exe_key(aumid);
+    // Firefox signs with a number; a WebView2 app (Kernl) is no browser.
+    let named = ["chrome", "msedge", "brave", "firefox", "308046b0af4a39cb", "opera", "vivaldi", "chromium"].iter().any(|b| key.starts_with(b));
+    (named || key == "arc" || key == "zen") && !key.starts_with("msedgewebview2") && !key.contains("_crx_")
+}
+
+/// Lucent Stage opens: a paused video in a browser gives way to the music app, which its play button then starts.
+pub fn music_first() {
+    HEARD.lock().take_if(|h| is_browser(&h.aumid));
+}
+
 
 /// Index of the session to present, or `None` when there are no sessions.
 pub fn pick_session(candidates: &[Candidate]) -> Option<usize> {
     candidates
         .iter()
         .enumerate()
-        .min_by_key(|(index, c)| (!c.titled, session_rank(&c.aumid, c.status), !c.is_current, *index))
+        .min_by_key(|(index, c)| (!c.titled, c.status != Status::Playing, !c.heard, session_rank(&c.aumid, c.status), is_browser(&c.aumid), !c.is_current, *index))
         .map(|(index, _)| index)
 }
 
@@ -248,12 +286,112 @@ fn send_media_key(key: VIRTUAL_KEY) -> Result<(), String> {
     if sent as usize == inputs.len() { Ok(()) } else { Err("the media key could not be sent".into()) }
 }
 
+/// A player's state as plain values.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Playback {
+    status: Status,
+    toggle: bool,
+    play: bool,
+    pause: bool,
+    next: bool,
+    previous: bool,
+    seek: bool,
+    shuffle: Option<bool>,
+    repeat: Option<i32>,
+}
+
+impl Playback {
+    /// Only from `PlaybackInfoChanged`, or once for a session just found: see `SEEN`.
+    fn read(session: &GlobalSystemMediaTransportControlsSession) -> Option<Self> {
+        let info = session.GetPlaybackInfo().ok()?;
+        let mut p = Self { status: info.PlaybackStatus().map(Status::from_winrt).unwrap_or_default(), ..Default::default() };
+        if let Ok(c) = info.Controls() {
+            p.toggle = c.IsPlayPauseToggleEnabled().unwrap_or(false);
+            p.play = c.IsPlayEnabled().unwrap_or(false);
+            p.pause = c.IsPauseEnabled().unwrap_or(false);
+            p.next = c.IsNextEnabled().unwrap_or(false);
+            p.previous = c.IsPreviousEnabled().unwrap_or(false);
+            p.seek = c.IsPlaybackPositionEnabled().unwrap_or(false);
+            if c.IsShuffleEnabled().unwrap_or(false) {
+                p.shuffle = info.IsShuffleActive().and_then(|v| v.Value()).ok();
+            }
+            if c.IsRepeatEnabled().unwrap_or(false) {
+                p.repeat = info.AutoRepeatMode().and_then(|v| v.Value()).ok().map(|m| m.0);
+            }
+        }
+        Some(p)
+    }
+
+    fn can(&self, command: MediaCommand) -> bool {
+        match command {
+            MediaCommand::TogglePlayPause => self.toggle,
+            MediaCommand::Pause => self.pause,
+            MediaCommand::Play => self.play,
+            MediaCommand::Next => self.next,
+            MediaCommand::Previous => self.previous,
+        }
+    }
+}
+
+/// Where the track is, in 100 ns; `updated` is a WinRT date.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+struct Timeline {
+    start: i64,
+    end: i64,
+    position: i64,
+    updated: i64,
+}
+
+impl Timeline {
+    /// Only from `TimelinePropertiesChanged`, or once for a session just found: see `SEEN`.
+    fn read(session: &GlobalSystemMediaTransportControlsSession) -> Option<Self> {
+        let t = session.GetTimelineProperties().ok()?;
+        Some(Self {
+            start: t.StartTime().map(|t| t.Duration).unwrap_or(0),
+            end: t.EndTime().map(|t| t.Duration).unwrap_or(0),
+            position: t.Position().map(|t| t.Duration).unwrap_or(0),
+            updated: t.LastUpdatedTime().map(|t| t.UniversalTime).unwrap_or(0),
+        })
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+struct Seen {
+    /// The session's address, while `SessionHook` holds it.
+    object: usize,
+    aumid: String,
+    playback: Option<Playback>,
+    timeline: Option<Timeline>,
+}
+
+/// What each session last said, noted inside its change events. Windows keeps one state object per session and swaps it
+/// without a lock: read from another thread at that instant, it was freed twice and Lucent crashed (0xC0000374 or 0xC0000005
+/// in Windows.Media.MediaControl.dll, #317). The event comes after the swap, on the thread that made it.
+static SEEN: parking_lot::Mutex<Vec<Seen>> = parking_lot::Mutex::new(Vec::new());
+
+fn note(object: usize, f: impl FnOnce(&mut Seen)) {
+    if let Some(seen) = SEEN.lock().iter_mut().find(|s| s.object == object) {
+        f(seen);
+    }
+}
+
+/// The note on this very session, else on its app's: every manager has session objects of its own.
+fn noted(all: &[Seen], object: usize, aumid: impl FnOnce() -> String) -> Option<Seen> {
+    all.iter().find(|s| s.object == object).or_else(|| { let aumid = aumid(); all.iter().find(|s| s.aumid == aumid) }).cloned()
+}
+
+fn seen(session: &GlobalSystemMediaTransportControlsSession) -> Seen {
+    let all = SEEN.lock().clone();
+    noted(&all, session.as_raw() as usize, || session_aumid(session))
+        .unwrap_or_else(|| Seen { playback: Playback::read(session), timeline: Timeline::read(session), ..Default::default() })
+}
+
+fn playback(session: &GlobalSystemMediaTransportControlsSession) -> Option<Playback> {
+    seen(session).playback
+}
+
 fn session_status(session: &GlobalSystemMediaTransportControlsSession) -> Status {
-    session
-        .GetPlaybackInfo()
-        .and_then(|info| info.PlaybackStatus())
-        .map(Status::from_winrt)
-        .unwrap_or_default()
+    playback(session).unwrap_or_default().status
 }
 
 fn session_aumid(session: &GlobalSystemMediaTransportControlsSession) -> String {
@@ -266,13 +404,9 @@ fn observe(session: &GlobalSystemMediaTransportControlsSession) -> Observed {
         .and_then(|op| op.join())
         .map(|p| format!("{}|{}", p.Title().map(|s| s.to_string()).unwrap_or_default(), p.Artist().map(|s| s.to_string()).unwrap_or_default()))
         .unwrap_or_default();
-    let timeline = session.GetTimelineProperties().ok();
-    Observed {
-        status: session_status(session),
-        track,
-        position: timeline.as_ref().and_then(|t| t.Position().ok()).map(|p| p.Duration).unwrap_or(0),
-        updated: timeline.as_ref().and_then(|t| t.LastUpdatedTime().ok()).map(|t| t.UniversalTime).unwrap_or(0),
-    }
+    let now = seen(session);
+    let timeline = now.timeline.unwrap_or_default();
+    Observed { status: now.playback.unwrap_or_default().status, track, position: timeline.position, updated: timeline.updated }
 }
 
 fn session_title(session: &GlobalSystemMediaTransportControlsSession) -> windows::core::Result<String> {
@@ -305,9 +439,7 @@ pub fn players() -> serde_json::Value {
     }
 }
 
-/// Every session plus the index of the one to present.
-fn choose_session(manager: &GlobalSystemMediaTransportControlsSessionManager) -> Option<(GlobalSystemMediaTransportControlsSession, String)> {
-    let current = manager.GetCurrentSession().ok().map(|s| session_aumid(&s));
+fn sessions(manager: &GlobalSystemMediaTransportControlsSessionManager) -> Vec<GlobalSystemMediaTransportControlsSession> {
     let mut sessions: Vec<GlobalSystemMediaTransportControlsSession> = Vec::new();
     if let Ok(list) = manager.GetSessions() {
         let count = list.Size().unwrap_or(0);
@@ -321,7 +453,16 @@ fn choose_session(manager: &GlobalSystemMediaTransportControlsSessionManager) ->
     if sessions.is_empty() {
         sessions.extend(manager.GetCurrentSession().ok());
     }
+    sessions
+}
+
+/// The session to present, with its app.
+fn choose_session(manager: &GlobalSystemMediaTransportControlsSessionManager) -> Option<(GlobalSystemMediaTransportControlsSession, String)> {
+    let current = manager.GetCurrentSession().ok().map(|s| session_aumid(&s));
+    let mut sessions = sessions(manager);
     let several = sessions.len() > 1;
+    let mut last = HEARD.lock();
+    let now = Instant::now();
     let candidates: Vec<Candidate> = sessions
         .iter()
         .map(|s| {
@@ -329,11 +470,16 @@ fn choose_session(manager: &GlobalSystemMediaTransportControlsSessionManager) ->
             let is_current = current.as_deref() == Some(aumid.as_str());
             // Liner's title goes empty during crossfades and has its own fallback; a lone player has no rival.
             let titled = !several || liner::is_liner_aumid(&aumid) || session_title(s).is_ok_and(|t| !t.trim().is_empty());
-            Candidate { status: session_status(s), is_current, titled, aumid }
+            let status = session_status(s);
+            let heard = status != Status::Playing && last.as_ref().is_some_and(|h| h.holds(&aumid, status, now));
+            Candidate { status, is_current, titled, heard, aumid }
         })
         .collect();
     let index = pick_session(&candidates)?;
     let aumid = candidates[index].aumid.clone();
+    if candidates[index].status == Status::Playing {
+        *last = Some(Heard { aumid: aumid.clone(), at: now });
+    }
     Some((sessions.swap_remove(index), aumid))
 }
 
@@ -478,6 +624,14 @@ impl Poller {
         };
         self.idle_polls = 0;
         self.windowed = None;
+        // Some players drop their session between two songs: the last picture stays meanwhile, not a paused video.
+        if session_status(&session) != Status::Playing {
+            let shown = latest();
+            let gone = |h: &Heard| h.aumid != aumid && h.aumid == shown.source_app && h.at.elapsed() < CROSSFADE_HOLD && !sessions(manager).iter().any(|s| session_aumid(s) == h.aumid);
+            if HEARD.lock().as_ref().is_some_and(gone) {
+                return shown;
+            }
+        }
 
         let mut state = MediaState { available: true, is_liner: liner::is_liner_aumid(&aumid), source_app: aumid, ..Default::default() };
         if let Ok(props) = session.TryGetMediaPropertiesAsync().and_then(|op| op.join()) {
@@ -485,29 +639,16 @@ impl Poller {
             state.artist = props.Artist().map(|s| s.to_string()).unwrap_or_default();
             state.album = props.AlbumTitle().map(|s| s.to_string()).unwrap_or_default();
         }
-        if let Ok(info) = session.GetPlaybackInfo() {
-            if let Ok(status) = info.PlaybackStatus() {
-                state.status = Status::from_winrt(status).name().to_string();
-            }
-            if let Ok(controls) = info.Controls() {
-                state.can_next = controls.IsNextEnabled().unwrap_or(false);
-                state.can_previous = controls.IsPreviousEnabled().unwrap_or(false);
-                state.can_seek = controls.IsPlaybackPositionEnabled().unwrap_or(false);
-                if controls.IsShuffleEnabled().unwrap_or(false) {
-                    state.shuffle = info.IsShuffleActive().and_then(|v| v.Value()).ok();
-                }
-                if controls.IsRepeatEnabled().unwrap_or(false) {
-                    state.repeat = info.AutoRepeatMode().and_then(|v| v.Value()).ok().map(|m| m.0);
-                }
-            }
+        let now = seen(&session);
+        if let Some(p) = now.playback {
+            state.status = p.status.name().to_string();
+            (state.can_next, state.can_previous, state.can_seek) = (p.next, p.previous, p.seek);
+            (state.shuffle, state.repeat) = (p.shuffle, p.repeat);
         }
-        if let Ok(timeline) = session.GetTimelineProperties() {
-            let start = timeline.StartTime().map(|t| t.Duration).unwrap_or(0);
-            let end = timeline.EndTime().map(|t| t.Duration).unwrap_or(0);
-            let position = timeline.Position().map(|t| t.Duration).unwrap_or(0);
-            state.duration_ms = ((end - start) / 10_000).max(0);
-            state.position_ms = ((position - start) / 10_000).clamp(0, state.duration_ms);
-            state.position_at = timeline.LastUpdatedTime().map(|t| unix_ms(t.UniversalTime)).unwrap_or(0);
+        if let Some(t) = now.timeline {
+            state.duration_ms = ((t.end - t.start) / 10_000).max(0);
+            state.position_ms = ((t.position - t.start) / 10_000).clamp(0, state.duration_ms);
+            state.position_at = if t.updated == 0 { 0 } else { unix_ms(t.updated) };
         }
         state.can_seek &= state.duration_ms > 0;
 
@@ -555,7 +696,7 @@ pub fn seek(position_ms: i64) -> Result<(), String> {
     }
     let manager = GlobalSystemMediaTransportControlsSessionManager::RequestAsync().and_then(|op| op.join()).map_err(|e| e.to_string())?;
     let (session, _) = choose_session(&manager).ok_or("nothing is playing")?;
-    let start = session.GetTimelineProperties().and_then(|t| t.StartTime()).map(|t| t.Duration).unwrap_or(0);
+    let start = seen(&session).timeline.unwrap_or_default().start;
     let accepted = session
         .TryChangePlaybackPositionAsync(start + position_ms.max(0) * 10_000)
         .and_then(|op| op.join())
@@ -595,18 +736,7 @@ fn execute(manager: &GlobalSystemMediaTransportControlsSessionManager, command: 
         return send_media_key(media_key_for(command));
     };
     let is_liner = liner::is_liner_aumid(&aumid);
-    let controls = session.GetPlaybackInfo().and_then(|info| info.Controls()).ok();
-    let capable = controls
-        .as_ref()
-        .and_then(|c| match command {
-            MediaCommand::TogglePlayPause => c.IsPlayPauseToggleEnabled(),
-            MediaCommand::Pause => c.IsPauseEnabled(),
-            MediaCommand::Play => c.IsPlayEnabled(),
-            MediaCommand::Next => c.IsNextEnabled(),
-            MediaCommand::Previous => c.IsPreviousEnabled(),
-        }
-        .ok())
-        .unwrap_or(true);
+    let capable = playback(&session).is_none_or(|p| p.can(command));
 
     let before = if is_liner { observe(&session) } else { Observed::default() };
     // A capability reported as false is still attempted for other players (their flags are often
@@ -646,11 +776,75 @@ fn execute(manager: &GlobalSystemMediaTransportControlsSessionManager, command: 
     Ok(())
 }
 
+/// Notes what a session says inside its own change events (`SEEN`), for as long as it is listed.
+struct SessionHook {
+    session: GlobalSystemMediaTransportControlsSession,
+    playback: Option<i64>,
+    timeline: Option<i64>,
+}
+
+impl SessionHook {
+    fn attach(session: GlobalSystemMediaTransportControlsSession) -> Self {
+        let object = session.as_raw() as usize;
+        SEEN.lock().push(Seen { object, aumid: session_aumid(&session), ..Default::default() });
+        let playback = session
+            .PlaybackInfoChanged(&TypedEventHandler::<GlobalSystemMediaTransportControlsSession, PlaybackInfoChangedEventArgs>::new(move |s: Ref<GlobalSystemMediaTransportControlsSession>, _| {
+                let now = Playback::read(s.ok()?);
+                note(object, |seen| seen.playback = now.or(seen.playback));
+                Ok(())
+            }))
+            .ok();
+        let timeline = session
+            .TimelinePropertiesChanged(&TypedEventHandler::<GlobalSystemMediaTransportControlsSession, TimelinePropertiesChangedEventArgs>::new(move |s: Ref<GlobalSystemMediaTransportControlsSession>, _| {
+                let now = Timeline::read(s.ok()?);
+                note(object, |seen| seen.timeline = now.or(seen.timeline));
+                Ok(())
+            }))
+            .ok();
+        // shortcut: this single read can still meet a change (it was several at every look); wait for a first event if it crashes again.
+        let missing = noted(&SEEN.lock(), object, String::new).unwrap_or_default();
+        if missing.playback.is_none() {
+            let now = Playback::read(&session);
+            note(object, |seen| seen.playback = seen.playback.or(now));
+        }
+        if missing.timeline.is_none() {
+            let now = Timeline::read(&session);
+            note(object, |seen| seen.timeline = seen.timeline.or(now));
+        }
+        Self { session, playback, timeline }
+    }
+}
+
+impl Drop for SessionHook {
+    fn drop(&mut self) {
+        if let Some(tok) = self.playback {
+            let _ = self.session.RemovePlaybackInfoChanged(tok);
+        }
+        if let Some(tok) = self.timeline {
+            let _ = self.session.RemoveTimelinePropertiesChanged(tok);
+        }
+        let object = self.session.as_raw() as usize;
+        SEEN.lock().retain(|s| s.object != object);
+    }
+}
+
+/// One hook per listed session: gone ones let go, new ones taken.
+fn sync_hooks(manager: &GlobalSystemMediaTransportControlsSessionManager, hooks: &mut Vec<SessionHook>) {
+    let live = sessions(manager);
+    hooks.retain(|h| live.contains(&h.session));
+    for s in live {
+        if !hooks.iter().any(|h| h.session == s) {
+            hooks.push(SessionHook::attach(s));
+        }
+    }
+}
+
 fn run(app: Sink, rx: Receiver<Request>) {
     unsafe {
         let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
     }
     let mut manager: Option<GlobalSystemMediaTransportControlsSessionManager> = None;
+    let mut hooks: Vec<SessionHook> = Vec::new();
     let mut last_sent: Option<MediaState> = None;
     let mut poller = Poller::default();
     // After a command, look again every 100 ms for 2 s: an app slower than ACK_TIMEOUT still shows its new state at once.
@@ -658,6 +852,7 @@ fn run(app: Sink, rx: Receiver<Request>) {
     loop {
         // Windows' media service restarted: the old manager only answers with errors.
         if manager.as_ref().is_some_and(|m| m.GetSessions().is_err()) {
+            hooks.clear();
             manager = None;
         }
         if manager.is_none() {
@@ -675,6 +870,9 @@ fn run(app: Sink, rx: Receiver<Request>) {
             }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return,
+        }
+        if let Some(m) = &manager {
+            sync_hooks(m, &mut hooks);
         }
         let state = match &manager {
             Some(m) => poller.snapshot(m),
@@ -739,7 +937,7 @@ mod tests {
     }
 
     fn cand(aumid: &str, status: Status, is_current: bool) -> Candidate {
-        Candidate { aumid: aumid.into(), status, is_current, titled: true }
+        Candidate { aumid: aumid.into(), status, is_current, titled: true, heard: false }
     }
 
     #[test]
@@ -776,6 +974,65 @@ mod tests {
         assert_eq!(pick_session(&sessions), Some(1));
         let paused_current = [cand("chrome.exe", Status::Playing, false), cand("Spotify.exe", Status::Paused, true)];
         assert_eq!(pick_session(&paused_current), Some(0));
+    }
+
+    #[test]
+    fn a_paused_video_never_takes_over_from_the_music() {
+        let now = Instant::now();
+        let ago = |aumid: &str, s: u64| Heard { aumid: aumid.into(), at: now - Duration::from_secs(s) };
+        let pick = |heard: &Heard, music: Status, video: Status| {
+            let list = [("Chrome", video, true), ("Spotify.exe", music, false)].map(|(a, s, current)| Candidate { heard: s != Status::Playing && heard.holds(a, s, now), ..cand(a, s, current) });
+            pick_session(&list).unwrap()
+        };
+        let music = ago("Spotify.exe", 2);
+        // Paused, or between two songs, with Windows naming the browser.
+        for status in [Status::Paused, Status::Changing, Status::Opened, Status::Stopped] {
+            assert_eq!(pick(&music, status, Status::Paused), 1, "{status:?}");
+        }
+        // The video really plays: it is shown. Both do: the music.
+        assert_eq!(pick(&music, Status::Paused, Status::Playing), 0);
+        assert_eq!(pick(&music, Status::Playing, Status::Playing), 1);
+        // Music heard in a browser stays for a pause, not for good; a player stopped for long gives its place.
+        assert_eq!(pick(&ago("Chrome", 5), Status::Paused, Status::Paused), 0);
+        assert_eq!(pick(&ago("Chrome", 61), Status::Paused, Status::Paused), 1);
+        assert_eq!(pick(&ago("Spotify.exe", 30), Status::Stopped, Status::Paused), 0);
+    }
+
+    #[test]
+    fn a_note_is_found_by_session_then_by_app() {
+        let seen = |object, aumid: &str, status| Seen { object, aumid: aumid.into(), playback: Some(Playback { status, ..Default::default() }), timeline: None };
+        let all = [seen(1, "chrome", Status::Paused), seen(2, "chrome", Status::Playing), seen(3, "spotify", Status::Stopped)];
+        let status = |object, aumid: &str| noted(&all, object, || aumid.into()).map(|s| s.playback.unwrap().status);
+        assert_eq!(status(2, "chrome"), Some(Status::Playing), "two of one app: the right one");
+        assert_eq!(status(9, "spotify"), Some(Status::Stopped), "another manager's object");
+        assert_eq!(status(9, "vlc"), None);
+    }
+
+    /// Live: the media thread beside a player named "stand-in" that changes state all the time.
+    #[test]
+    #[ignore]
+    fn live_a_player_that_never_stops_changing() {
+        start(std::sync::Arc::new(crate::events::NullSink));
+        let (mut playing, mut paused, mut moved, end) = (0, 0, std::collections::HashSet::new(), Instant::now() + Duration::from_secs(40));
+        while Instant::now() < end {
+            std::thread::sleep(Duration::from_millis(3));
+            let now = latest();
+            playing += i32::from(now.status == "Playing");
+            paused += i32::from(now.status == "Paused");
+            moved.insert(now.position_ms);
+        }
+        eprintln!("LIVE playing {playing}, paused {paused}, {} positions, {:?}", moved.len(), latest());
+        assert!(playing > 50 && paused > 50 && moved.len() > 10 && latest().title == "stand-in");
+    }
+
+    #[test]
+    fn a_site_installed_as_an_app_is_no_browser() {
+        for b in ["Chrome", "MSEdge", "308046B0AF4A39CB", "Chrome.UserData.Profile1", "firefox.exe"] {
+            assert!(is_browser(b), "{b}");
+        }
+        for p in ["Spotify.exe", "msedgewebview2.exe", "Chrome._crx_cinhimbn", "archive.exe"] {
+            assert!(!is_browser(p), "{p}");
+        }
     }
 
     #[test]

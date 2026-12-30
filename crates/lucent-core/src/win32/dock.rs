@@ -192,11 +192,18 @@ const GAME_DIRS: &[&str] = &[
 /// Launchers installed under those folders are not games.
 const NOT_GAMES: &[&str] = &["riotclientservices.exe", "riotclientux.exe", "epicgameslauncher.exe", "battle.net.exe", "eadesktop.exe", "rockstarlauncher.exe", "steam.exe", "steamwebhelper.exe", "galaxyclient.exe", "upc.exe"];
 
+/// Tools sold on Steam: they live among the games, and a maximized window of theirs is no fullscreen game (#298).
+const NOT_GAME_DIRS: &[&str] = &[
+    "\\aseprite\\", "\\blender\\", "\\krita\\", "\\gimp\\", "\\godot engine\\", "\\gamemaker", "\\rpg maker", "\\obs studio\\", "\\soundpad\\", "\\sharex\\", "\\voicemod",
+    "\\lossless scaling\\", "\\borderless gaming\\", "\\pixel composer\\", "\\pixelcomposer\\", "\\pyxel edit\\", "\\tiled\\", "\\spriter", "\\vroid studio\\", "\\vtube studio\\",
+    "\\substance 3d", "\\substance painter", "\\marmoset", "\\davinci resolve", "\\vegas pro", "\\fl studio", "\\reaper\\", "\\displayfusion\\", "\\fences", "\\start11", "\\steamvr\\",
+];
+
 pub fn is_game_path(path: &str) -> bool {
     let p = path.to_lowercase().replace('/', "\\");
     let exe = p.rsplit('\\').next().unwrap_or("");
     // Wallpaper Engine lives in a Steam library but draws the desktop (and its settings window is no game).
-    GAME_DIRS.iter().any(|d| p.contains(d)) && !NOT_GAMES.contains(&exe) && !p.contains("\\wallpaper_engine\\")
+    GAME_DIRS.iter().any(|d| p.contains(d)) && !NOT_GAMES.contains(&exe) && !p.contains("\\wallpaper_engine\\") && !NOT_GAME_DIRS.iter().any(|d| p.contains(&format!("\\common{d}")))
 }
 
 /// Live wallpaper engines: their window fills the screen behind (or, once clicked, in front of) the desktop icons.
@@ -466,6 +473,8 @@ mod game_tests {
         assert!(!super::is_game_path(r"C:\Riot Games\Riot Client\RiotClientServices.exe"));
         assert!(!super::is_game_path(r"C:\Program Files (x86)\Steam\steam.exe"));
         assert!(!super::is_game_path(r"C:\Program Files (x86)\Steam\steamapps\common\wallpaper_engine\wallpaper64.exe"));
+        assert!(!super::is_game_path(r"D:\SteamLibrary\steamapps\common\Blender\blender.exe"));
+        assert!(!super::is_game_path(r"D:\SteamLibrary\steamapps\common\Aseprite\Aseprite.exe"));
         assert!(!super::is_game_path(r"C:\Program Files\Google\Chrome\Application\chrome.exe"));
     }
 }

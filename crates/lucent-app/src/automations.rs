@@ -283,7 +283,7 @@ mod tests {
         let crit = a.ai("claude", &d(100.0, r1), &s, Lang::En, now);
         assert_eq!(crit.len(), 1);
         assert!(crit[0].title.contains("reached"), "{}", crit[0].title);
-        assert_eq!(a.ai("claude", &d(100.0, "2026-12-15T10:00:00Z"), &s, Lang::En, now).len(), 1, "a new window warns again");
+        assert_eq!(a.ai("claude", &d(100.0, "2026-12-15T10:00:00Z"), &s, Lang::En, now + chrono::Duration::days(3)).len(), 1, "a new window warns again");
         assert!(a.ai("nope", &d(100.0, r1), &s, Lang::En, now).is_empty());
         let saves = a.take_saves();
         assert!(saves.iter().any(|(k, _)| *k == core::KV_FIRED) && saves.iter().any(|(k, _)| *k == core::KV_BURN));

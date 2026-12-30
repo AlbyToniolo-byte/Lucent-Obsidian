@@ -69,6 +69,7 @@ pub fn toggle(host: &HostRef, rt: &tokio::runtime::Handle) {
         let _ = unsafe { PostMessageW(Some(HWND(open as *mut _)), WM_CLOSE, WPARAM(0), LPARAM(0)) };
         return;
     }
+    media_smtc::music_first();
     start(host, rt, false);
 }
 

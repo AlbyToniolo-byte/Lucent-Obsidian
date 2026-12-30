@@ -333,3 +333,17 @@ Decided 2026-12-28 for upstream 3.0.30 (d78f438), asked for by the user: Lucent 
   (`media_smtc.rs`), one read of the microphone sessions instead of two.
 - Not taken: bar colours from the wallpaper or the lights, icon packs, the Wallpaper tab, Trending, the launch click, the notch's
   clock and eye, menus that grow out of the bar.
+
+Decided 2026-12-31 for upstream 3.0.31–3.0.32 (abd7341, 78874cb), asked for by the user: only bugs the fork had too, all by hand,
+as each version is now one commit with everything in it (about 20 and 60 conflicts). Expect the same from here on.
+- Taken from 3.0.31: a player's state is read inside Windows' own change events (`SEEN`, `SessionHook` in `media_smtc.rs`), as a read
+  while Windows replaced it crashed Lucent (upstream #317); a paused browser video no longer takes the music's place (`Heard`).
+  Ours: the media thread still looks once a second, the events only take notes (upstream: they wake it).
+- Taken from 3.0.32: one guardian only; a panic on a worker thread neither gives Windows' taskbar back nor keeps a window busy;
+  no window animation from a place off every screen; an unknown Bluetooth charge (0xFF) is not 100 %; one AI limit alert per window;
+  a click on an icon's rim opens it; tools sold on Steam are no games; « distance from the edge » on side bars; a pointer
+  move older than the one that left the bar; names cut at 125 %. Ours: a side bar's background cannot be dragged.
+- Left for the user to decide: a delayed shutdown, one icon per browser profile, the icon badges apps give Windows' taskbar
+  (`ITaskbarList3`), hiding an app or a hidden icon.
+- Not taken: the `watch.rs` rules (ours), Kimi usage, the divider, the bar's shortcut, a solid bar under a maximized window, the
+  wallpaper's way back (no Wallpaper tab here).

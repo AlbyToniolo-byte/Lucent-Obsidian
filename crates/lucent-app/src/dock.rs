@@ -2473,22 +2473,24 @@ impl Dock {
         }
         self.widgets.input.pointer_down(button, p);
         if self.on_bar(p) {
-            let mut key = self.key_at(p).or_else(|| self.separator_at(p).then_some(Key::Separator));
+            let key = self.key_at(p).or_else(|| self.separator_at(p).then_some(Key::Separator));
             if button == Button::Left {
                 // Its top and bottom rims grab the bar too: icons and widgets fill the whole height otherwise.
+                // The press keeps its icon: a plain click there still opens it, only a drag moves the bar.
                 let pill = self.pill();
-                if !self.settings.full_bar() && !self.settings.side() && (p.1 < pill[1] + GRAB_RIM || p.1 > pill[1] + pill[3] - GRAB_RIM) {
-                    key = None;
+                let rim = !self.settings.full_bar() && !self.settings.side() && (p.1 < pill[1] + GRAB_RIM || p.1 > pill[1] + pill[3] - GRAB_RIM);
+                if rim {
                     // The widget under the rim must not read this press as its own click.
                     self.widgets.input.press_at = None;
                     self.widgets.input.press = None;
                 }
-                if let Some(rz) = self.edge_at(p).filter(|rz| (key.is_some() || rz.bar.is_some()) && !self.settings.side()) {
+                if let Some(rz) = self.edge_at(p).filter(|rz| ((key.is_some() && !rim) || rz.bar.is_some()) && !self.settings.side()) {
                     self.resize = Some(rz);
                     return;
                 }
-                // The bar's own background (not a full-width taskbar): grab it to move the dock.
-                if key.is_none() && !self.settings.full_bar() {
+                // The bar's own background (not a full-width taskbar): grab it to move the dock. Not a side bar: the drag is
+                // vertical, its distance from the edge is not.
+                if (key.is_none() || rim) && !self.settings.full_bar() && !self.settings.side() {
                     self.grab = Some(Grab { offset: self.settings.dock_offset as f32, y: p.1, win: self.placed, moved: false });
                 }
             }
@@ -3376,6 +3378,22 @@ mod tests {
         d.pointer_move(p);
         d.pointer_down(b, p);
         d.pointer_up(b, p, &mut Fixed, 1.0)
+    }
+
+    #[test]
+    fn clicking_in_the_grab_rim_opens_the_app_while_dragging_moves_the_dock() {
+        let mut d = dock(Lang::En);
+        let pill = d.pill();
+        let (x, _) = centre(&d, "a");
+        let p = (x, pill[1] + pill[3] - 2.0);
+        // Stationary click inside the bottom grab rim still launches the app.
+        assert!(matches!(click(&mut d, Button::Left, p), Some(Command::Launch(ref path)) if path == "a.lnk"));
+        // Pressing in the rim and dragging vertically still moves the dock without launching the app.
+        d.pointer_move(p);
+        d.pointer_down(Button::Left, p);
+        let moved = (p.0, p.1 - 12.0);
+        d.pointer_move(moved);
+        assert!(matches!(d.pointer_up(Button::Left, moved, &mut Fixed, 1.0), Some(Command::Apply(_))));
     }
 
     #[test]

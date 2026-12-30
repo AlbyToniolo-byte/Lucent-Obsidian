@@ -586,18 +586,25 @@ pub fn activate_window(hwnd_raw: i64, icon: Option<[i32; 4]>) -> Result<(), Stri
 }
 
 fn spawn(hwnd: HWND, job: impl FnOnce(HWND) + Send + 'static) {
+    /// Lets the window go however the job ends: after a panic it stayed busy, and the bar with it.
+    struct BusyGuard(isize);
+    impl Drop for BusyGuard {
+        fn drop(&mut self) {
+            BUSY.lock().remove(&self.0);
+        }
+    }
     let key = hwnd.0 as isize;
     if !BUSY.lock().insert(key) {
         return; // a genie for this window is already running: a double click is ignored
     }
     let run = move || {
+        let _guard = BusyGuard(key);
         // Frames must not wait behind the dock's own work (app list refresh, glass redraw).
         unsafe {
             use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_HIGHEST};
             let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
         }
         job(HWND(key as *mut core::ffi::c_void));
-        BUSY.lock().remove(&key);
     };
     if std::thread::Builder::new().name("lucent-genie".into()).spawn(run).is_err() {
         BUSY.lock().remove(&key);
@@ -646,8 +653,14 @@ fn restored_bounds(hwnd: HWND) -> Option<Rf> {
     }
 }
 
+/// A size a window can have, on some screen: a window parked at -32000 would make a snapshot as large as the way there.
 fn sane(r: Rf) -> Option<Rf> {
-    (r.r - r.l >= 40.0 && r.b - r.t >= 40.0 && r.r - r.l < 20_000.0 && r.b - r.t < 20_000.0).then_some(r)
+    use windows::Win32::Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromRect};
+    if r.r - r.l < 40.0 || r.b - r.t < 40.0 || r.r - r.l >= 20_000.0 || r.b - r.t >= 20_000.0 {
+        return None;
+    }
+    let rect = RECT { left: r.l.floor() as i32, top: r.t.floor() as i32, right: r.r.ceil() as i32, bottom: r.b.ceil() as i32 };
+    unsafe { !MonitorFromRect(&rect, MONITOR_DEFAULTTONULL).is_invalid() }.then_some(r)
 }
 
 unsafe extern "system" fn overlay_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -1349,6 +1362,25 @@ mod tests {
         STYLE.store(before, Ordering::Relaxed);
         BUSY.lock().remove(&-1);
         assert_eq!(held, [true, false, false, false, false]);
+    }
+
+    #[test]
+    fn sane_rejects_iconic_offscreen_rect() {
+        assert_eq!(sane(Rf { l: -31993.0, t: -32000.0, r: -31000.0, b: -31200.0 }), None);
+        assert!(sane(Rf { l: 0.0, t: 0.0, r: 800.0, b: 600.0 }).is_some());
+    }
+
+    #[test]
+    fn spawn_clears_busy_on_panic() {
+        let key = -99999isize;
+        spawn(HWND(key as *mut core::ffi::c_void), |_| {
+            panic!("simulated genie panic");
+        });
+        let deadline = Instant::now() + Duration::from_secs(1);
+        while BUSY.lock().contains(&key) && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!BUSY.lock().contains(&key), "BUSY entry leaked after worker panic");
     }
 
     #[test]

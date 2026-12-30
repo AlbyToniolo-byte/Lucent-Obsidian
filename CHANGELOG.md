@@ -2,6 +2,11 @@
 
 Ogni sezione `## <versione>` è mostrata nell'app (Impostazioni › Info) al primo avvio dopo l'aggiornamento a quella versione. Una voce per riga, con il trattino.
 
+## 3.0.53
+- Con l’animazione Genie, una finestra massimizzata e ridotta a icona da tempo torna a tutto schermo e ci resta. Prima poteva saltare subito alla dimensione piccola.
+- Il riquadro GitHub mostra tante settimane quante ne servono per riempirlo, invece di lasciare spazio vuoto.
+- Il nome del piano ChatGPT ha l’iniziale maiuscola.
+
 ## 3.0.52
 - La barra calcola l’ordine dei widget quando cambia la disposizione e lo riutilizza nei fotogrammi successivi.
 - Lucent evita di riconvertire in testo l’elenco delle app e le impostazioni per controllare se sono cambiati.

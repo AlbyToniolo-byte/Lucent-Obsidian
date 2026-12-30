@@ -333,3 +333,11 @@ Decided 2026-12-28 for upstream 3.0.30 (d78f438), asked for by the user: Lucent 
   (`media_smtc.rs`), one read of the microphone sessions instead of two.
 - Not taken: bar colours from the wallpaper or the lights, icon packs, the Wallpaper tab, Trending, the launch click, the notch's
   clock and eye, menus that grow out of the bar.
+
+Decided 2026-12-31 for upstream 3.0.33–3.0.36 (fa61e98–bf62133), approved by the user:
+- Taken by hand from bf62133, bugs the fork had too: a window that is not minimized is not restored again (`restore_window`: a
+  maximized one jumped to its small size after the Genie), the GitHub heatmap fills its tile (`heatmap` in `widgets/dev.rs`; the
+  side bar keeps its fixed weeks), the capital of the ChatGPT plan.
+- Left for the user to decide: liking the playing song (67676e2, e845d8b), an output device for each app (part of bf62133).
+- Not taken: the brightness tile's fill, wheel step and monitor names, the preview's drawn close icon (rest of bf62133), how
+  the words appear in Stage (2f3ef74), the first-run guide and the support button (56375ff).

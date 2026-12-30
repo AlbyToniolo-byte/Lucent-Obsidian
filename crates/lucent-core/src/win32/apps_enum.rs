@@ -1445,9 +1445,13 @@ pub fn minimize_window(hwnd: HWND) {
 }
 
 /// Restore any window. On an elevated window `ShowWindow` is access-denied; `SwitchToThisWindow`
-/// (the Alt+Tab path) is allowed and restores it.
+/// (the Alt+Tab path) is allowed and restores it. A window that is not minimized stays as it is: SW_RESTORE would take
+/// a maximized one back to its small size.
 pub fn restore_window(hwnd: HWND) {
     unsafe {
+        if !IsIconic(hwnd).as_bool() {
+            return;
+        }
         let _ = ShowWindow(hwnd, SW_RESTORE);
         if IsIconic(hwnd).as_bool() {
             SwitchToThisWindow(hwnd, true);
@@ -2020,6 +2024,27 @@ fn shell_exec(verb: &str, target: &str, args: Option<&str>, show: SHOW_WINDOW_CM
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Restoring a window that is already back took a maximized one to its small size.
+    #[test]
+    #[ignore = "opens a (transparent) window on the real desktop"]
+    fn live_restoring_twice_keeps_a_window_maximized() {
+        use windows::Win32::UI::WindowsAndMessaging::{CreateWindowExW, DestroyWindow, IsZoomed, SW_MAXIMIZE, SW_MINIMIZE, WS_EX_LAYERED, WS_OVERLAPPEDWINDOW};
+        use windows::core::w;
+        unsafe {
+            // Layered without attributes: Windows never draws it.
+            let hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TOOLWINDOW, w!("STATIC"), w!("Restore test"), WS_OVERLAPPEDWINDOW, 100, 100, 400, 300, None, None, None, None).unwrap();
+            let _ = ShowWindow(hwnd, SW_MAXIMIZE);
+            let _ = ShowWindow(hwnd, SW_MINIMIZE);
+            let minimized = IsIconic(hwnd).as_bool();
+            restore_window(hwnd);
+            let once = IsZoomed(hwnd).as_bool();
+            restore_window(hwnd);
+            let twice = IsZoomed(hwnd).as_bool();
+            let _ = DestroyWindow(hwnd);
+            assert_eq!((minimized, once, twice), (true, true, true));
+        }
+    }
 
     #[test]
     fn tray_png_preserves_small_rectangular_icon_dimensions() {

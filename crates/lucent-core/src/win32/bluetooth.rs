@@ -153,11 +153,11 @@ pub fn devices() -> Result<Vec<BtDevice>, String> {
             let mut levels = std::collections::HashMap::new();
             for info in nodes {
                 let id = info.Id()?.to_string();
-                if let (Some(a), Some(b)) = (address(&id), prop::<u8>(&info.Properties()?, NODE_BATTERY)) {
+                if let (Some(a), Some(b)) = (address(&id), prop::<u8>(&info.Properties()?, NODE_BATTERY).and_then(valid_battery)) {
                     if is_device_node(&id) {
-                        levels.insert(a, b.min(100));
+                        levels.insert(a, b);
                     } else {
-                        levels.entry(a).or_insert(b.min(100));
+                        levels.entry(a).or_insert(b);
                     }
                 }
             }
@@ -167,6 +167,11 @@ pub fn devices() -> Result<Vec<BtDevice>, String> {
         }
         Ok(tidy(out))
     })
+}
+
+/// Only 0..=100 is a percentage: 0xFF means the device does not know, and was shown as 100 %.
+fn valid_battery(raw: u8) -> Option<u8> {
+    (raw <= 100).then_some(raw)
 }
 
 /// Charge of connected devices Windows shows none for, asked of the device itself: the standard GATT Battery Service
@@ -186,7 +191,7 @@ fn gatt_level(address: &str) -> windows::core::Result<u8> {
     // Closed at once: a held service keeps the device's radio link up.
     let _ = service.Close();
     let _ = device.Close();
-    level.map(|b| b.min(100))
+    level.and_then(|b| valid_battery(b).ok_or_else(none))
 }
 
 /// The connected devices, with every charge that can be had. A device that answers nothing never holds the caller: the
@@ -285,7 +290,12 @@ pub fn pair(id: &str) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{BtDevice, HidBattery, address, is_device_node, kind_of, merge_hid};
+    use super::{BtDevice, HidBattery, address, is_device_node, kind_of, merge_hid, valid_battery};
+
+    #[test]
+    fn an_unknown_charge_is_not_a_full_one() {
+        assert_eq!([0, 19, 100, 101, 255].map(valid_battery), [Some(0), Some(19), Some(100), None, None]);
+    }
 
     #[test]
     fn a_bluetooth_mouse_keeps_the_charge_windows_shows() {

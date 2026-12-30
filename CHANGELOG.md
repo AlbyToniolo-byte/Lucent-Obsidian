@@ -2,6 +2,18 @@
 
 Ogni sezione `## <versione>` è mostrata nell'app (Impostazioni › Info) al primo avvio dopo l'aggiornamento a quella versione. Una voce per riga, con il trattino.
 
+## 3.0.53
+- Lucent non dovrebbe più chiudersi all’improvviso mentre suona la musica: leggeva lo stato del lettore nell’istante in cui Windows lo sostituiva.
+- Un video in pausa nel browser non prende più il posto della musica quando la metti in pausa o tra un brano e l’altro.
+- Un errore in un’operazione secondaria non fa più ricomparire la barra di Windows sopra quella di Lucent, e non lascia una finestra senza animazioni.
+- Cambiando più volte la modalità della barra di Windows resta un solo processo di controllo, non uno per ogni cambio.
+- Una periferica Bluetooth che non conosce la propria carica non risulta più al 100%.
+- Gli avvisi sui limiti delle IA arrivano una volta per periodo, anche se il servizio comunica ogni volta un orario di azzeramento leggermente diverso.
+- Un clic vicino al bordo superiore o inferiore di un’icona apre l’app. Trascinando da lì si sposta ancora la barra.
+- I programmi acquistati su Steam (Blender, Aseprite, Krita e altri) non contano più come giochi e non nascondono la barra.
+- La distanza dal bordo vale anche per la barra a sinistra o a destra. Prima era fissa a 23 px, ora segue l’impostazione (10 px se non l’hai cambiata).
+- Le anteprime non restano aperte quando il cursore esce in fretta dalla barra, e i nomi non vengono più tagliati con la scala al 125 %.
+
 ## 3.0.52
 - La barra calcola l’ordine dei widget quando cambia la disposizione e lo riutilizza nei fotogrammi successivi.
 - Lucent evita di riconvertire in testo l’elenco delle app e le impostazioni per controllare se sono cambiati.

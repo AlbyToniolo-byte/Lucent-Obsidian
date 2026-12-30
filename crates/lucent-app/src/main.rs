@@ -300,6 +300,11 @@ impl Shared {
         let [l, t, r, b] = [0, 1, 2, 3].map(|i| self.window[i].load(Ordering::Relaxed));
         RECT { left: l, top: t, right: r, bottom: b }
     }
+    /// Within reach of the window: the cursor thread reports it (`UserEvent::Cursor`).
+    fn near(&self, p: (i32, i32)) -> bool {
+        let r = self.window();
+        r.right > r.left && p.0 >= r.left - NEAR_PX && p.0 < r.right + NEAR_PX && p.1 >= r.top - NEAR_PX && p.1 < r.bottom + NEAR_PX
+    }
 }
 
 fn key_down(vk: u16) -> bool {
@@ -316,9 +321,8 @@ fn start_cursor_thread(index: usize, proxy: EventLoopProxy<UserEvent>, shared: A
         let mut seen = None;
         let (mut was_near, mut was_down, mut was_esc) = (false, true, true);
         while !shared.gone.load(Ordering::Relaxed) {
-            let r = shared.window();
             let p = overlay::cursor();
-            let is_near = p.is_some_and(|p| r.right > r.left && p.0 >= r.left - NEAR_PX && p.0 < r.right + NEAR_PX && p.1 >= r.top - NEAR_PX && p.1 < r.bottom + NEAR_PX);
+            let is_near = p.is_some_and(|p| shared.near(p));
             if let Some(p) = p {
                 if p != last && (is_near || was_near) {
                     last = p;
@@ -3939,7 +3943,10 @@ impl ApplicationHandler<UserEvent> for App {
             }
             WindowEvent::CursorMoved { position, .. } => {
                 let bar = &mut self.bars[i];
-                bar.cursor = (bar.window_rect.left + position.x as i32, bar.window_rect.top + position.y as i32);
+                // Windows delivers posted messages before input: this move can be older than the one that left the bar
+                // (`UserEvent::Cursor`), and would leave a preview open with the pointer far away.
+                let left = overlay::cursor().filter(|&p| !bar.shared.near(p));
+                bar.cursor = left.unwrap_or((bar.window_rect.left + position.x as i32, bar.window_rect.top + position.y as i32));
                 let p = bar.cursor_local();
                 bar.dock.pointer_move(p);
                 if let Some(cmd) = bar.dock.tear_off() {
